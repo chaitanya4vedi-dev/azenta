@@ -62,7 +62,8 @@ function conferencePage(array $user,int $meetingId): void {
     echo '<section class="panel conference" data-meeting="'.(int)$meeting['id'].'" data-csrf="'.h($_SESSION['csrf']).'">';
     echo '<p id="call-state" role="status">Your microphone and camera start off.</p><div class="call-controls">';
     echo '<button type="button" id="call-join">Join call</button><button type="button" id="call-mic" disabled>Unmute</button>';
-    echo '<button type="button" id="call-camera" disabled>Start camera</button><button type="button" id="call-leave" disabled>Leave call</button>';
+    echo '<button type="button" id="call-camera" disabled>Turn camera on</button><button type="button" id="call-leave" disabled>Leave call</button>';
+    echo '<button type="button" id="call-play-audio" hidden>Enable call audio</button>';
     echo '</div><div id="call-videos" class="call-videos"></div><div id="call-audio"></div></section>';
     echo '<script defer src="/?p=conference_asset&amp;name=sdk"></script><script defer src="/?p=conference_asset&amp;name=client"></script>';
 }

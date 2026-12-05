@@ -5,16 +5,25 @@ function nativeFeed(?array $u): never {
     if (!$u) {http_response_code(401); echo '{}'; exit;}
     $after=max(0,(int)($_GET['after']??0));
     $user=(int)($_GET['user']??0);
+    $csrf=$_SESSION['csrf'];
+    session_write_close();
     $latest=(int)one('SELECT COALESCE(MAX(id),0) AS id FROM alerts WHERE user_id=?',[$u['id']])['id'];
-    $events=$user===(int)$u['id']?rows('SELECT id,kind,destination FROM alerts WHERE user_id=? AND id>? ORDER BY id LIMIT 50',[$u['id'],$after]):[];
-    echo json_encode(['user'=>(int)$u['id'],'csrf'=>$_SESSION['csrf'],'latest'=>$latest,'events'=>$events]); exit;
+    $events=$user===(int)$u['id']?rows('SELECT id,kind,destination,read_at FROM alerts WHERE user_id=? AND id>? ORDER BY id LIMIT 50',[$u['id'],$after]):[];
+    $unread=(int)one('SELECT COUNT(*) AS n FROM alerts WHERE user_id=? AND read_at IS NULL',[$u['id']])['n'];
+    echo json_encode(['user'=>(int)$u['id'],'csrf'=>$csrf,'latest'=>$latest,'unread'=>$unread,'events'=>$events]); exit;
 }
 
 function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int $before=0): never {
     header('Content-Type: application/json; charset=utf-8');
     if (!$u) {http_response_code(401); echo json_encode(['authenticated'=>false,'csrf'=>$_SESSION['csrf']]); exit;}
+    $csrf=$_SESSION['csrf'];
+    session_write_close();
+    if ($view==='chat' && ($_GET['delta']??'')==='1') {
+        validatePeer($u,$peer);
+        echo json_encode(chatBatch($u,$peer,$after,$before,$before<=0),JSON_THROW_ON_ERROR); exit;
+    }
     $members=array_values(array_filter(people($u),fn($person)=>(bool)$person['enabled']));
-    $base=['user'=>['id'=>(int)$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role'],'workspace'=>$u['workspace']],'people'=>$members,'csrf'=>$_SESSION['csrf']];
+    $base=['user'=>['id'=>(int)$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role'],'workspace'=>$u['workspace']],'people'=>$members,'csrf'=>$csrf];
     if ($view==='home') {
         $gs=goals($u);
         $tasks=rows("SELECT t.id,t.objective,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? ORDER BY t.due,t.id LIMIT 100",[$u['org'],$u['id']]);
@@ -47,27 +56,16 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
     if ($view==='chat') {
         $person=validatePeer($u,$peer);
         $directory=rows('SELECT id,name,role FROM users WHERE org=? AND id<>? AND enabled=1 ORDER BY name',[$u['org'],$u['id']]);
-        $params=[$u['org']];$scope='m.recipient IS NULL';
-        if ($peer) {$scope='((m.author=? AND m.recipient=?) OR (m.author=? AND m.recipient=?))';array_push($params,$u['id'],$peer,$peer,$u['id']);}
-        $forward=$after>0;
-        if ($forward) {$scope.=' AND m.id>?';$params[]=$after;}
-        elseif ($before>0) {$scope.=' AND m.id<?';$params[]=$before;}
-        $order=$forward?'ASC':'DESC';
-        $messages=rows("SELECT m.id,m.author,m.body,m.created,u.name AS author_name FROM messages m JOIN users u ON u.id=m.author WHERE m.org=? AND $scope ORDER BY m.id $order LIMIT 61",$params);
-        $hasMore=count($messages)>60;
-        if ($hasMore) array_pop($messages);
-        if (!$forward) $messages=array_reverse($messages);
-        echo json_encode($base+['peer'=>$peer,'peerName'=>$person['name']??'Workspace','directory'=>$directory,'messages'=>$messages,'hasMore'=>$hasMore,'readOnly'=>$u['expires']<gmdate('Y-m-d')],JSON_THROW_ON_ERROR);exit;
+        echo json_encode($base+chatBatch($u,$peer,$after,$before,$after>0)+['peer'=>$peer,'peerName'=>$person['name']??'Workspace','directory'=>$directory,'readOnly'=>$u['expires']<gmdate('Y-m-d')],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='meetings') {
         $items=rows('SELECT m.id,m.title,m.starts,m.url,m.agenda,m.minutes,u.name AS host_name,a.response FROM meetings m JOIN users u ON u.id=m.host LEFT JOIN attendance a ON a.meeting=m.id AND a.member_id=? WHERE m.org=? ORDER BY m.starts DESC LIMIT 100',[$u['id'],$u['org']]);
-        echo json_encode($base+['items'=>$items,'nativeCalling'=>$u['expires']>=gmdate('Y-m-d')&&conferenceConfig()!==null],JSON_THROW_ON_ERROR);exit;
+        echo json_encode($base+['items'=>$items,'readOnly'=>$u['expires']<gmdate('Y-m-d'),'nativeCalling'=>$u['expires']>=gmdate('Y-m-d')&&conferenceConfig()!==null],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='team') {echo json_encode($base+['items'=>people($u)],JSON_THROW_ON_ERROR);exit;}
     if ($view==='account') {
         $used=(int)one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
-        $cfgPath=dirname(__DIR__).'/config.php';$cfg=is_file($cfgPath)?require $cfgPath:[];$credential=$cfg['firebase_service_account']??dirname(__DIR__,3).'/shared/firebase-service-account.json';if(!is_readable($credential)&&is_readable(dirname(__DIR__).'/azenta-firebase-service-account.json'))$credential=dirname(__DIR__).'/azenta-firebase-service-account.json';
-        echo json_encode($base+['pushConfigured'=>is_string($credential)&&$credential!==''&&is_readable($credential),'license'=>['plan'=>$u['plan'],'expires'=>$u['expires'],'seats'=>(int)$u['seats'],'used'=>$used]],JSON_THROW_ON_ERROR);exit;
+        echo json_encode($base+['pushConfigured'=>pushCredential()!==null,'license'=>['plan'=>$u['plan'],'expires'=>$u['expires'],'seats'=>(int)$u['seats'],'used'=>$used]],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='objective') {
         $g=goal($u,$id);$lead=manages($u,(int)$g['owner']);
@@ -81,6 +79,9 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
 function bindDevice(array $u): never {
     $token=field('token',2048); $hash=hash('sha256',$token);
     $latest=(int)one('SELECT COALESCE(MAX(id),0) AS id FROM alerts WHERE user_id=?',[$u['id']])['id'];
-    query('INSERT INTO devices(token_hash,device_token,user_id,delivered) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE delivered=IF(user_id=VALUES(user_id),delivered,VALUES(delivered)),user_id=VALUES(user_id)',[$hash,$token,$u['id'],$latest]);
+    $cursor=field('cursor',20,true);
+    if ($cursor!=='' && !ctype_digit($cursor)) fail('Invalid inbox cursor.');
+    $baseline=$cursor===''?$latest:min($latest,(int)$cursor);
+    query("INSERT INTO devices(token_hash,device_token,user_id,delivered) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE delivered=IF(user_id=VALUES(user_id),GREATEST(delivered,VALUES(delivered)),VALUES(delivered)),retry_at=IF(user_id=VALUES(user_id),retry_at,'1970-01-01 00:00:00'),user_id=VALUES(user_id)",[$hash,$token,$u['id'],$baseline]);
     http_response_code(204); exit;
 }

@@ -40,11 +40,17 @@ RewriteRule ^(mark\.svg|live\.js|workspace\.css|fonts/Manrope\.ttf|android/(rele
 
 ## Chat and Android notifications
 
-The foreground chat uses incremental authenticated requests, retries with a per-message idempotency key, and fetches older history on demand. Optional Pusher Channels credentials in the private config enable private WebSocket signals. Chat text stays in MySQL. An interrupted WebSocket connection falls back to five-second checks.
+Foreground chat uses incremental authenticated requests, retries with a per-message idempotency key, and fetches older history on demand. Optional Pusher Channels credentials enable private WebSocket signals on the web. Android uses FCM to accelerate incoming chat and inbox refreshes. Open conversations check for updates every 2.5 seconds when a signal is delayed or unavailable.
 
-The MilesWeb PHP application and MySQL-compatible database are the single source of truth for accounts, objectives, tasks, messages, documents, meetings and activity. Firebase Cloud Messaging (FCM) is used only as an Android wake-up and delivery relay. It is not used for database storage, accounts or authorization; the app fetches notification details from Azenta's authenticated activity feed. On Android 13+, Azenta asks for notification permission after sign-in and provides separate Android-managed channels for work, chat and meetings. Delivery depends on Google Play services, network access, the user's channel/permission settings and Android's power policy.
+The MilesWeb PHP application and MySQL-compatible database store accounts, objectives, tasks, messages, documents, meetings and activity. The server sends a high-priority, data-only FCM signal with a generic alert type and routing metadata. Android posts the native alert immediately on receipt for the matching signed-in account. It then fetches missed events from Azenta’s authenticated inbox. Chat content stays in MySQL. On Android 13+, Azenta asks for notification permission after sign-in. Android manages separate work, chat and meeting channels.
 
-To enable FCM, register package `in.ashki.azenta` in Firebase and provide the generated Android configuration as the repository secret `AZENTA_FIREBASE_XML_B64` (the release workflow converts it into a temporary Android resource; never commit it). Place the Firebase service-account JSON outside the public document root and set `firebase_service_account` in the private MilesWeb `config.php` to its absolute path. Grant that service account Firebase Cloud Messaging send permission. The PHP sender transmits only a data-only `sync` signal; the app fetches the authenticated event from MilesWeb and posts the local Android notification. There is no Firebase Realtime Database, Firestore or Firebase Authentication dependency.
+To enable FCM, register package `in.ashki.azenta` in Firebase and set the release secrets `AZENTA_FIREBASE_XML_B64` and `AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON` for the same project. Grant the service account Firebase Cloud Messaging send permission. In MilesWeb's scheduler, run the following command every minute to retry pending pushes after transient failures. New web and Android actions dispatch as soon as the changes are saved.
+
+```cron
+* * * * * php "$HOME/azenta/current/bin/push.php"
+```
+
+Verify with two signed-in Android devices. Send a direct message from one device while the other app is open, then repeat with the recipient app in the background and the screen locked. Confirm that each alert opens the expected conversation and that the inbox catches up after a network interruption.
 
 ## Android releases
 

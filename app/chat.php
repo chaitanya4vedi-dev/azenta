@@ -24,16 +24,24 @@ function signalChat(array $u,int $peer): void {
     $ctx=stream_context_create(['http'=>['method'=>'POST','header'=>"Content-Type: application/json\r\n",'content'=>$body,'timeout'=>1,'follow_location'=>0]]);
     if (@file_get_contents('https://api-'.$r['cluster'].'.pusher.com'.$path.'?'.$params.'&auth_signature='.$sig,false,$ctx)===false) error_log('Azenta realtime signal unavailable');
 }
-function chatMessages(array $u,int $peer=0,int $after=0,int $before=0): void {
-    validatePeer($u,$peer); $params=[$u['org']]; $scope='m.recipient IS NULL';
+function chatBatch(array $u,int $peer,int $after,int $before,bool $forward,int $limit=60): array {
+    $params=[$u['org']]; $scope='m.recipient IS NULL';
     if ($peer) { $scope='((m.author=? AND m.recipient=?) OR (m.author=? AND m.recipient=?))'; array_push($params,$u['id'],$peer,$peer,$u['id']); }
-    $order=$after?'ASC':'DESC';
-    if ($after) { $scope.=' AND m.id>?'; $params[]=$after; }
-    if ($before) { $scope.=' AND m.id<?'; $params[]=$before; }
-    $messages=rows("SELECT m.*,u.name FROM messages m JOIN users u ON u.id=m.author WHERE m.org=? AND $scope ORDER BY m.id $order LIMIT 100",$params);
-    if (!$after) $messages=array_reverse($messages);
-    if (!$after && count($messages)===100) echo '<a href="/?p=chat&amp;id='.$peer.'&amp;before='.(int)$messages[0]['id'].'">Earlier messages</a>';
-    foreach($messages as $m) echo '<article data-id="'.(int)$m['id'].'"><strong>'.h($m['name']).'</strong><small>'.h($m['created']).' UTC</small><p>'.nl2br(h($m['body'])).'</p></article>';
+    $order=$forward?'ASC':'DESC';
+    if ($forward) { $scope.=' AND m.id>?'; $params[]=$after; }
+    elseif ($before) { $scope.=' AND m.id<?'; $params[]=$before; }
+    $messages=rows("SELECT m.id,m.author,m.body,m.created,u.name AS author_name FROM messages m JOIN users u ON u.id=m.author WHERE m.org=? AND $scope ORDER BY m.id $order LIMIT ".($limit+1),$params);
+    $hasMore=count($messages)>$limit;
+    if ($hasMore) array_pop($messages);
+    return ['messages'=>$forward?$messages:array_reverse($messages),'hasMore'=>$hasMore];
+}
+function chatMessages(array $u,int $peer=0,int $after=0,int $before=0,bool $forward=false): void {
+    validatePeer($u,$peer);
+    $batch=chatBatch($u,$peer,$after,$before,$forward,100);
+    $messages=$batch['messages'];
+    if ($forward) header('X-Azenta-More: '.($batch['hasMore']?'1':'0'));
+    elseif ($batch['hasMore']) echo '<a href="/?p=chat&amp;id='.$peer.'&amp;before='.(int)$messages[0]['id'].'">Earlier messages</a>';
+    foreach($messages as $m) echo '<article data-id="'.(int)$m['id'].'"><strong>'.h($m['author_name']).'</strong><small>'.h($m['created']).' UTC</small><p>'.nl2br(h($m['body'])).'</p></article>';
 }
 function chatPage(array $u): void {
     $peer=(int)($_GET['id']??0); $person=validatePeer($u,$peer); $before=(int)($_GET['before']??0);
@@ -41,10 +49,13 @@ function chatPage(array $u): void {
     echo '<form class="chatpick" method="get"><input type="hidden" name="p" value="chat">';
     $directory=rows('SELECT id,name FROM users WHERE org=? AND id<>? AND enabled=1 ORDER BY name',[$u['org'],$u['id']]);
     selectBox('Conversation','id',[0=>'Everyone']+array_column($directory,'name','id'),$peer); endform('Open conversation');
-    panel('Messages'); $r=realtime(); echo '<div id="messages" data-peer="'.$peer.'" data-history="'.$before.'" data-channel="'.h(chatChannel($u,$peer)).'" data-key="'.h($r['key']??'').'" data-cluster="'.h($r['cluster']??'').'">';
+    panel('Messages'); $r=realtime(); echo '<div id="messages" data-peer="'.$peer.'" data-history="'.$before.'" data-channel="'.h(chatChannel($u,$peer)).'" data-key="'.h($r['key']??'').'" data-cluster="'.h($r['cluster']??'').'" data-csrf="'.h($_SESSION['csrf']).'">';
     chatMessages($u,$peer,0,$before); echo '</div>';
     if ($before) echo '<a href="/?p=chat&amp;id='.$peer.'">Return to latest messages</a>';
-    else { echo '<small id="delivery" role="status">Checking for messages</small>'; form('message',['recipient'=>$peer,'nonce'=>bin2hex(random_bytes(16))]); area('Message','body'); endform('Send message'); }
+    else {
+        echo '<small id="delivery" role="status">Checking for messages</small>';
+        if ($u['expires']>=gmdate('Y-m-d')) { form('message',['recipient'=>$peer,'nonce'=>bin2hex(random_bytes(16))]); area('Message','body'); endform('Send message'); }
+    }
     echo '</section>';
 }
 

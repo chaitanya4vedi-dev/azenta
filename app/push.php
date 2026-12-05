@@ -8,40 +8,65 @@ function post(string $url,string $body,string $headers): array {
     $status=(int)substr($http_response_header[0]??'',9,3);
     return [$status,json_decode($result?:'{}',true)];
 }
-function dispatchPendingPush(): void {
+function pushCredential(): ?string {
     $configPath=dirname(__DIR__).'/config.php';
-    if (!is_file($configPath)) return;
-    $config=require $configPath;
+    $config=is_readable($configPath)?require $configPath:[];
     $credential=$config['firebase_service_account']??dirname(__DIR__,3).'/shared/firebase-service-account.json';
-    if (!is_readable($credential)) {
-        $releaseCredential=dirname(__DIR__).'/azenta-firebase-service-account.json';
-        if (is_readable($releaseCredential)) $credential=$releaseCredential;
-    }
-    if (!$credential || !is_readable($credential)) return;
-    if ((int)query("SELECT GET_LOCK('azenta_push_dispatch',0)")->fetchColumn()!==1) return;
-    try {
-        $devices=rows('SELECT d.*,(SELECT MAX(a.id) FROM alerts a WHERE a.user_id=d.user_id) AS latest FROM devices d JOIN users u ON u.id=d.user_id AND u.enabled=1 WHERE EXISTS(SELECT 1 FROM alerts a WHERE a.user_id=d.user_id AND a.id>d.delivered) ORDER BY d.delivered LIMIT 100');
-        if (!$devices) return;
-        $key=json_decode(file_get_contents($credential),true,512,JSON_THROW_ON_ERROR);
-        $now=time(); $aud='https://oauth2.googleapis.com/token';
-        $payload=b64url('{"alg":"RS256","typ":"JWT"}').'.'.b64url(json_encode(['iss'=>$key['client_email'],'scope'=>'https://www.googleapis.com/auth/firebase.messaging','aud'=>$aud,'iat'=>$now,'exp'=>$now+3500]));
-        if (!openssl_sign($payload,$sig,$key['private_key'],OPENSSL_ALGO_SHA256)) throw new RuntimeException('Signing failed');
-        [$status,$oauth]=post($aud,http_build_query(['grant_type'=>'urn:ietf:params:oauth:grant-type:jwt-bearer','assertion'=>$payload.'.'.b64url($sig)]),'Content-Type: application/x-www-form-urlencoded');
-        if ($status!==200) throw new RuntimeException('FCM authorization failed');
-        foreach ($devices as $device) {
-            [$status,$response]=post('https://fcm.googleapis.com/v1/projects/'.rawurlencode($key['project_id']).'/messages:send',json_encode(['message'=>['token'=>$device['device_token'],'data'=>['event'=>'sync'],'android'=>['priority'=>'HIGH','collapse_key'=>'azenta-inbox']]]),"Content-Type: application/json\r\nAuthorization: Bearer ".$oauth['access_token']);
-            if ($status===200) query('UPDATE devices SET delivered=GREATEST(delivered,?) WHERE token_hash=? AND user_id=?',[$device['latest'],$device['token_hash'],$device['user_id']]);
-            elseif (str_contains(json_encode($response),'"UNREGISTERED"')) query('DELETE FROM devices WHERE token_hash=?',[$device['token_hash']]);
-            else error_log('Azenta FCM dispatch deferred, HTTP '.$status);
+    if (is_string($credential) && is_readable($credential)) return $credential;
+    $release=dirname(__DIR__).'/azenta-firebase-service-account.json';
+    return is_readable($release)?$release:null;
+}
+function pushAccessToken(array $key): string {
+    $now=time(); $aud='https://oauth2.googleapis.com/token';
+    $payload=b64url('{"alg":"RS256","typ":"JWT"}').'.'.b64url(json_encode(['iss'=>$key['client_email'],'scope'=>'https://www.googleapis.com/auth/firebase.messaging','aud'=>$aud,'iat'=>$now,'exp'=>$now+3500]));
+    if (!openssl_sign($payload,$sig,$key['private_key'],OPENSSL_ALGO_SHA256)) throw new RuntimeException('Signing failed');
+    [$status,$oauth]=post($aud,http_build_query(['grant_type'=>'urn:ietf:params:oauth:grant-type:jwt-bearer','assertion'=>$payload.'.'.b64url($sig)]),'Content-Type: application/x-www-form-urlencoded');
+    if ($status!==200 || !is_string($oauth['access_token']??null)) throw new RuntimeException('FCM authorization failed');
+    return $oauth['access_token'];
+}
+function dispatchPendingPush(int $org=0,int $user=0): void {
+    $credential=pushCredential();
+    if (!$credential) return;
+    $scope=''; $params=[];
+    if ($org) { $scope.=' AND u.org=?'; $params[]=$org; }
+    if ($user) { $scope.=' AND d.user_id=?'; $params[]=$user; }
+    $devices=rows("SELECT d.token_hash,d.user_id FROM devices d JOIN users u ON u.id=d.user_id AND u.enabled=1 WHERE d.retry_at<=UTC_TIMESTAMP()$scope AND EXISTS(SELECT 1 FROM alerts a WHERE a.user_id=d.user_id AND a.id>d.delivered) ORDER BY d.retry_at,d.delivered LIMIT 100",$params);
+    if (!$devices) return;
+    $key=json_decode(file_get_contents($credential),true,512,JSON_THROW_ON_ERROR);
+    $accessToken=null;
+    foreach ($devices as $row) {
+        // The hash fits MySQL's 64-character named-lock limit.
+        $hash=$row['token_hash'];
+        if ((int)query('SELECT GET_LOCK(?,0)',[$hash])->fetchColumn()!==1) continue;
+        try {
+            // Fetch again under the lock because another dispatcher or a new device binding may have won the race.
+            for ($batch=0;$batch<3;$batch++) {
+                $device=one('SELECT d.device_token,d.user_id,a.id,a.kind,a.destination,a.read_at FROM devices d JOIN users u ON u.id=d.user_id AND u.enabled=1 JOIN alerts a ON a.user_id=d.user_id AND a.id>d.delivered WHERE d.token_hash=? AND d.user_id=? AND d.retry_at<=UTC_TIMESTAMP() ORDER BY a.id DESC LIMIT 1',[$hash,$row['user_id']]);
+                if (!$device) break;
+                $data=['event'=>'sync','user'=>(string)$device['user_id'],'alert'=>(string)$device['id']];
+                if (!$device['read_at']) $data+=['kind'=>$device['kind'],'destination'=>$device['destination']];
+                $accessToken??=pushAccessToken($key);
+                [$status,$response]=post('https://fcm.googleapis.com/v1/projects/'.rawurlencode($key['project_id']).'/messages:send',json_encode(['message'=>['token'=>$device['device_token'],'data'=>$data,'android'=>['priority'=>'HIGH','collapse_key'=>'azenta-inbox','ttl'=>'86400s']]],JSON_THROW_ON_ERROR),"Content-Type: application/json\r\nAuthorization: Bearer ".$accessToken);
+                if ($status===200) query("UPDATE devices SET delivered=GREATEST(delivered,?),retry_at='1970-01-01 00:00:00' WHERE token_hash=? AND user_id=?",[$device['id'],$hash,$device['user_id']]);
+                elseif (str_contains(json_encode($response),'"UNREGISTERED"')) {
+                    query('DELETE FROM devices WHERE token_hash=? AND user_id=?',[$hash,$device['user_id']]);
+                    break;
+                } else {
+                    query('UPDATE devices SET retry_at=UTC_TIMESTAMP()+INTERVAL 1 MINUTE WHERE token_hash=? AND user_id=?',[$hash,$device['user_id']]);
+                    error_log('Azenta FCM dispatch deferred, HTTP '.$status);
+                    break;
+                }
+            }
+        } finally {
+            query('SELECT RELEASE_LOCK(?)',[$hash]);
         }
-    } finally {
-        query("SELECT RELEASE_LOCK('azenta_push_dispatch')");
     }
 }
-function dispatchAfterResponse(): void {
+function dispatchAfterResponse(int $org,int $user=0,?array $sender=null): void {
     session_write_close();
     if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
     elseif (function_exists('litespeed_finish_request')) litespeed_finish_request();
-    try { dispatchPendingPush(); }
+    if ($sender) signalChat($sender,$user);
+    try { dispatchPendingPush($org,$user); }
     catch (Throwable $error) { error_log('Azenta push delivery deferred: '.get_class($error)); }
 }

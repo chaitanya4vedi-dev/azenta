@@ -8,3 +8,9 @@
 .app-download{margin:18px 0}.app-download a{display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid var(--green);color:var(--green);font-weight:700;text-decoration:none}.app-download a:hover{background:var(--green);color:white}
 .call-controls{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.call-controls button:disabled{opacity:.5;cursor:default}.call-videos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}.call-videos figure{background:#153833;color:white;margin:0}.call-videos video{width:100%;display:block}.call-videos figcaption{padding:8px 12px}
 .activity-filters{display:flex;gap:6px;margin:0 0 12px}.activity-filters a{min-height:44px;padding:10px 14px}.activity-filters a[aria-current]{background:#dcebe2;font-weight:700}
+
+.call-placeholder{display:grid;place-items:center;min-height:150px;color:#d0e5dc;padding:20px}
+.call-placeholder[hidden]{display:none}
+.call-videos video{aspect-ratio:16/9;object-fit:contain;background:#102e29}
+.call-videos .call-self{transform:scaleX(-1)}
+.activity-count{background:#e1efe8;color:#164d42;border-radius:12px;padding:1px 7px;font-size:.75rem}

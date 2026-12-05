@@ -53,9 +53,9 @@ function navShell(array $u,string $p): void {
     echo '<div class="shell"><aside>'; brand(); echo '<p class="workspace">'.h($u['workspace']).'</p><nav>';
     $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'activity'=>['Activity','◉'],'account'=>['Account & license','◇']];
     if ($u['platform']) $items['platform']=['Platform admin','⚙'];
-    foreach($items as $key=>[$label,$symbol]) echo '<a '.(($key===$p || ($key==='objectives' && $p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.'</a>';
+    foreach($items as $key=>[$label,$symbol]) echo '<a '.(($key===$p || ($key==='objectives' && $p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
     echo '</nav><div class="identity"><strong>'.h($u['name']).'</strong><small>'.h($u['role']).'</small>'; form('logout'); endform('Sign out'); echo '</div></aside><nav class="thumbnav" aria-label="Quick navigation">';
-    foreach (['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','team'=>'People','activity'=>'Activity'] as $key=>$label) echo '<a '.(($p===$key||($key==='objectives'&&$p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$items[$key][1].'</span>'.$label.'</a>';
+    foreach (['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','team'=>'People','activity'=>'Activity'] as $key=>$label) echo '<a '.(($p===$key||($key==='objectives'&&$p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$items[$key][1].'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
     echo '</nav><main class="content">';
     androidDownload();
 }
