@@ -103,14 +103,17 @@ jobs:
         env:
           DEPLOY_KEY: ${{ secrets.AZENTA_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.AZENTA_KNOWN_HOSTS }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON }}
         run: |
           set -eu
           test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS"
+          test -n "$FIREBASE_SERVICE_ACCOUNT" || { echo 'Configure AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON to enable server push delivery'; exit 1; }
           install -d -m 700 ~/.ssh
           printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           remote=packetwi1@45.199.139.25
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | ssh -o BatchMode=yes "$remote" install-firebase
           release="r-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           tar czf - app bin public database | ssh -o BatchMode=yes "$remote" "$release"
           curl --fail --retry 3 https://azenta.ashki.in/?p=health
