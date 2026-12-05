@@ -187,8 +187,9 @@ public final class WorkspaceActivity extends Activity {
     private void download(String path,String name){DownloadManager.Request req=new DownloadManager.Request(Uri.parse(NativeAlerts.ORIGIN+path));String ck=cookie();if(ck!=null)req.addRequestHeader("Cookie",ck);req.setTitle(name).setDescription("Downloading from your Azenta workspace").setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,UUID.randomUUID()+"-"+name.replaceAll("[^A-Za-z0-9._ -]","_"));req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(req);}
     private void hideKeyboard(View v){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(),0);}
     private void toast(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
-    @Override protected void onResume(){super.onResume();resumed=true;NativeAlerts.refreshAsync(this);handler.removeCallbacks(pollInbox);handler.postDelayed(pollInbox,45000);if(currentView.equals("chat"))scheduleChatPoll();}
+    @Override protected void onResume(){super.onResume();resumed=true;NativeAlerts.refreshAsync(this);handler.removeCallbacks(pollInboxTask);handler.postDelayed(pollInboxTask,45000);if(currentView.equals("chat"))scheduleChatPoll();}
     private void pollInbox(){if(!resumed)return;NativeAlerts.refreshAsync(this);handler.postDelayed(this::pollInbox,45000);}
+    private final Runnable pollInboxTask=this::pollInbox;
     @Override protected void onPause(){resumed=false;handler.removeCallbacksAndMessages(null);super.onPause();}
     @Override public void onBackPressed(){if(currentView.equals("objective")){open("objectives");return;}if(!currentView.equals("home")){open("home");return;}super.onBackPressed();}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);io.shutdownNow();super.onDestroy();}
