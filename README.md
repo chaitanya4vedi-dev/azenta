@@ -1,6 +1,6 @@
 # Azenta
 
-Azenta is a PHP and MySQL work management application with a signed Android client. Both clients use the same HTTPS application, accounts, authorization checks, files and database. Manrope is bundled from a single licensed font source for web screens and native Android controls. The Android client hosts the mobile workspace in WebView and implements notifications, file selection, downloads and APK updates in Android code.
+Azenta is a PHP and MySQL work management application with a signed Android client. Both clients use the same HTTPS application, accounts, authorization checks, files and database. Manrope is bundled from a single licensed font source for web screens and native Android controls. The Android client parses server-rendered workspace forms and records, then constructs Android views for navigation, text, lists, progress, input and actions. It uses native HTTP, private session storage, document selection, notification channels and APK updates.
 
 ## Visibility
 

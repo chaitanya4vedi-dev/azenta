@@ -1,129 +1,177 @@
 package in.ashki.azenta;
 
-import android.app.Activity;
-import android.app.DownloadManager;
-import android.content.ActivityNotFoundException;
-import android.content.Context;
-import android.content.Intent;
-import android.graphics.Color;
+import android.app.*;
+import android.os.*;
+import android.content.*;
 import android.net.Uri;
-import android.os.Bundle;
-import android.os.Environment;
-import android.view.View;
-import android.webkit.*;
+import android.graphics.Color;
+import android.text.InputType;
+import android.view.*;
 import android.widget.*;
-import android.os.Build;
-import java.util.UUID;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.*;
+import java.net.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.nio.charset.StandardCharsets;
 
 public final class WorkspaceActivity extends Activity {
-    private static final String HOME = "https://azenta.ashki.in/";
-    private static final int PICK_FILE = 14;
-    private WebView browser;
-    private LinearLayout root;
-    private Button retry;
-    private ValueCallback<Uri[]> files;
+    private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private final ArrayDeque<String> history=new ArrayDeque<>();
+    private final Handler timer=new Handler(Looper.getMainLooper());
+    private String path="/";
+    private LinearLayout page,root;
+    private ScrollView scroll;
+    private Button menu;
+    private Element navigation;
+    private int generation;
+    private interface Value { String get(); }
+    private Button picker;
+    private final Map<Button,Uri> attachments=new HashMap<>();
 
-    private boolean trusted(Uri uri) {
-        return "https".equals(uri.getScheme()) && "azenta.ashki.in".equals(uri.getHost())
-            && (uri.getPort() == -1 || uri.getPort() == 443) && uri.getUserInfo() == null;
-    }
-
-    @Override public void onCreate(Bundle state) {
+    @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        try {
-            NativeAlerts.schedule(this);
-        } catch (IllegalStateException | SecurityException e) {
-            android.util.Log.w("Azenta", "Background notification scheduling unavailable", e);
-        }
-        if (Build.VERSION.SDK_INT >= 33 && !getPreferences(0).getBoolean("asked",false)) {
-            getPreferences(0).edit().putBoolean("asked",true).apply();
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},9);
-        }
-        Updates.check(this);
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(237,242,240));
-        root.setOnApplyWindowInsetsListener((v, i) -> {
-            v.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(),
-                i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
-            return i;
-        });
-        retry = new Button(this);
-        retry.setText("Workspace unavailable · Retry connection");
-        retry.setVisibility(View.GONE);
-        retry.setOnClickListener(v -> browser.loadUrl(HOME));
-        root.addView(retry);
-        browser = new WebView(this);
-        root.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
+        root=column(); root.setBackgroundColor(0xffedf2f0);
+        root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
+        LinearLayout bar=new LinearLayout(this); bar.setBackgroundColor(0xff153833);root.addView(bar);
+        menu=button(bar,"Azenta  ▾",()->openMenu());
+        button(bar,"Refresh",()->load(path,null,null,false));
+        scroll=new ScrollView(this);root.addView(scroll);page=column();page.setPadding(dp(16),dp(12),dp(16),dp(32));scroll.addView(page);
         setContentView(root);
-        WebSettings settings = browser.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false);
-        browser.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
-                Uri uri = req.getUrl();
-                if (trusted(uri)) return false;
-                if (req.isForMainFrame() && "https".equals(uri.getScheme())) {
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
-                    catch (ActivityNotFoundException e) { toast("No app can open this meeting link."); }
+        try{NativeAlerts.schedule(this);}catch(RuntimeException e){android.util.Log.w("Azenta","Notifications unavailable",e);}
+        if(Build.VERSION.SDK_INT>=33&&!getPreferences(0).getBoolean("asked",false)){
+            getPreferences(0).edit().putBoolean("asked",true).apply();requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},9);
+        }
+        String dest=getIntent().getStringExtra("destination");
+        load(state!=null?state.getString("page","/"):dest!=null&&dest.startsWith("/?p=")?dest:"/",null,null,false);
+        Updates.check(this);
+    }
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
+    private Button button(LinearLayout l,String title,Runnable action){
+        Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setBackgroundColor(0xff14645c);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);params.setMargins(0,dp(3),dp(3),dp(3));l.addView(b,params);b.setOnClickListener(v->action.run());return b;
+    }
+    private void label(LinearLayout l,String text,int size){
+        if(text.isEmpty())return;TextView t=new TextView(this);t.setText(text);t.setTextSize(size);t.setTextColor(0xff153833);t.setTextIsSelectable(true);t.setPadding(0,dp(4),0,dp(4));l.addView(t);
+    }
+    private void openMenu(){
+        if(navigation==null)return;PopupMenu popup=new PopupMenu(this,menu);
+        for(Element a:navigation.select("a[href]"))popup.getMenu().add(a.text()).setOnMenuItemClickListener(i->{link(a);return true;});
+        popup.show();
+    }
+    private void link(Element a){
+        String href=a.attr("href");
+        if(href.startsWith("/?p=file")){download(href,a.text());return;}
+        if(href.startsWith("/")&&!href.startsWith("//"))load(href,null,null,true);
+        else if(href.startsWith("https://"))startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(href)));
+    }
+    private void download(String href,String name){
+        DownloadManager.Request req=new DownloadManager.Request(Uri.parse(NativeAlerts.ORIGIN+href));
+        String c=cookie();if(c!=null)req.addRequestHeader("Cookie",c);
+        req.setTitle(name).setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,UUID.randomUUID()+"-"+name.replaceAll("[^a-zA-Z0-9._ -]","_")).setNotificationVisibility(1);
+        ((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(req);
+    }
+    private String cookie(){return getSharedPreferences("session",0).getString("cookie",null);}
+    private void load(String target,Map<String,String> fields,Uri attachment,boolean remember){
+        if(!target.startsWith("/")||target.startsWith("//"))return;
+        int ticket=++generation; String previous=path;
+        page.setEnabled(false);menu.setEnabled(false);
+        io.execute(()->{
+            try{
+                String location=target;Document doc=null;
+                for(int hop=0;hop<4;hop++){
+                    HttpURLConnection conn=NativeAlerts.open(location,cookie());
+                    try{
+                        if(hop==0&&fields!=null)send(conn,fields,attachment);
+                        int status=conn.getResponseCode();
+                        for(Map.Entry<String,List<String>> header:conn.getHeaderFields().entrySet())
+                            if("Set-Cookie".equalsIgnoreCase(header.getKey()))for(String val:header.getValue())
+                                if(val.startsWith("azenta="))getSharedPreferences("session",0).edit().putString("cookie",val.split(";",2)[0]).apply();
+                        if(status==303||status==302){location=conn.getHeaderField("Location");if(location==null||!location.startsWith("/")||location.startsWith("//"))throw new IOException();continue;}
+                        try(InputStream in=status>=400?conn.getErrorStream():conn.getInputStream()){doc=Jsoup.parse(in,"UTF-8",NativeAlerts.ORIGIN);}
+                        break;
+                    }finally{conn.disconnect();}
                 }
-                return true;
-            }
-            @Override public void onPageFinished(WebView v, String url) {
-                if (trusted(Uri.parse(url))) {
-                    CookieManager.getInstance().flush();
-                    NativeAlerts.refreshAsync(WorkspaceActivity.this);
-                }
-            }
-            @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
-                retry.setVisibility(View.GONE);
-            }
-            @Override public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError e) {
-                if (req.isForMainFrame()) retry.setVisibility(View.VISIBLE);
-            }
+                if(doc==null)throw new IOException();
+                Document model=doc;String finalPath=location;
+                runOnUiThread(()->{if(ticket!=generation||isDestroyed())return;
+                    if(remember&&!previous.equals(finalPath))history.push(previous);path=finalPath;
+                    page.removeAllViews();attachments.clear();navigation=model.selectFirst("aside nav");
+                    menu.setEnabled(navigation!=null);page.setEnabled(true);
+                    Element main=model.selectFirst("main.content,section.entry,main.errorpage");
+                    if(main!=null)render(main,page);else label(page,"Workspace unavailable",20);
+                    scroll.scrollTo(0,0);NativeAlerts.refreshAsync(this);startChatRefresh();
+                });
+            }catch(Exception e){runOnUiThread(()->{if(ticket==generation&&!isDestroyed()){page.setEnabled(true);menu.setEnabled(navigation!=null);label(page,"Connection failed. Tap Refresh to retry.",16);}});}
         });
-        browser.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (files != null) files.onReceiveValue(null);
-                files = callback;
-                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
-                try { startActivityForResult(pick, PICK_FILE); }
-                catch (ActivityNotFoundException e) { files.onReceiveValue(null); files=null; toast("No document picker available."); }
-                return true;
+    }
+    private void send(HttpURLConnection conn,Map<String,String> fields,Uri file)throws IOException{
+        conn.setRequestMethod("POST");conn.setDoOutput(true);
+        String boundary="Azenta"+UUID.randomUUID();
+        conn.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary);
+        try(DataOutputStream out=new DataOutputStream(conn.getOutputStream())){
+            for(Map.Entry<String,String> f:fields.entrySet()){out.writeBytes("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+f.getKey()+"\"\r\n\r\n");out.write(f.getValue().getBytes(StandardCharsets.UTF_8));out.writeBytes("\r\n");}
+            if(file!=null){
+                String name="document";try(android.database.Cursor c=getContentResolver().query(file,new String[]{"_display_name"},null,null,null)){if(c!=null&&c.moveToFirst())name=c.getString(0);}
+                out.writeBytes("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\""+name.replaceAll("[^A-Za-z0-9._ -]","_")+"\"\r\nContent-Type: application/octet-stream\r\n\r\n");
+                try(InputStream in=getContentResolver().openInputStream(file)){byte[] buf=new byte[8192];int n,total=0;while((n=in.read(buf))!=-1){total+=n;if(total>8388608)throw new IOException("File too large");out.write(buf,0,n);}}
+                out.writeBytes("\r\n");
             }
-        });
-        browser.setDownloadListener((url, agent, disposition, mime, size) -> {
-            Uri uri = Uri.parse(url);
-            if (!trusted(uri)) return;
-            String name = URLUtil.guessFileName(url, disposition, mime).replaceAll("[^a-zA-Z0-9._ -]", "_");
-            DownloadManager.Request request = new DownloadManager.Request(uri);
-            String cookie = CookieManager.getInstance().getCookie(HOME);
-            if (cookie != null) request.addRequestHeader("Cookie", cookie);
-            request.setTitle(name).setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, UUID.randomUUID()+"-"+name)
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            try { ((DownloadManager)getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(request); toast("Downloading "+name); }
-            catch (RuntimeException e) { toast("Download unavailable."); }
-        });
-        if (state == null || browser.restoreState(state) == null) {
-            String path=getIntent().getStringExtra("destination");
-            browser.loadUrl(path != null && path.startsWith("/?p=") ? HOME+path.substring(1) : HOME);
+            out.writeBytes("--"+boundary+"--\r\n");
         }
     }
-
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request == PICK_FILE && files != null) {
-            Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
-            files.onReceiveValue(uri != null && "content".equals(uri.getScheme()) ? new Uri[]{uri} : null);
-            files = null;
+    private void render(Element e,LinearLayout l){
+        if(e.hasClass("app-download"))return;
+        switch(e.tagName()){
+            case "form": form(e,l);return;
+            case "a": button(l,e.text(),()->link(e));return;
+            case "details":
+                LinearLayout inside=column();button(l,e.selectFirst("summary").text()+"  ▾",()->inside.setVisibility(inside.getVisibility()==View.GONE?View.VISIBLE:View.GONE));
+                l.addView(inside);inside.setVisibility(View.GONE);
+                for(Element child:e.children())if(!child.tagName().equals("summary"))render(child,inside);return;
+            case "h1":case "h2":case "h3":label(l,e.text(),e.tagName().equals("h1")?28:21);return;
+            case "progress":ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(Integer.parseInt(e.attr("max")));progress.setProgress(Integer.parseInt(e.attr("value")));l.addView(progress);return;
+            case "tr":label(l,String.join("   ",e.children().eachText()),15);return;
+            case "script":case "img":return;
+            default:for(Node node:e.childNodes()){if(node instanceof TextNode)label(l,((TextNode)node).text().trim(),16);else if(node instanceof Element)render((Element)node,l);}
         }
     }
-    @Override public void onBackPressed() { if (browser.canGoBack()) browser.goBack(); else super.onBackPressed(); }
-    @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state); browser.saveState(state); }
-    @Override protected void onDestroy() { if (files != null) files.onReceiveValue(null); browser.destroy(); super.onDestroy(); }
-    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
+    private void form(Element f,LinearLayout l){
+        Map<String,Value> values=new LinkedHashMap<>();Button[] file={null};
+        for(Element e:f.select("input,textarea,select")){
+            String name=e.attr("name"),type=e.attr("type");
+            if(type.equals("hidden")){values.put(name,()->e.attr("value"));continue;}
+            String title=e.parent().ownText();label(l,title,15);
+            if(type.equals("file")){file[0]=button(l,"Choose file",()->{picker=file[0];startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),14);});continue;}
+            if(e.tagName().equals("select")){
+                Spinner spin=new Spinner(this);List<Element> opts=e.select("option");
+                List<String> names=new ArrayList<>();int selected=0;for(Element o:opts){if(o.hasAttr("selected"))selected=names.size();names.add(o.text());}
+                spin.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names));spin.setSelection(selected);l.addView(spin);
+                values.put(name,()->opts.isEmpty()?"":opts.get(spin.getSelectedItemPosition()).attr("value"));continue;
+            }
+            EditText edit=new EditText(this);edit.setSingleLine(!e.tagName().equals("textarea"));
+            if(type.equals("password"))edit.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            if(type.equals("number"))edit.setInputType(InputType.TYPE_CLASS_NUMBER);
+            if(type.equals("email"))edit.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+            edit.setHint(type.equals("date")?"YYYY-MM-DD":type.equals("datetime-local")?"YYYY-MM-DDTHH:MM":title);
+            edit.setText(e.tagName().equals("textarea")?e.text():e.attr("value"));l.addView(edit);
+            values.put(name,()->edit.getText().toString());
+        }
+        Element submit=f.selectFirst("button");if(submit==null)return;
+        Button b=button(l,submit.text(),()->{
+            Map<String,String> data=new LinkedHashMap<>();for(Map.Entry<String,Value> field:values.entrySet())data.put(field.getKey(),field.getValue().get());
+            if(f.attr("method").equalsIgnoreCase("post"))load(path,data,attachments.get(file[0]),true);
+            else{Uri.Builder uri=new Uri.Builder().path("/");for(Map.Entry<String,String> entry:data.entrySet())uri.appendQueryParameter(entry.getKey(),entry.getValue());load(uri.build().toString(),null,null,true);}
+        });
+    }
+    @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req==14&&res==RESULT_OK&&data!=null&&picker!=null){attachments.put(picker,data.getData());picker.setText("File selected");}}
+    private void startChatRefresh(){timer.removeCallbacksAndMessages(null);if(path.contains("p=chat")&&!path.contains("before="))timer.postDelayed(()->{
+        if(isFinishing()||isDestroyed())return;
+        if(hasWindowFocus()&&!(getCurrentFocus() instanceof EditText))load(path,null,null,false);else startChatRefresh();
+    },6000);}
+    @Override public void onBackPressed(){if(history.isEmpty())super.onBackPressed();else load(history.pop(),null,null,false);}
+    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("page",path);}
+    @Override protected void onDestroy(){timer.removeCallbacksAndMessages(null);io.shutdownNow();super.onDestroy();}
 }
-

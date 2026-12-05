@@ -6,7 +6,7 @@ import android.app.job.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.webkit.CookieManager;
+
 import org.json.*;
 import java.net.*;
 import java.io.*;
@@ -36,7 +36,7 @@ public final class NativeAlerts extends JobService {
 
     private static boolean sync(Context ctx) {
         SharedPreferences prefs=ctx.getSharedPreferences("inbox",0);
-        String cookie=CookieManager.getInstance().getCookie(ORIGIN+"/");
+        String cookie=ctx.getSharedPreferences("session",0).getString("cookie",null);
         if (cookie==null) return true;
         try {
             long previous=prefs.getLong("user",0), cursor=prefs.getLong("cursor",0);
@@ -47,7 +47,7 @@ public final class NativeAlerts extends JobService {
                 if (conn.getResponseCode()!=200) return false;
                 feed=new JSONObject(read(conn.getInputStream()));
             } finally { conn.disconnect(); }
-            if (!cookie.equals(CookieManager.getInstance().getCookie(ORIGIN+"/"))) return true;
+            if (!cookie.equals(ctx.getSharedPreferences("session",0).getString("cookie",null))) return true;
             long user=feed.getLong("user");
             String token=prefs.getString("token","");
             if (!token.isEmpty() && !prefs.getString("bound","").equals(user+":"+token)) {

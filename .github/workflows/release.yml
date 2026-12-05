@@ -49,6 +49,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.9'}
       - run: gradle -p android assembleDebug
+      - name: Enable Android emulator acceleration
+        run: sudo chmod 666 /dev/kvm
+      - name: Exercise native Android sign-in controls
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: bash tests/android-launch.sh
       - name: Build signed update
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:

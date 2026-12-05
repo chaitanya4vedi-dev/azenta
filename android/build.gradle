@@ -50,3 +50,4 @@ if (file('firebase-config.xml').exists()) {
     }
     tasks.named('preBuild').configure { dependsOn configTask }
 }
+dependencies { implementation 'org.jsoup:jsoup:1.18.3' }
