@@ -104,16 +104,28 @@ public final class WorkspaceActivity extends Activity {
     private void open(String view){currentView=view;fetch(view,true);}
     private void fetch(String view,boolean remember){
         int ticket=++requestId;String query="/?p=api&view="+enc(view)+(view.equals("objective")?"&id="+objectiveId:view.equals("chat")?"&peer="+chatPeer:"");
-        io.execute(()->{try{HttpURLConnection c=NativeAlerts.open(query,cookie());int status=c.getResponseCode();String payload=NativeAlerts.read(status>=400?c.getErrorStream():c.getInputStream());c.disconnect();JSONObject d=new JSONObject(payload);
+        io.execute(()->{try{HttpURLConnection c=NativeAlerts.open(query,cookie());int status=c.getResponseCode();captureSession(c);String payload=NativeAlerts.read(status>=400?c.getErrorStream():c.getInputStream());c.disconnect();JSONObject d=new JSONObject(payload);
             runOnUiThread(()->{if(ticket!=requestId||isFinishing())return;if(status==401){currentData=d;showLogin(false);drawBottom();}else if(status!=200){toast("Azenta could not load this screen. Pull down to retry.");}else{currentView=view;currentData=d;drawBottom();render(view,d);askForNotifications();NativeAlerts.refreshAsync(this);if(view.equals("chat"))scheduleChatPoll();}});
         }catch(Exception e){runOnUiThread(()->{if(ticket==requestId){if(currentData==null)showLogin(true);else toast("Connection problem. Pull down to retry.");}});}});
     }
+    private void captureSession(HttpURLConnection connection) {
+        for (Map.Entry<String,List<String>> header : connection.getHeaderFields().entrySet()) {
+            if (!"Set-Cookie".equalsIgnoreCase(header.getKey())) continue;
+            for (String value : header.getValue()) {
+                if (value.startsWith("azenta=")) {
+                    getSharedPreferences("session", 0).edit()
+                        .putString("cookie", value.split(";", 2)[0]).apply();
+                }
+            }
+        }
+    }
+
     private String cookie(){return getSharedPreferences("session",0).getString("cookie",null);}
     private void askForNotifications(){if(Build.VERSION.SDK_INT>=33&&currentData!=null&&currentData.has("user")&&!getPreferences(0).getBoolean("asked_notifications",false)){getPreferences(0).edit().putBoolean("asked_notifications",true).apply();requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},9);}}
     private static String enc(String s){try{return URLEncoder.encode(s,"UTF-8");}catch(Exception e){return s;}}
     private void post(Map<String,String> fields,Runnable success){
         fields.put("csrf",currentData==null?"":currentData.optString("csrf"));
-        io.execute(()->{try{HttpURLConnection c=NativeAlerts.open("/",cookie());c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");StringBuilder b=new StringBuilder();for(Map.Entry<String,String> f:fields.entrySet()){if(b.length()>0)b.append('&');b.append(enc(f.getKey())).append('=').append(enc(f.getValue()));}try(OutputStream out=c.getOutputStream()){out.write(b.toString().getBytes(StandardCharsets.UTF_8));}int status=c.getResponseCode();for(Map.Entry<String,List<String>> h:c.getHeaderFields().entrySet())if("Set-Cookie".equalsIgnoreCase(h.getKey()))for(String v:h.getValue())if(v.startsWith("azenta="))getSharedPreferences("session",0).edit().putString("cookie",v.split(";",2)[0]).apply();InputStream in=status>=400?c.getErrorStream():c.getInputStream();if(in!=null)NativeAlerts.read(in);c.disconnect();runOnUiThread(()->{if(status==303||status==204){if(success!=null)success.run();else fetch(currentView,false);}else toast(status==422?"Please check the fields and try again.":"Could not save. Check your connection and try again.");});}catch(Exception e){runOnUiThread(()->toast("Could not connect to Azenta."));}});
+        io.execute(()->{try{HttpURLConnection c=NativeAlerts.open("/",cookie());c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");StringBuilder b=new StringBuilder();for(Map.Entry<String,String> f:fields.entrySet()){if(b.length()>0)b.append('&');b.append(enc(f.getKey())).append('=').append(enc(f.getValue()));}try(OutputStream out=c.getOutputStream()){out.write(b.toString().getBytes(StandardCharsets.UTF_8));}int status=c.getResponseCode();captureSession(c);InputStream in=status>=400?c.getErrorStream():c.getInputStream();if(in!=null)NativeAlerts.read(in);c.disconnect();runOnUiThread(()->{if(status==303||status==204){if(success!=null)success.run();else fetch(currentView,false);}else toast(status==422?"Please check the fields and try again.":"Could not save. Check your connection and try again.");});}catch(Exception e){runOnUiThread(()->toast("Could not connect to Azenta."));}});
     }
     private Map<String,String> fields(String action){Map<String,String> f=new LinkedHashMap<>();f.put("action",action);return f;}
     private EditText edit(String hint,int type){EditText e=new EditText(this);e.setHint(hint);e.setTextSize(15);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setTypeface(manrope);e.setPadding(dp(14),dp(11),dp(14),dp(11));e.setMinHeight(dp(50));e.setBackground(bg(WHITE,2));e.setInputType(type);LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(10);body.addView(e,p);return e;}
