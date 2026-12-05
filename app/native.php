@@ -10,7 +10,7 @@ function nativeFeed(?array $u): never {
     echo json_encode(['user'=>(int)$u['id'],'csrf'=>$_SESSION['csrf'],'latest'=>$latest,'events'=>$events]); exit;
 }
 
-function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0): never {
+function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int $before=0): never {
     header('Content-Type: application/json; charset=utf-8');
     if (!$u) {http_response_code(401); echo json_encode(['authenticated'=>false,'csrf'=>$_SESSION['csrf']]); exit;}
     $members=array_values(array_filter(people($u),fn($person)=>(bool)$person['enabled']));
@@ -42,9 +42,15 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0): n
         $directory=rows('SELECT id,name,role FROM users WHERE org=? AND id<>? AND enabled=1 ORDER BY name',[$u['org'],$u['id']]);
         $params=[$u['org']];$scope='m.recipient IS NULL';
         if ($peer) {$scope='((m.author=? AND m.recipient=?) OR (m.author=? AND m.recipient=?))';array_push($params,$u['id'],$peer,$peer,$u['id']);}
-        if ($after) {$scope.=' AND m.id>?';$params[]=$after;}
-        $messages=rows("SELECT m.id,m.author,m.body,m.created,u.name AS author_name FROM messages m JOIN users u ON u.id=m.author WHERE m.org=? AND $scope ORDER BY m.id DESC LIMIT 60",$params);
-        echo json_encode($base+['peer'=>$peer,'peerName'=>$person['name']??'Workspace','directory'=>$directory,'messages'=>array_reverse($messages)],JSON_THROW_ON_ERROR);exit;
+        $forward=$after>0;
+        if ($forward) {$scope.=' AND m.id>?';$params[]=$after;}
+        elseif ($before>0) {$scope.=' AND m.id<?';$params[]=$before;}
+        $order=$forward?'ASC':'DESC';
+        $messages=rows("SELECT m.id,m.author,m.body,m.created,u.name AS author_name FROM messages m JOIN users u ON u.id=m.author WHERE m.org=? AND $scope ORDER BY m.id $order LIMIT 61",$params);
+        $hasMore=count($messages)>60;
+        if ($hasMore) array_pop($messages);
+        if (!$forward) $messages=array_reverse($messages);
+        echo json_encode($base+['peer'=>$peer,'peerName'=>$person['name']??'Workspace','directory'=>$directory,'messages'=>$messages,'hasMore'=>$hasMore,'readOnly'=>$u['expires']<gmdate('Y-m-d')],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='meetings') {
         $items=rows('SELECT m.id,m.title,m.starts,m.url,m.agenda,m.minutes,u.name AS host_name,a.response FROM meetings m JOIN users u ON u.id=m.host LEFT JOIN attendance a ON a.meeting=m.id AND a.member_id=? WHERE m.org=? ORDER BY m.starts DESC LIMIT 100',[$u['id'],$u['org']]);

@@ -6,15 +6,21 @@ import android.os.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.view.*;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import org.json.*;
 import java.io.*;
 import java.net.*;
@@ -36,9 +42,16 @@ public final class WorkspaceActivity extends Activity {
     private String taskFilter="Open";
     private JSONObject currentData;
     private LinearLayout root,toolbar,bottom,body;
+    private View toolbarInbox;
+    private boolean keyboardVisible;
     private ScrollView scroll;
     private TextView toolbarTitle;
-    private EditText chatInput;
+    private LinearLayout chatComposer, chatMessages;
+    private Button earlierMessages;
+    private final Map<Integer, String> chatDrafts = new HashMap<>();
+    private long firstMessage, lastMessage;
+    private int chatGeneration;
+    private boolean chatPageLoading;
     private Uri uploadUri;
     private Map<String,String> uploadFields;
     private int requestId;
@@ -46,7 +59,12 @@ public final class WorkspaceActivity extends Activity {
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
         try{manrope=getResources().getFont(R.font.manrope);}catch(RuntimeException ex){manrope=Typeface.create("sans-serif",Typeface.NORMAL);}
-        getWindow().setStatusBarColor(FOREST);getWindow().setNavigationBarColor(WHITE);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(false);
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(true);
         buildFrame();
         try{NativeAlerts.schedule(this);}catch(RuntimeException ex){android.util.Log.w("Azenta","Notification scheduler unavailable",ex);}
         currentView = destinationView(getIntent().getStringExtra("destination"));
@@ -57,17 +75,86 @@ public final class WorkspaceActivity extends Activity {
     private LinearLayout col(){LinearLayout x=new LinearLayout(this);x.setOrientation(LinearLayout.VERTICAL);return x;}
     private LinearLayout row(){LinearLayout x=new LinearLayout(this);x.setOrientation(LinearLayout.HORIZONTAL);x.setGravity(Gravity.CENTER_VERTICAL);return x;}
     private LinearLayout.LayoutParams lp(int w,int h){return new LinearLayout.LayoutParams(w<0?w:dp(w),h<0?h:dp(h));}
-    private void buildFrame(){
-        root=col();root.setBackgroundColor(CANVAS);
-        toolbar=row();toolbar.setBackgroundColor(FOREST);toolbar.setPadding(dp(18),0,dp(12),0);root.addView(toolbar,lp(-1,60));
-        ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.icon);toolbar.addView(mark,lp(34,34));
-        toolbarTitle=txt("Azenta",18,WHITE,true);LinearLayout.LayoutParams titleParams=lp(0,-2);titleParams.weight=1;titleParams.leftMargin=dp(10);toolbar.addView(toolbarTitle,titleParams);
-        TextView inbox=txt("◉",22,WHITE,true);inbox.setGravity(Gravity.CENTER);inbox.setContentDescription("Open notifications");toolbar.addView(inbox,lp(44,48));inbox.setOnClickListener(v->open("inbox"));
-        TextView more=txt("⋮",25,WHITE,true);more.setGravity(Gravity.CENTER);more.setContentDescription("More options");toolbar.addView(more,lp(40,48));more.setOnClickListener(v->openMore());
-        scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        body=col();body.setPadding(dp(20),dp(20),dp(20),dp(28));scroll.addView(body);
-        bottom=row();bottom.setPadding(dp(5),dp(5),dp(5),dp(7));bottom.setBackgroundColor(FOREST);root.addView(bottom,lp(-1,64));
+    private void buildFrame() {
+        root = col();
+        root.setBackgroundColor(CANVAS);
+        View statusSpace = new View(this);
+        statusSpace.setBackgroundColor(FOREST);
+        root.addView(statusSpace, lp(-1, 0));
+
+        toolbar = row();
+        toolbar.setBackgroundColor(FOREST);
+        toolbar.setPadding(dp(18), 0, dp(8), 0);
+        root.addView(toolbar, lp(-1, 60));
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.icon);
+        toolbar.addView(mark, lp(34, 34));
+        toolbarTitle = txt("Azenta", 19, WHITE, true);
+        toolbarTitle.setSingleLine();
+        toolbarTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams titleParams = lp(0, -2);
+        titleParams.weight = 1;
+        titleParams.leftMargin = dp(10);
+        toolbar.addView(toolbarTitle, titleParams);
+        toolbarInbox = iconButton("inbox", "Open inbox", () -> open("inbox"));
+        toolbarInbox.setVisibility(View.GONE);
+        toolbar.addView(toolbarInbox, lp(48, 48));
+        toolbar.addView(iconButton("menu", "More options", this::openMore), lp(48, 48));
+
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        body = col();
+        body.setFocusableInTouchMode(true);
+        body.setPadding(dp(18), dp(20), dp(18), dp(26));
+        scroll.addView(body);
+        chatComposer = col();
+        chatComposer.setVisibility(View.GONE);
+        root.addView(chatComposer, lp(-1, -2));
+        bottom = row();
+        bottom.setGravity(Gravity.CENTER);
+        bottom.setPadding(dp(5), dp(3), dp(5), dp(3));
+        bottom.setBackgroundColor(WHITE);
+        bottom.setVisibility(View.GONE);
+        root.addView(bottom, lp(-1, -2));
         setContentView(root);
+
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
+            Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            root.setPadding(safe.left, 0, safe.right, Math.max(safe.bottom, ime.bottom));
+            ViewGroup.LayoutParams space = statusSpace.getLayoutParams();
+            if (space.height != safe.top) {
+                space.height = safe.top;
+                statusSpace.setLayoutParams(space);
+            }
+            keyboardVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
+            updateNavigationVisibility();
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(root);
+    }
+
+    private View iconButton(String symbol, String description, Runnable action) {
+        FrameLayout button = new FrameLayout(this);
+        button.setContentDescription(description);
+        button.setFocusable(true);
+        button.setBackground(pressable(Color.TRANSPARENT, 0x30ffffff));
+        button.addView(new WorkspaceIcon(this, symbol, WHITE),
+                new FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER));
+        button.setOnClickListener(view -> action.run());
+        return button;
+    }
+
+    private RippleDrawable pressable(int color, int ripple) {
+        return new RippleDrawable(ColorStateList.valueOf(ripple), bg(color, 0), bg(WHITE, 0));
+    }
+
+    private GradientDrawable outline(int fill) {
+        GradientDrawable shape = bg(fill, 0);
+        shape.setStroke(dp(1), LINE);
+        return shape;
     }
     private TextView txt(String value,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setTypeface(Typeface.create(manrope,bold?Typeface.BOLD:Typeface.NORMAL));t.setLineSpacing(dp(2),1f);return t;}
     private void label(String value,int size){if(value==null||value.isEmpty())return;TextView t=txt(value,size,INK,false);t.setPadding(0,dp(3),0,dp(5));body.addView(t);}
@@ -77,20 +164,54 @@ public final class WorkspaceActivity extends Activity {
         if(subtitle!=null&&!subtitle.isEmpty()){TextView s=txt(subtitle,14,MUTED,false);s.setPadding(0,0,0,dp(14));body.addView(s);}
         else spacer(12);
     }
-    private LinearLayout card(){LinearLayout c=col();c.setPadding(dp(16),dp(14),dp(16),dp(14));c.setBackground(bg(WHITE,3));LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(12);body.addView(c,p);return c;}
+    private LinearLayout card(){LinearLayout c=col();c.setPadding(dp(16),dp(14),dp(16),dp(14));c.setBackground(outline(WHITE));LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(12);body.addView(c,p);return c;}
     private LinearLayout inlineCard(LinearLayout parent){LinearLayout c=col();c.setPadding(dp(14),dp(12),dp(14),dp(12));c.setBackground(bg(WHITE,3));LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(9);parent.addView(c,p);return c;}
     private void spacer(int h){View v=new View(this);body.addView(v,lp(1,h));}
-    private Button action(String text,Runnable callback){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextColor(WHITE);b.setTextSize(14);b.setTypeface(Typeface.create(manrope,Typeface.BOLD));b.setMinHeight(dp(44));b.setPadding(dp(15),0,dp(15),0);b.setBackground(bg(GREEN,2));b.setOnClickListener(v->callback.run());return b;}
-    private void addAction(String text,Runnable callback){LinearLayout.LayoutParams p=lp(-2,46);p.bottomMargin=dp(8);body.addView(action(text,callback),p);}
+    private Button action(String text,Runnable callback){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextColor(WHITE);b.setTextSize(14);b.setTypeface(Typeface.create(manrope,Typeface.BOLD));b.setMinHeight(dp(48));b.setPadding(dp(15),0,dp(15),0);b.setBackground(pressable(GREEN, 0x35ffffff));b.setOnClickListener(v->callback.run());return b;}
+    private void addAction(String text,Runnable callback){LinearLayout.LayoutParams p=lp(-2,-2);p.bottomMargin=dp(8);body.addView(action(text,callback),p);}
     private void chipRow(String[] names,String selected,java.util.function.Consumer<String> choose){
         HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);LinearLayout items=row();
         for(String name:names){TextView c=txt(name,12,name.equals(selected)?WHITE:GREEN,true);c.setGravity(Gravity.CENTER);c.setPadding(dp(13),dp(9),dp(13),dp(9));c.setBackground(bg(name.equals(selected)?GREEN:PALE,2));LinearLayout.LayoutParams p=lp(-2,36);p.rightMargin=dp(7);items.addView(c,p);c.setOnClickListener(v->choose.accept(name));}
         rail.addView(items);LinearLayout.LayoutParams p=lp(-1,42);p.bottomMargin=dp(12);body.addView(rail,p);
     }
-    private void drawBottom(){
-        bottom.removeAllViews();boolean signed=currentData!=null&&currentData.has("user");bottom.setVisibility(signed?View.VISIBLE:View.GONE);if(!signed)return;
-        String[] labels={"Home","Targets","Tasks","Chat","Inbox"};String[] views={"home","objectives","tasks","chat","inbox"};
-        for(int i=0;i<views.length;i++){final String v=views[i];LinearLayout item=col();item.setGravity(Gravity.CENTER);String icon=new String[]{"⌂","◎","✓","◌","◉"}[i];TextView glyph=txt(icon,18,v.equals(currentView)?WHITE:0xffb7cbc4,true);glyph.setGravity(Gravity.CENTER);TextView name=txt(labels[i],10,v.equals(currentView)?WHITE:0xffb7cbc4,v.equals(currentView));name.setGravity(Gravity.CENTER);item.addView(glyph);item.addView(name);bottom.addView(item,new LinearLayout.LayoutParams(0,-1,1));item.setOnClickListener(view->open(v));}
+    private void updateNavigationVisibility() {
+        boolean signedIn = currentData != null && currentData.has("user");
+        toolbarInbox.setVisibility(signedIn ? View.VISIBLE : View.GONE);
+        bottom.setVisibility(signedIn && !keyboardVisible ? View.VISIBLE : View.GONE);
+    }
+
+    private void drawBottom() {
+        bottom.removeAllViews();
+        updateNavigationVisibility();
+        if (currentData == null || !currentData.has("user")) return;
+        toolbarTitle.setText(user().optString("workspace", "Azenta"));
+        String[] labels = {"Home", "Targets", "Tasks", "Chat", "Inbox"};
+        String[] views = {"home", "objectives", "tasks", "chat", "inbox"};
+        String active = switch (currentView) {
+            case "objective" -> "objectives";
+            case "task_discussion" -> "tasks";
+            default -> currentView;
+        };
+        for (int i = 0; i < views.length; i++) {
+            String destination = views[i];
+            boolean selected = destination.equals(active);
+            LinearLayout tab = col();
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(dp(1), dp(6), dp(1), dp(6));
+            tab.setMinimumHeight(dp(56));
+            tab.setSelected(selected);
+            tab.setFocusable(true);
+            tab.setContentDescription(labels[i]);
+            tab.setBackground(pressable(selected ? PALE : WHITE, 0x200b4d47));
+            int tone = selected ? FOREST : MUTED;
+            tab.addView(new WorkspaceIcon(this, destination, tone), lp(22, 22));
+            TextView caption = txt(labels[i], 11, tone, selected);
+            caption.setGravity(Gravity.CENTER);
+            caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tab.addView(caption, lp(-1, -2));
+            bottom.addView(tab, new LinearLayout.LayoutParams(0, -2, 1));
+            tab.setOnClickListener(view -> open(destination));
+        }
     }
     private void openMore(){
         PopupMenu menu=new PopupMenu(this,toolbarTitle);
@@ -100,7 +221,14 @@ public final class WorkspaceActivity extends Activity {
         menu.getMenu().add("Check for app update").setOnMenuItemClickListener(i->{checkUpdate();return true;});
         menu.getMenu().add("Refresh this screen").setOnMenuItemClickListener(i->{fetch(currentView,false);return true;});menu.show();
     }
-    private void open(String view){currentView=view;fetch(view,true);}
+    private void open(String view) {
+        if ("chat".equals(currentView) || "chat".equals(view)) {
+            chatGeneration++;
+            chatComposer.setVisibility(View.GONE);
+        }
+        currentView = view;
+        fetch(view, true);
+    }
     private void fetch(String view,boolean remember){
         int ticket = ++requestId;
         String query = "/?p=api&view=" + enc(view) + switch (view) {
@@ -110,7 +238,7 @@ public final class WorkspaceActivity extends Activity {
             default -> "";
         };
         io.execute(()->{try{HttpURLConnection c=NativeAlerts.open(query,cookie());int status=c.getResponseCode();captureSession(c);String payload=NativeAlerts.read(status>=400?c.getErrorStream():c.getInputStream());c.disconnect();JSONObject d=new JSONObject(payload);
-            runOnUiThread(()->{if(ticket!=requestId||isFinishing())return;if(status==401){currentData=d;showLogin(false);drawBottom();}else if(status!=200){toast("Azenta could not load this screen. Pull down to retry.");}else{currentView=view;currentData=d;drawBottom();render(view,d);askForNotifications();NativeAlerts.refreshAsync(this);if(view.equals("chat"))scheduleChatPoll();}});
+            runOnUiThread(()->{if(ticket!=requestId||isFinishing())return;if(status==401){currentData=d;showLogin(false);drawBottom();}else if(status!=200){toast("Azenta could not load this screen. Use Refresh in the menu to retry.");}else{currentView=view;currentData=d;drawBottom();render(view,d);askForNotifications();NativeAlerts.refreshAsync(this);if(view.equals("chat"))scheduleChatPoll();}});
         }catch(Exception e){runOnUiThread(()->{if(ticket==requestId){if(currentData==null)showLogin(true);else toast("Connection problem. Pull down to retry.");}});}});
     }
     private void captureSession(HttpURLConnection connection) {
@@ -133,13 +261,30 @@ public final class WorkspaceActivity extends Activity {
         io.execute(()->{try{HttpURLConnection c=NativeAlerts.open("/",cookie());c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");StringBuilder b=new StringBuilder();for(Map.Entry<String,String> f:fields.entrySet()){if(b.length()>0)b.append('&');b.append(enc(f.getKey())).append('=').append(enc(f.getValue()));}try(OutputStream out=c.getOutputStream()){out.write(b.toString().getBytes(StandardCharsets.UTF_8));}int status=c.getResponseCode();captureSession(c);InputStream in=status>=400?c.getErrorStream():c.getInputStream();if(in!=null)NativeAlerts.read(in);c.disconnect();runOnUiThread(()->{if(status==303||status==204){if(success!=null)success.run();else fetch(currentView,false);}else toast(status==422?"Please check the fields and try again.":"Could not save. Check your connection and try again.");});}catch(Exception e){runOnUiThread(()->toast("Could not connect to Azenta."));}});
     }
     private Map<String,String> fields(String action){Map<String,String> f=new LinkedHashMap<>();f.put("action",action);return f;}
-    private EditText edit(String hint,int type){EditText e=new EditText(this);e.setHint(hint);e.setTextSize(15);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setTypeface(manrope);e.setPadding(dp(14),dp(11),dp(14),dp(11));e.setMinHeight(dp(50));e.setBackground(bg(WHITE,2));e.setInputType(type);LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(10);body.addView(e,p);return e;}
+    private EditText edit(String hint,int type){EditText e=new EditText(this);e.setHint(hint);e.setTextSize(15);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setTypeface(manrope);e.setPadding(dp(14),dp(11),dp(14),dp(11));e.setMinHeight(dp(50));e.setBackground(outline(WHITE));e.setInputType(type);LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(10);body.addView(e,p);return e;}
     private void showLogin(boolean offline){
+        chatComposer.setVisibility(View.GONE);
+        chatDrafts.clear();
         if(currentData==null){currentData=new JSONObject();try{currentData.put("csrf","");}catch(JSONException ignored){}}drawBottom();toolbarTitle.setText("Azenta workspace");body.removeAllViews();
-        LinearLayout brand=card();brand.setBackground(bg(FOREST,3));TextView b=txt("AZENTA  /  MAVERICK STUDIOS",11,0xffb9d8cc,true);b.setLetterSpacing(.08f);brand.addView(b);TextView h=txt(authMode.equals("login")?"Good to have you back.":authTitle(),27,WHITE,true);h.setPadding(0,dp(11),0,dp(3));brand.addView(h);TextView hint=txt(offline?"Connect to your workspace to continue.":"Your team workspace, ready when you are.",14,0xffd0e2dc,false);brand.addView(hint);
-        title("Secure workspace",authTitle(),"Sign in to see your team's current work.");
+        LinearLayout hero = card();
+        hero.setBackground(bg(FOREST, 0));
+        hero.setPadding(dp(22), dp(24), dp(22), dp(26));
+        TextView welcome = txt("Azenta workspace", 13, 0xffb9d8cc, true);
+        hero.addView(welcome);
+        TextView heading = txt(authTitle(), 32, WHITE, true);
+        ViewCompat.setAccessibilityHeading(heading, true);
+        heading.setPadding(0, dp(6), 0, 0);
+        hero.addView(heading);
+        if (offline) {
+            hero.addView(txt("Check your connection and try again.", 14, WHITE, false));
+            addAction("Retry connection", () -> fetch("home", false));
+        }
+        label("Work email address", 13);
         EditText email=edit("Work email address",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);email.setSingleLine(true);
+        email.setAutofillHints(View.AUTOFILL_HINT_EMAIL_ADDRESS);
+        label(authMode.equals("recover") ? "New password" : "Password", 13);
         EditText password=edit(authMode.equals("recover")?"New password (12–72 bytes)":"Password",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);password.setSingleLine(true);
+        password.setAutofillHints(authMode.equals("login") ? View.AUTOFILL_HINT_PASSWORD : "newPassword");
         EditText recoveryCode=authMode.equals("recover")?edit("Recovery code",InputType.TYPE_CLASS_TEXT):null;if(recoveryCode!=null)recoveryCode.setSingleLine(true);
         EditText name=null,workspace=null,token=null;
         if(authMode.equals("register")||authMode.equals("join")){name=edit("Your name",InputType.TYPE_CLASS_TEXT);name.setSingleLine(true);}
@@ -147,18 +292,85 @@ public final class WorkspaceActivity extends Activity {
         if(authMode.equals("join")){token=edit("Invitation token",InputType.TYPE_CLASS_TEXT);token.setSingleLine(true);}
         EditText finalName=name,finalWorkspace=workspace,finalToken=token,finalRecoveryCode=recoveryCode;
         LinearLayout.LayoutParams buttonp=lp(-1,50);Button go=action(authTitle(),()->{Map<String,String> f=fields(authMode);f.put("email",email.getText().toString().trim());f.put("password",password.getText().toString());if(finalRecoveryCode!=null)f.put("code",finalRecoveryCode.getText().toString());if(finalName!=null)f.put("name",finalName.getText().toString());if(finalWorkspace!=null)f.put("workspace",finalWorkspace.getText().toString());if(finalToken!=null)f.put("token",finalToken.getText().toString());post(f,()->open("home"));});body.addView(go,buttonp);
-        LinearLayout links=row();links.setGravity(Gravity.CENTER);String[] modes={"login","register","join","recover"};String[] names={"Sign in","Create workspace","Join invite","Recover"};for(int i=0;i<modes.length;i++){final String m=modes[i];TextView link=txt(names[i],11,GREEN,true);link.setGravity(Gravity.CENTER);link.setPadding(dp(4),dp(12),dp(4),dp(12));links.addView(link,new LinearLayout.LayoutParams(0,dp(48),1));link.setOnClickListener(v->{authMode=m;showLogin(false);});}body.addView(links);scroll.scrollTo(0,0);
+        LinearLayout links=row();links.setGravity(Gravity.CENTER);String[] modes={"login","register","join","recover"};String[] names={"Sign in","Create workspace","Join invite","Recover"};for(int i=0;i<modes.length;i++){final String m=modes[i];if(m.equals(authMode))continue;TextView link=txt(names[i],11,GREEN,true);link.setGravity(Gravity.CENTER);link.setPadding(dp(4),dp(12),dp(4),dp(12));links.addView(link,new LinearLayout.LayoutParams(0,dp(52),1));link.setOnClickListener(v->{authMode=m;showLogin(false);});}body.addView(links);scroll.scrollTo(0,0);
     }
     private String authTitle(){return switch(authMode){case "register"->"Create a workspace";case "join"->"Accept invitation";case "recover"->"Recover account";default->"Sign in";};}
-    private void render(String view,JSONObject d){body.removeAllViews();switch(view){case "home"->home(d);case "objectives"->objectives(d);case "objective"->objective(d);case "tasks"->tasks(d);case "task_discussion"->taskDiscussion(d);case "chat"->chat(d);case "inbox"->inbox(d);case "meetings"->meetings(d);case "team"->team(d);case "account"->account(d);default->home(d);}scroll.scrollTo(0,0);}
+    private void render(String view,JSONObject d){chatComposer.setVisibility(View.GONE);body.removeAllViews();switch(view){case "home"->home(d);case "objectives"->objectives(d);case "objective"->objective(d);case "tasks"->tasks(d);case "task_discussion"->taskDiscussion(d);case "chat"->chat(d);case "inbox"->inbox(d);case "meetings"->meetings(d);case "team"->team(d);case "account"->account(d);default->home(d);}if (!view.equals("chat")) scroll.scrollTo(0,0);}
     private JSONObject user(){return currentData==null?new JSONObject():currentData.optJSONObject("user");}
-    private void home(JSONObject d){
-        JSONObject u=d.optJSONObject("user"),m=d.optJSONObject("metrics");title(u==null?"Your workspace":u.optString("workspace"),"Hello, "+(u==null?"there":first(u.optString("name")))+".",d.optString("date","Today"));
-        LinearLayout metrics=row();metrics.setWeightSum(3);for(String[] entry:new String[][]{{"Active",m==null?"0":m.optString("active")},{"Overdue",m==null?"0":m.optString("late")},{"Done",m==null?"0":m.optString("complete")}}){LinearLayout c=col();c.setPadding(dp(12),dp(12),dp(6),dp(12));int idx=metrics.getChildCount();c.setBackground(bg(idx==0?FOREST:idx==1?0xffe7ece9:PALE,3));TextView n=txt(entry[1],24,idx==0?WHITE:INK,true);c.addView(n);TextView l=txt(entry[0],11,idx==0?0xffd1e2db:MUTED,true);c.addView(l);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(78),1);if(idx>0)p.leftMargin=dp(7);metrics.addView(c,p);}LinearLayout.LayoutParams mp=lp(-1,-2);mp.bottomMargin=dp(16);body.addView(metrics,mp);
-        JSONObject me=m;LinearLayout quick=card();TextView qh=txt("Your day at a glance",17,INK,true);quick.addView(qh);TextView qd=txt((me==null?0:me.optInt("openTasks"))+" open tasks · deadlines and updates sync with your team",13,MUTED,false);qd.setPadding(0,dp(4),0,dp(8));quick.addView(qd);LinearLayout shortcuts=row();quick.addView(shortcuts);shortcuts.addView(action("My tasks",()->open("tasks")),lp(-2,42));Button chat=action("Open chat",()->open("chat"));LinearLayout.LayoutParams cp=lp(-2,42);cp.leftMargin=dp(8);shortcuts.addView(chat,cp);
-        JSONArray objectives=d.optJSONArray("objectives");LinearLayout obj=card();TextView oh=txt("Objectives",18,INK,true);obj.addView(oh);if(objectives==null||objectives.length()==0)empty(obj,"No objectives yet. Create the first target for your team.");else for(int i=0;i<objectives.length();i++)objectiveRow(obj,objectives.optJSONObject(i));
-        JSONArray tasks=d.optJSONArray("tasks");LinearLayout taskCard=card();TextView th=txt("My open tasks",18,INK,true);taskCard.addView(th);int shown=0;if(tasks!=null)for(int i=0;i<tasks.length();i++){JSONObject t=tasks.optJSONObject(i);if(!"Done".equals(t.optString("status"))&&shown++<4)taskRow(taskCard,t);}if(shown==0)empty(taskCard,"Your assigned work will show here.");
-        JSONArray alerts=d.optJSONArray("activity");LinearLayout activity=card();activity.addView(txt("Recent activity",18,INK,true));if(alerts==null||alerts.length()==0)empty(activity,"Team updates will appear here.");else for(int i=0;i<Math.min(3,alerts.length());i++)alertRow(activity,alerts.optJSONObject(i));
+    private void home(JSONObject data) {
+        JSONObject person = data.optJSONObject("user");
+        JSONObject metrics = data.optJSONObject("metrics");
+        LinearLayout hero = card();
+        hero.setBackground(bg(FOREST, 0));
+        hero.setPadding(dp(21), dp(21), dp(21), dp(22));
+        hero.addView(txt(data.optString("date", "Today"), 12, 0xffc7dcd3, true));
+        TextView greeting = txt("Hello, " + first(person.optString("name")) + ".", 31, WHITE, true);
+        greeting.setPadding(0, dp(5), 0, dp(12));
+        ViewCompat.setAccessibilityHeading(greeting, true);
+        hero.addView(greeting);
+        int openCount = metrics == null ? 0 : metrics.optInt("openTasks");
+        hero.addView(txt(openCount + (openCount == 1 ? " open task" : " open tasks"), 14, WHITE, false));
+
+        LinearLayout totals = row();
+        totals.setGravity(Gravity.TOP);
+        addMetric(totals, "Active targets", metrics, "active", PALE);
+        addMetric(totals, "Overdue", metrics, "late", 0xfff6ebdd);
+        addMetric(totals, "Reached", metrics, "complete", WHITE);
+        LinearLayout.LayoutParams totalsLayout = lp(-1, -2);
+        totalsLayout.bottomMargin = dp(16);
+        body.addView(totals, totalsLayout);
+        addSectionHeading("My open tasks", "View all", () -> {
+            taskFilter = "Open";
+            open("tasks");
+        });
+        JSONArray tasks = data.optJSONArray("tasks");
+        int shown = 0;
+        if (tasks != null) {
+            for (int i = 0; i < tasks.length() && shown < 4; i++) {
+                JSONObject task = tasks.optJSONObject(i);
+                if (task == null || "Done".equals(task.optString("status"))) continue;
+                taskRow(body, task);
+                shown++;
+            }
+        }
+        if (shown == 0) empty(card(), "Your assigned work will appear here.");
+
+        addSectionHeading("Objectives", "View all", () -> open("objectives"));
+        JSONArray objectives = data.optJSONArray("objectives");
+        if (objectives == null || objectives.length() == 0) empty(card(), "No objectives yet.");
+        else for (int i = 0; i < objectives.length(); i++) objectiveRow(body, objectives.optJSONObject(i));
+
+        addSectionHeading("Recent activity", "Open inbox", () -> open("inbox"));
+        JSONArray alerts = data.optJSONArray("activity");
+        if (alerts == null || alerts.length() == 0) empty(card(), "Team updates will appear here.");
+        else for (int i = 0; i < Math.min(3, alerts.length()); i++) alertRow(body, alerts.optJSONObject(i));
+    }
+
+    private void addMetric(LinearLayout parent, String name, JSONObject data, String key, int color) {
+        LinearLayout tile = col();
+        tile.setBackground(bg(color, 0));
+        tile.setPadding(dp(10), dp(10), dp(8), dp(12));
+        tile.addView(txt(String.valueOf(data == null ? 0 : data.optInt(key)), 25, INK, true));
+        tile.addView(txt(name, 11, MUTED, true));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        if (parent.getChildCount() > 0) params.leftMargin = dp(6);
+        parent.addView(tile, params);
+    }
+
+    private void addSectionHeading(String title, String link, Runnable action) {
+        LinearLayout header = row();
+        TextView heading = txt(title, 19, INK, true);
+        ViewCompat.setAccessibilityHeading(heading, true);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView button = txt(link, 13, GREEN, true);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(10), 0, dp(10), 0);
+        button.setMinHeight(dp(48));
+        button.setBackground(pressable(Color.TRANSPARENT, 0x200b4d47));
+        button.setFocusable(true);
+        button.setOnClickListener(view -> action.run());
+        header.addView(button, lp(-2, -2));
+        body.addView(header, lp(-1, -2));
     }
     private String first(String name){String[] s=name.trim().split("\\s+");return s.length==0?name:s[0];}
     private void empty(LinearLayout parent,String message){TextView e=txt(message,13,MUTED,false);e.setPadding(0,dp(8),0,dp(5));parent.addView(e);}
@@ -310,11 +522,187 @@ public final class WorkspaceActivity extends Activity {
         }
         return "meetings".equals(page) ? "meetings" : "home";
     }
-    private void chat(JSONObject d){title("Team communication",chatPeer==0?"Workspace chat":d.optString("peerName"),chatPeer==0?"A shared conversation for your workspace.":"Private messages with your colleague.");LinearLayout selector=row();Spinner people=new Spinner(this);JSONArray directory=d.optJSONArray("directory");List<String> labels=new ArrayList<>();List<Integer> ids=new ArrayList<>();labels.add("Workspace");ids.add(0);for(int i=0;directory!=null&&i<directory.length();i++){JSONObject p=directory.optJSONObject(i);labels.add(p.optString("name"));ids.add(p.optInt("id"));}ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels);people.setAdapter(adapter);int selected=Math.max(0,ids.indexOf(chatPeer));people.setSelection(selected);selector.addView(people,new LinearLayout.LayoutParams(0,dp(48),1));people.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){boolean initial=true;public void onNothingSelected(AdapterView<?>p){}public void onItemSelected(AdapterView<?>p,View v,int pos,long id){if(initial){initial=false;return;}chatPeer=ids.get(pos);fetch("chat",false);}});body.addView(selector);LinearLayout messages=card();messages.setBackground(bg(0xffeaf2ee,3));JSONArray rows=d.optJSONArray("messages");for(int i=0;rows!=null&&i<rows.length();i++){JSONObject m=rows.optJSONObject(i);LinearLayout bubble=col();bubble.setPadding(dp(12),dp(9),dp(12),dp(9));bubble.setBackground(bg(m.optInt("author")==user().optInt("id")?0xffd5ebe0:WHITE,3));LinearLayout.LayoutParams bp=lp(-1,-2);bp.bottomMargin=dp(7);messages.addView(bubble,bp);bubble.addView(txt(m.optString("author_name"),11,GREEN,true));bubble.addView(txt(m.optString("body"),14,INK,false));bubble.addView(txt(m.optString("created"),10,MUTED,false));}if(rows==null||rows.length()==0)empty(messages,"Start the conversation with a clear update or question.");
-        LinearLayout composer=card();chatInput=new EditText(this);chatInput.setHint("Write a message…");chatInput.setMinLines(2);chatInput.setMaxLines(5);chatInput.setTextSize(14);chatInput.setBackground(bg(WHITE,2));composer.addView(chatInput,lp(-1,-2));Button send=action("Send message",()->{String text=chatInput.getText().toString().trim();if(text.isEmpty())return;Map<String,String>f=fields("message");f.put("recipient",String.valueOf(chatPeer));f.put("nonce",UUID.randomUUID().toString().replace("-",""));f.put("body",text);post(f,()->fetch("chat",false));hideKeyboard(chatInput);});LinearLayout.LayoutParams sp=lp(-2,44);sp.topMargin=dp(7);composer.addView(send,sp);
+    private void chat(JSONObject data) {
+        chatGeneration++;
+        chatPageLoading = false;
+        firstMessage = 0;
+        lastMessage = 0;
+        int peer = chatPeer;
+        title(peer == 0 ? "Chat" : "Direct message",
+                peer == 0 ? "Workspace chat" : data.optString("peerName"), "");
+        List<String> labels = new ArrayList<>();
+        List<Integer> ids = new ArrayList<>();
+        labels.add("Workspace chat");
+        ids.add(0);
+        JSONArray directory = data.optJSONArray("directory");
+        for (int i = 0; directory != null && i < directory.length(); i++) {
+            JSONObject person = directory.optJSONObject(i);
+            if (person == null) continue;
+            labels.add(person.optString("name"));
+            ids.add(person.optInt("id"));
+        }
+        Spinner people = new Spinner(this);
+        people.setContentDescription("Choose conversation");
+        people.setBackground(outline(WHITE));
+        people.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
+        people.setSelection(Math.max(0, ids.indexOf(peer)));
+        people.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                int selected = ids.get(position);
+                if (selected != chatPeer) {
+                    chatPeer = selected;
+                    open("chat");
+                }
+            }
+        });
+        body.addView(people, lp(-1, 48));
+        spacer(10);
+        earlierMessages = action("Load earlier messages", () -> fetchChatPage(true));
+        body.addView(earlierMessages, lp(-1, -2));
+        earlierMessages.setVisibility(data.optBoolean("hasMore") ? View.VISIBLE : View.GONE);
+        chatMessages = col();
+        body.addView(chatMessages, lp(-1, -2));
+        appendMessages(data.optJSONArray("messages"), false);
+        if (lastMessage == 0) empty(chatMessages, "No messages in this conversation yet.");
+        buildComposer(peer, data.optBoolean("readOnly"));
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
-    private void scheduleChatPoll(){handler.removeCallbacks(pollChatTask);if(resumed&&currentView.equals("chat"))handler.postDelayed(pollChatTask,7000);}
-    private final Runnable pollChatTask=()->{if(resumed&&currentView.equals("chat")&&!(getCurrentFocus() instanceof EditText))fetch("chat",false);else scheduleChatPoll();};
+
+    private void buildComposer(int peer, boolean readOnly) {
+        chatComposer.removeAllViews();
+        chatComposer.setBackground(outline(WHITE));
+        chatComposer.setPadding(dp(12), dp(8), dp(12), dp(8));
+        chatComposer.setVisibility(View.VISIBLE);
+        if (readOnly) {
+            chatComposer.addView(txt("Your workspace is read-only.", 13, MUTED, false));
+            return;
+        }
+        LinearLayout controls = row();
+        EditText input = new EditText(this);
+        input.setHint("Write a message");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinHeight(dp(48));
+        input.setMaxLines(4);
+        input.setTextSize(15);
+        input.setTypeface(manrope);
+        input.setTextColor(INK);
+        input.setHintTextColor(MUTED);
+        input.setPadding(dp(12), dp(6), dp(12), dp(6));
+        input.setBackground(outline(CANVAS));
+        input.setText(chatDrafts.getOrDefault(peer, ""));
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                if (text.length() == 0) chatDrafts.remove(peer);
+                else chatDrafts.put(peer, text.toString());
+            }
+            @Override public void afterTextChanged(android.text.Editable text) {}
+        });
+        controls.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
+
+        String session = cookie();
+        final String[] lastAttempt = {"", ""};
+        Button send = action("Send", () -> {
+            String message = input.getText().toString().trim();
+            if (message.isEmpty()) return;
+            if (!message.equals(lastAttempt[0])) {
+                lastAttempt[0] = message;
+                lastAttempt[1] = UUID.randomUUID().toString().replace("-", "");
+            }
+            Map<String, String> request = fields("message");
+            request.put("recipient", String.valueOf(peer));
+            request.put("nonce", lastAttempt[1]);
+            request.put("body", message);
+            post(request, () -> {
+                if (!Objects.equals(session, cookie())) return;
+                if (message.equals(chatDrafts.getOrDefault(peer, "").trim())) chatDrafts.remove(peer);
+                if (message.equals(input.getText().toString().trim())) input.setText("");
+                lastAttempt[0] = "";
+                if (currentView.equals("chat") && chatPeer == peer) fetchChatPage(false);
+            });
+        });
+        LinearLayout.LayoutParams sendLayout = lp(-2, -2);
+        sendLayout.leftMargin = dp(8);
+        controls.addView(send, sendLayout);
+        chatComposer.addView(controls, lp(-1, -2));
+    }
+
+    private void appendMessages(JSONArray messages, boolean earlier) {
+        if (messages == null || messages.length() == 0) return;
+        if (lastMessage == 0) chatMessages.removeAllViews();
+        int position = 0;
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message == null) continue;
+            long id = message.optLong("id");
+            if (firstMessage == 0 || id < firstMessage) firstMessage = id;
+            lastMessage = Math.max(lastMessage, id);
+            boolean mine = message.optLong("author") == user().optLong("id");
+            LinearLayout bubble = col();
+            bubble.setPadding(dp(13), dp(10), dp(13), dp(10));
+            bubble.setBackground(mine ? bg(PALE, 0) : outline(WHITE));
+            bubble.addView(txt(mine ? "You" : message.optString("author_name"), 12, GREEN, true));
+            TextView content = txt(message.optString("body"), 15, INK, false);
+            content.setTextIsSelectable(true);
+            bubble.addView(content);
+            bubble.addView(txt(message.optString("created") + " UTC", 11, MUTED, false));
+            LinearLayout.LayoutParams layout = lp(-1, -2);
+            layout.bottomMargin = dp(8);
+            if (mine) layout.leftMargin = dp(32);
+            else layout.rightMargin = dp(32);
+            chatMessages.addView(bubble, earlier ? position++ : chatMessages.getChildCount(), layout);
+        }
+    }
+
+    private void fetchChatPage(boolean earlier) {
+        if (!currentView.equals("chat") || !chatComposer.isShown() || chatMessages == null || chatPageLoading) return;
+        int generation = chatGeneration;
+        String session = cookie();
+        String path = "/?p=api&view=chat&peer=" + chatPeer
+                + (earlier ? "&before=" + firstMessage : "&after=" + lastMessage);
+        chatPageLoading = true;
+        io.execute(() -> {
+            JSONObject page = null;
+            HttpURLConnection connection = null;
+            try {
+                connection = NativeAlerts.open(path, session);
+                if (connection.getResponseCode() == 200) {
+                    page = new JSONObject(NativeAlerts.read(connection.getInputStream()));
+                }
+            } catch (IOException | JSONException ignored) {
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+            JSONObject result = page;
+            runOnUiThread(() -> {
+                if (generation != chatGeneration || !currentView.equals("chat") || isFinishing()) return;
+                chatPageLoading = false;
+                if (result != null) {
+                    int oldHeight = body.getHeight();
+                    int oldY = scroll.getScrollY();
+                    boolean nearBottom = oldHeight - oldY - scroll.getHeight() < dp(72);
+                    appendMessages(result.optJSONArray("messages"), earlier);
+                    if (earlier) {
+                        earlierMessages.setVisibility(result.optBoolean("hasMore") ? View.VISIBLE : View.GONE);
+                        scroll.post(() -> scroll.scrollTo(0, oldY + Math.max(0, body.getHeight() - oldHeight)));
+                    } else if (nearBottom) {
+                        scroll.post(() -> scroll.scrollTo(0, body.getHeight()));
+                    }
+                } else if (earlier) {
+                    toast("Could not load earlier messages.");
+                }
+                scheduleChatPoll();
+            });
+        });
+    }
+
+    private void scheduleChatPoll() {
+        handler.removeCallbacks(pollChatTask);
+        if (resumed && currentView.equals("chat")) handler.postDelayed(pollChatTask, 7000);
+    }
+
+    private final Runnable pollChatTask = () -> fetchChatPage(false);
     private void meetings(JSONObject d){title("Team calendar","Meetings & agenda","Upcoming sessions, agenda, links, notes, and attendance.");addAction("＋  Schedule meeting",()->createMeeting());JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"Schedule a meeting to align on work and decisions.");return;}for(int i=0;i<items.length();i++){JSONObject m=items.optJSONObject(i);LinearLayout c=card();c.addView(txt(m.optString("title"),17,INK,true));c.addView(txt(m.optString("starts")+" UTC · Hosted by "+m.optString("host_name"),12,MUTED,false));c.addView(txt("Agenda: "+m.optString("agenda"),13,INK,false));if(!m.optString("minutes").isEmpty())c.addView(txt("Minutes: "+m.optString("minutes"),13,MUTED,false));LinearLayout actions=row();c.addView(actions);Button going=action("RSVP · "+m.optString("response","Not responded"),()->chooseRsvp(m));actions.addView(going);Button cal=action("Add to calendar",()->calendar(m));LinearLayout.LayoutParams p=lp(-2,42);p.leftMargin=dp(7);actions.addView(cal,p);if(!m.optString("url").isEmpty())c.setOnClickListener(v->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(m.optString("url")))));}}
     private void createMeeting(){LinearLayout f=col();EditText name=new EditText(this);name.setHint("Meeting title");f.addView(name);EditText starts=new EditText(this);starts.setHint("Start time UTC (YYYY-MM-DDTHH:MM)");f.addView(starts);EditText agenda=new EditText(this);agenda.setHint("Agenda");agenda.setMinLines(3);f.addView(agenda);EditText url=new EditText(this);url.setHint("Video link (optional)");f.addView(url);new AlertDialog.Builder(this).setTitle("Schedule meeting").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Schedule",(d,w)->{Map<String,String>x=fields("meeting");x.put("title",name.getText().toString());x.put("starts",starts.getText().toString());x.put("agenda",agenda.getText().toString());x.put("url",url.getText().toString());post(x,null);}).show();}
     private void rsvp(JSONObject m,String response){Map<String,String>f=fields("rsvp");f.put("meeting",m.optString("id"));f.put("response",response);post(f,null);}

@@ -12,6 +12,8 @@ for attempt in $(seq 1 15); do
   adb shell uiautomator dump /sdcard/azenta-window.xml >/dev/null
   tree=$(adb shell cat /sdcard/azenta-window.xml)
   if [[ "$tree" == *android.widget.EditText* && "$tree" == *'text="Sign in"'* && "$tree" != *android.webkit.WebView* ]]; then
+    mkdir -p android-smoke
+    adb exec-out screencap -p > "android-smoke/$app.png"
     exit 0
   fi
   sleep 2

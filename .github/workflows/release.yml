@@ -97,6 +97,8 @@ jobs:
           arch: x86_64
           script: bash tests/android-launch.sh && if compgen -G 'dist/*.apk' > /dev/null; then bash tests/android-launch.sh in.ashki.azenta dist/*.apk; fi
       - uses: actions/upload-artifact@v4
+        with: {name: android-startup-screens, path: android-smoke/}
+      - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with: {name: android-update, path: dist/}
       - uses: actions/upload-artifact@v4

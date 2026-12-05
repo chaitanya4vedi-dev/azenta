@@ -86,6 +86,9 @@ These are working capabilities in the current web and Android implementation. An
 71. Set a task priority and display it alongside task status and deadline. **Web, Android**
 72. Rename or reschedule an assigned task when you manage its objective. **Web, Android**
 73. Filter for urgent open tasks. **Android**
+74. Browse earlier messages in a native conversation without losing your scroll position. **Android**
+75. Keep a separate draft for each conversation during the signed-in session. **Android**
+76. Receive new chat messages while typing, with the composer anchored above the keyboard. **Android**
 
 ## Scope notes
 

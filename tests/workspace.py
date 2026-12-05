@@ -118,6 +118,14 @@ outside.request(discussion_api, expected=422)
 outside.post("/", "task_comment", expected=422, task=task, body="Cross-workspace write")
 native_chat = json.loads(employee.request("/?p=api&view=chat"))
 assert any(row["id"] == leader for row in native_chat["directory"])
+direct_path = "/?p=api&view=chat&peer=" + str(leader)
+first_message = json.loads(employee.request(direct_path))["messages"][0]
+admin.post("/?p=chat", "message", nonce=uuid4().hex, recipient=member, body="Follow-up")
+new_messages = json.loads(employee.request(direct_path + "&after=" + str(first_message["id"])))["messages"]
+assert [row["body"] for row in new_messages] == ["Follow-up"]
+previous = json.loads(employee.request(direct_path + "&before=" + str(new_messages[0]["id"])))["messages"]
+assert [row["id"] for row in previous] == [first_message["id"]]
+outside.request(direct_path, expected=422)
 employee.post("/?p=activity", "read_all_alerts")
 native_inbox = json.loads(employee.request("/?p=api&view=inbox"))
 assert all(row["read_at"] is not None for row in native_inbox["items"])
