@@ -83,6 +83,7 @@ function action(): never {
         notice('Workspace license updated.'); jump('platform');
     }
     if ($u['expires']<gmdate('Y-m-d')) fail('Your workspace is read-only. Contact the license administrator for renewal.');
+    if ($op==='conference_token') issueConferenceToken($u,number('meeting'));
     if ($op==='rsvp') rsvp($u);
     if ($op==='member') changeMember($u);
     if ($op==='invite') {

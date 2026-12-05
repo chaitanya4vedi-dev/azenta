@@ -9,8 +9,10 @@ function workspacePage(array $u,string $p): void {
             intro('Communication','Meetings','Workspace-wide agenda, meeting links and minutes. All times are UTC.');
             drawer('Schedule meeting'); form('meeting'); input('Meeting title','title'); input('Start time (UTC)','starts','datetime-local'); input('Meeting link','url','url',false); area('Agenda','agenda'); endform('Schedule meeting'); echo '</details>';
             $meetings=rows('SELECT m.*,u.name FROM meetings m JOIN users u ON u.id=m.host WHERE m.org=? ORDER BY starts DESC',[$u['org']]);
+            $nativeCalling=$u['expires']>=gmdate('Y-m-d')&&conferenceConfig()!==null&&is_readable(dirname(__DIR__).'/public/conference-sdk.js');
             if (!$meetings) emptyBox('No meetings scheduled.');
             foreach($meetings as $m) { panel($m['title']); echo '<small>'.h($m['starts']).' UTC · '.h($m['name']).'</small><h3>Agenda</h3><p>'.nl2br(h($m['agenda'])).'</p>';
+                if ($nativeCalling) echo '<p><a href="/?p=conference&amp;id='.(int)$m['id'].'">Join Azenta call</a></p>';
                 if ($m['url']) echo '<a href="'.h($m['url']).'" target="_blank" rel="noopener noreferrer">Open meeting link</a>';
                 attendees($u,(int)$m['id']);
                 if ($m['minutes']) echo '<h3>Minutes</h3><p>'.nl2br(h($m['minutes'])).'</p>';

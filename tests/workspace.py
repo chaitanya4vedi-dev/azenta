@@ -134,6 +134,8 @@ admin.post("/?p=meetings", "meeting", title="Renewal review", starts="2027-03-01
 assert "Renewal review" in employee.request("/?p=meetings")
 assert "Renewal review" not in outside.request("/?p=meetings")
 meeting = re.search(r'name="meeting" value="(\d+)"', employee.request("/?p=meetings"))[1]
+outside.post("/", "conference_token", expected=422, meeting=meeting)
+employee.post("/", "conference_token", expected=422, meeting=meeting)
 employee.post("/?p=meetings", "rsvp", meeting=meeting, response="Going")
 assert "Member · Going" in admin.request("/?p=meetings")
 uploaded = employee.upload(path, goal, "brief.txt", "Version one")

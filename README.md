@@ -48,6 +48,8 @@ To enable FCM, register package `in.ashki.azenta` in Firebase and provide the ge
 
 ## Android releases
 
+Azenta calls use LiveKit for audio and video. Set `conference.url`, `conference.key` and `conference.secret` in the private MilesWeb configuration to enable calls for licensed or trial workspaces. The URL is the media server's secure WebSocket origin. Keep the server key and secret on MilesWeb. Azenta issues each signed-in workspace member a short-lived grant for a single meeting. Web and Android connect to the same room with the microphone and camera off until the participant enables them. An existing external meeting link remains available alongside Azenta calling.
+
 Use Java 17, Android SDK 35 and Gradle 8.9. `gradle -p android assembleDebug` builds a separate test package. Production builds use the long-lived Azenta signing key. Supply `AZENTA_KEYSTORE_B64` and `AZENTA_STORE_PASSWORD` as GitHub repository secrets. The keystore alias is `azenta`. Keep a recoverable private backup of the key and password. Never commit these files.
 
 The workflow increments the version code and verifies the signed APK before uploading it to GitHub Actions. The public Android channel serves a review status until the Play Protect installation report is resolved. After Google clears the affected package and a phone accepts the reviewed APK, set the production variable `AZENTA_ANDROID_DELIVERY` to `direct` and dispatch the release workflow. That mode publishes the signed APK and SHA-256 manifest under `/android/`. The native app downloads the update on request, checks its digest, package name, version and signing certificates, and opens Android's installer for approval. Release counters must exceed every previously distributed version code.

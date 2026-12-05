@@ -9,5 +9,6 @@ return [
     'realtime' => ['app_id'=>'', 'key'=>'', 'secret'=>'', 'cluster'=>''],
     // Private service account with Firebase Cloud Messaging send permission.
     'firebase_service_account' => __DIR__.'/firebase-service-account.json',
+    'conference' => ['url'=>'', 'key'=>'', 'secret'=>''],
 ];
 

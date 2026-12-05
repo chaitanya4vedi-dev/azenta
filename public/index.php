@@ -3,6 +3,7 @@ declare(strict_types=1);
 require dirname(__DIR__).'/app/core.php';
 require dirname(__DIR__).'/app/native.php';
 require dirname(__DIR__).'/app/push.php';
+require dirname(__DIR__).'/app/conference.php';
 require dirname(__DIR__).'/app/people.php';
 require dirname(__DIR__).'/app/reporting.php';
 require dirname(__DIR__).'/app/chat.php';
@@ -23,6 +24,17 @@ try {
         echo json_encode(['tasks'=>$tasks,'csrf'=>$_SESSION['csrf'],'today'=>gmdate('Y-m-d')],JSON_THROW_ON_ERROR); exit;
     }
     if ($p==='native') nativeFeed($u);
+    if ($p==='conference_asset' && $u) {
+        $asset=match((string)($_GET['name']??'')) {
+            'sdk'=>__DIR__.'/conference-sdk.js',
+            'client'=>__DIR__.'/conference.js',
+            default=>null,
+        };
+        if (!$asset || !is_readable($asset)) { http_response_code(404); exit; }
+        header('Content-Type: application/javascript; charset=utf-8');
+        readfile($asset);
+        exit;
+    }
     if ($p==='file' && $u) download($u,$id);
     if ($p==='messages') { if (!$u) { http_response_code(401); exit; } chatMessages($u,$id,(int)($_GET['after']??0)); exit; }
     if ($u) navShell($u,$p);
@@ -34,6 +46,7 @@ try {
         if ($p==='home'||$p==='objectives') overview($u,$p==='home');
         elseif ($p==='objective') objectivePage($u,$id);
         elseif ($p==='task_discussion') taskDiscussionPage($u,$id);
+        elseif ($p==='conference') conferencePage($u,$id);
         else workspacePage($u,$p);
         echo '</main></div>';
     }

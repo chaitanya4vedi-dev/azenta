@@ -156,7 +156,13 @@ public final class WorkspaceActivity extends Activity {
         shape.setStroke(dp(1), LINE);
         return shape;
     }
-    private TextView txt(String value,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setTypeface(Typeface.create(manrope,bold?Typeface.BOLD:Typeface.NORMAL));t.setLineSpacing(dp(2),1f);return t;}
+    private TextView txt(String value,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);applyTypography(t, bold ? 700 : 450);t.setLineSpacing(dp(2),1f);return t;}
+    private void applyTypography(TextView view, int weight) {
+        view.setTypeface(manrope);
+        if (!view.setFontVariationSettings("'wght' " + weight)) {
+            view.setTypeface(Typeface.create(manrope, weight >= 650 ? Typeface.BOLD : Typeface.NORMAL));
+        }
+    }
     private void label(String value,int size){if(value==null||value.isEmpty())return;TextView t=txt(value,size,INK,false);t.setPadding(0,dp(3),0,dp(5));body.addView(t);}
     private void title(String eyebrow,String heading,String subtitle){
         TextView e=txt(eyebrow.toUpperCase(Locale.ROOT),11,GREEN,true);e.setLetterSpacing(.12f);body.addView(e);
@@ -167,7 +173,7 @@ public final class WorkspaceActivity extends Activity {
     private LinearLayout card(){LinearLayout c=col();c.setPadding(dp(16),dp(14),dp(16),dp(14));c.setBackground(outline(WHITE));LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(12);body.addView(c,p);return c;}
     private LinearLayout inlineCard(LinearLayout parent){LinearLayout c=col();c.setPadding(dp(14),dp(12),dp(14),dp(12));c.setBackground(bg(WHITE,3));LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(9);parent.addView(c,p);return c;}
     private void spacer(int h){View v=new View(this);body.addView(v,lp(1,h));}
-    private Button action(String text,Runnable callback){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextColor(WHITE);b.setTextSize(14);b.setTypeface(Typeface.create(manrope,Typeface.BOLD));b.setMinHeight(dp(48));b.setPadding(dp(15),0,dp(15),0);b.setBackground(pressable(GREEN, 0x35ffffff));b.setOnClickListener(v->callback.run());return b;}
+    private Button action(String text,Runnable callback){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextColor(WHITE);b.setTextSize(14);applyTypography(b, 700);b.setMinHeight(dp(48));b.setPadding(dp(15),0,dp(15),0);b.setBackground(pressable(GREEN, 0x35ffffff));b.setOnClickListener(v->callback.run());return b;}
     private void addAction(String text,Runnable callback){LinearLayout.LayoutParams p=lp(-2,-2);p.bottomMargin=dp(8);body.addView(action(text,callback),p);}
     private void chipRow(String[] names,String selected,java.util.function.Consumer<String> choose){
         HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);LinearLayout items=row();
@@ -261,7 +267,7 @@ public final class WorkspaceActivity extends Activity {
         io.execute(()->{try{HttpURLConnection c=NativeAlerts.open("/",cookie());c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");StringBuilder b=new StringBuilder();for(Map.Entry<String,String> f:fields.entrySet()){if(b.length()>0)b.append('&');b.append(enc(f.getKey())).append('=').append(enc(f.getValue()));}try(OutputStream out=c.getOutputStream()){out.write(b.toString().getBytes(StandardCharsets.UTF_8));}int status=c.getResponseCode();captureSession(c);InputStream in=status>=400?c.getErrorStream():c.getInputStream();if(in!=null)NativeAlerts.read(in);c.disconnect();runOnUiThread(()->{if(status==303||status==204){if(success!=null)success.run();else fetch(currentView,false);}else toast(status==422?"Please check the fields and try again.":"Could not save. Check your connection and try again.");});}catch(Exception e){runOnUiThread(()->toast("Could not connect to Azenta."));}});
     }
     private Map<String,String> fields(String action){Map<String,String> f=new LinkedHashMap<>();f.put("action",action);return f;}
-    private EditText edit(String hint,int type){EditText e=new EditText(this);e.setHint(hint);e.setTextSize(15);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setTypeface(manrope);e.setPadding(dp(14),dp(11),dp(14),dp(11));e.setMinHeight(dp(50));e.setBackground(outline(WHITE));e.setInputType(type);LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(10);body.addView(e,p);return e;}
+    private EditText edit(String hint,int type){EditText e=new EditText(this);e.setHint(hint);e.setTextSize(15);e.setTextColor(INK);e.setHintTextColor(MUTED);applyTypography(e, 500);e.setPadding(dp(14),dp(11),dp(14),dp(11));e.setMinHeight(dp(50));e.setBackground(outline(WHITE));e.setInputType(type);applyTypography(e, 500);LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(10);body.addView(e,p);return e;}
     private void showLogin(boolean offline){
         chatComposer.setVisibility(View.GONE);
         chatDrafts.clear();
@@ -292,7 +298,7 @@ public final class WorkspaceActivity extends Activity {
         if(authMode.equals("join")){token=edit("Invitation token",InputType.TYPE_CLASS_TEXT);token.setSingleLine(true);}
         EditText finalName=name,finalWorkspace=workspace,finalToken=token,finalRecoveryCode=recoveryCode;
         LinearLayout.LayoutParams buttonp=lp(-1,50);Button go=action(authTitle(),()->{Map<String,String> f=fields(authMode);f.put("email",email.getText().toString().trim());f.put("password",password.getText().toString());if(finalRecoveryCode!=null)f.put("code",finalRecoveryCode.getText().toString());if(finalName!=null)f.put("name",finalName.getText().toString());if(finalWorkspace!=null)f.put("workspace",finalWorkspace.getText().toString());if(finalToken!=null)f.put("token",finalToken.getText().toString());post(f,()->open("home"));});body.addView(go,buttonp);
-        LinearLayout links=row();links.setGravity(Gravity.CENTER);String[] modes={"login","register","join","recover"};String[] names={"Sign in","Create workspace","Join invite","Recover"};for(int i=0;i<modes.length;i++){final String m=modes[i];if(m.equals(authMode))continue;TextView link=txt(names[i],11,GREEN,true);link.setGravity(Gravity.CENTER);link.setPadding(dp(4),dp(12),dp(4),dp(12));links.addView(link,new LinearLayout.LayoutParams(0,dp(52),1));link.setOnClickListener(v->{authMode=m;showLogin(false);});}body.addView(links);scroll.scrollTo(0,0);
+        LinearLayout links=row();links.setGravity(Gravity.CENTER);String[] modes={"login","register","join","recover"};String[] names={"Sign in","Create","Join invite","Recover"};for(int i=0;i<modes.length;i++){final String m=modes[i];if(m.equals(authMode))continue;TextView link=txt(names[i],11,GREEN,true);link.setGravity(Gravity.CENTER);link.setPadding(dp(4),dp(4),dp(4),dp(4));links.addView(link,new LinearLayout.LayoutParams(0,dp(52),1));link.setOnClickListener(v->{authMode=m;showLogin(false);});}body.addView(links);scroll.scrollTo(0,0);
     }
     private String authTitle(){return switch(authMode){case "register"->"Create a workspace";case "join"->"Accept invitation";case "recover"->"Recover account";default->"Sign in";};}
     private void render(String view,JSONObject d){chatComposer.setVisibility(View.GONE);body.removeAllViews();switch(view){case "home"->home(d);case "objectives"->objectives(d);case "objective"->objective(d);case "tasks"->tasks(d);case "task_discussion"->taskDiscussion(d);case "chat"->chat(d);case "inbox"->inbox(d);case "meetings"->meetings(d);case "team"->team(d);case "account"->account(d);default->home(d);}if (!view.equals("chat")) scroll.scrollTo(0,0);}
@@ -585,7 +591,7 @@ public final class WorkspaceActivity extends Activity {
         input.setMinHeight(dp(48));
         input.setMaxLines(4);
         input.setTextSize(15);
-        input.setTypeface(manrope);
+        applyTypography(input, 500);
         input.setTextColor(INK);
         input.setHintTextColor(MUTED);
         input.setPadding(dp(12), dp(6), dp(12), dp(6));
@@ -703,7 +709,53 @@ public final class WorkspaceActivity extends Activity {
     }
 
     private final Runnable pollChatTask = () -> fetchChatPage(false);
-    private void meetings(JSONObject d){title("Team calendar","Meetings & agenda","Upcoming sessions, agenda, links, notes, and attendance.");addAction("＋  Schedule meeting",()->createMeeting());JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"Schedule a meeting to align on work and decisions.");return;}for(int i=0;i<items.length();i++){JSONObject m=items.optJSONObject(i);LinearLayout c=card();c.addView(txt(m.optString("title"),17,INK,true));c.addView(txt(m.optString("starts")+" UTC · Hosted by "+m.optString("host_name"),12,MUTED,false));c.addView(txt("Agenda: "+m.optString("agenda"),13,INK,false));if(!m.optString("minutes").isEmpty())c.addView(txt("Minutes: "+m.optString("minutes"),13,MUTED,false));LinearLayout actions=row();c.addView(actions);Button going=action("RSVP · "+m.optString("response","Not responded"),()->chooseRsvp(m));actions.addView(going);Button cal=action("Add to calendar",()->calendar(m));LinearLayout.LayoutParams p=lp(-2,42);p.leftMargin=dp(7);actions.addView(cal,p);if(!m.optString("url").isEmpty())c.setOnClickListener(v->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(m.optString("url")))));}}
+    private void meetings(JSONObject data) {
+        title("Team calendar", "Meetings", "");
+        addAction("Schedule meeting", this::createMeeting);
+        JSONArray items = data.optJSONArray("items");
+        if (items == null || items.length() == 0) {
+            empty(card(), "No meetings scheduled.");
+            return;
+        }
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject meeting = items.optJSONObject(i);
+            if (meeting == null) continue;
+            LinearLayout panel = card();
+            panel.addView(txt(meeting.optString("title"), 18, INK, true));
+            panel.addView(txt(meeting.optString("starts") + " UTC · " + meeting.optString("host_name"), 13, MUTED, false));
+            panel.addView(txt(meeting.optString("agenda"), 14, INK, false));
+            if (!meeting.optString("minutes").isEmpty()) {
+                panel.addView(txt("Minutes", 13, FOREST, true));
+                panel.addView(txt(meeting.optString("minutes"), 14, MUTED, false));
+            }
+            if (data.optBoolean("nativeCalling")) {
+                meetingAction(panel, "Join Azenta call", () -> startActivity(new Intent(this, ConferenceActivity.class)
+                        .putExtra("meeting", meeting.optInt("id"))
+                        .putExtra("title", meeting.optString("title"))
+                        .putExtra("session", cookie())
+                        .putExtra("csrf", data.optString("csrf"))));
+            }
+            String link = meeting.optString("url");
+            if (link.startsWith("https://")) {
+                meetingAction(panel, "Open meeting link", () -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
+                    } catch (ActivityNotFoundException error) {
+                        toast("No app could open this meeting link.");
+                    }
+                });
+            }
+            String response = meeting.isNull("response") ? "Respond to invitation" : "RSVP · " + meeting.optString("response");
+            meetingAction(panel, response, () -> chooseRsvp(meeting));
+            meetingAction(panel, "Add to calendar", () -> calendar(meeting));
+        }
+    }
+
+    private void meetingAction(LinearLayout panel, String label, Runnable callback) {
+        LinearLayout.LayoutParams layout = lp(-1, -2);
+        layout.topMargin = dp(8);
+        panel.addView(action(label, callback), layout);
+    }
     private void createMeeting(){LinearLayout f=col();EditText name=new EditText(this);name.setHint("Meeting title");f.addView(name);EditText starts=new EditText(this);starts.setHint("Start time UTC (YYYY-MM-DDTHH:MM)");f.addView(starts);EditText agenda=new EditText(this);agenda.setHint("Agenda");agenda.setMinLines(3);f.addView(agenda);EditText url=new EditText(this);url.setHint("Video link (optional)");f.addView(url);new AlertDialog.Builder(this).setTitle("Schedule meeting").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Schedule",(d,w)->{Map<String,String>x=fields("meeting");x.put("title",name.getText().toString());x.put("starts",starts.getText().toString());x.put("agenda",agenda.getText().toString());x.put("url",url.getText().toString());post(x,null);}).show();}
     private void rsvp(JSONObject m,String response){Map<String,String>f=fields("rsvp");f.put("meeting",m.optString("id"));f.put("response",response);post(f,null);}
     private void chooseRsvp(JSONObject meeting){String[] choices={"Going","Tentative","Declined"};new AlertDialog.Builder(this).setTitle("Your meeting response").setItems(choices,(dialog,index)->rsvp(meeting,choices[index])).show();}
