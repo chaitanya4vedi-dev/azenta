@@ -41,7 +41,7 @@ function navShell(array $u,string $p): void {
     if ($u['platform']) $items['platform']=['Platform admin','⚙'];
     foreach($items as $key=>[$label,$symbol]) echo '<a '.(($key===$p || ($key==='objectives' && $p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.'</a>';
     echo '</nav><div class="identity"><strong>'.h($u['name']).'</strong><small>'.h($u['role']).'</small>'; form('logout'); endform('Sign out'); echo '</div></aside><nav class="thumbnav" aria-label="Quick navigation">';
-    foreach (['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','team'=>'People'] as $key=>$label) echo '<a '.(($p===$key||($key==='objectives'&&$p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$items[$key][1].'</span>'.$label.'</a>';
+    foreach (['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','team'=>'People','activity'=>'Activity'] as $key=>$label) echo '<a '.(($p===$key||($key==='objectives'&&$p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$items[$key][1].'</span>'.$label.'</a>';
     echo '</nav><main class="content">';
 }
 function goalList(array $goals): void {
