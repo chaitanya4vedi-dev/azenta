@@ -64,11 +64,14 @@ jobs:
           AZENTA_STORE_PASSWORD: ${{ secrets.AZENTA_STORE_PASSWORD }}
           AZENTA_KEY_ALIAS: azenta
           AZENTA_KEY_PASSWORD: ${{ secrets.AZENTA_STORE_PASSWORD }}
+          FIREBASE_XML: ${{ secrets.AZENTA_FIREBASE_XML_B64 }}
         run: |
           set -eu
           test -n "$KEY_B64" && test -n "$AZENTA_STORE_PASSWORD" || { echo 'Configure the Azenta release signing secrets'; exit 1; }
+          test -n "$FIREBASE_XML" || { echo 'Configure AZENTA_FIREBASE_XML_B64 to enable Android background push'; exit 1; }
           export AZENTA_KEYSTORE="$RUNNER_TEMP/azenta.p12"
           printf '%s' "$KEY_B64" | base64 -d > "$AZENTA_KEYSTORE"
+          if [ -n "$FIREBASE_XML" ]; then printf '%s' "$FIREBASE_XML" | base64 -d > android/firebase-config.xml; fi
           export AZENTA_VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))
           gradle -p android assembleRelease
           mkdir -p dist

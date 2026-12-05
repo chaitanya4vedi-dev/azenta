@@ -41,6 +41,9 @@ function action(): never {
         signedIn($id); $_SESSION['secret']='Save your private account recovery code: '.$code; jump();
     }
     $u=me(); allow((bool)$u);
+    if (in_array($op,['message','task','status','objective','meeting','device'],true)) {
+        register_shutdown_function('dispatchAfterResponse');
+    }
     if ($op==='password') {
         throttle('password');
         if (!password_verify(field('current_password',72),$u['pass'])) fail('Current password is incorrect.');
@@ -53,6 +56,16 @@ function action(): never {
         $_SESSION['secret']='Save your new private recovery code: '.$code;
         notice('Password changed. Other sessions will need to sign in again.');
         jump('account');
+    }
+    if ($op==='device') bindDevice($u);
+    if ($op==='read_alert') {
+        $id=number('alert');
+        query('UPDATE alerts SET read_at=COALESCE(read_at,?) WHERE id=? AND user_id=?',[gmdate('Y-m-d H:i:s'),$id,$u['id']]);
+        jump('activity');
+    }
+    if ($op==='read_all_alerts') {
+        query('UPDATE alerts SET read_at=COALESCE(read_at,?) WHERE user_id=?',[gmdate('Y-m-d H:i:s'),$u['id']]);
+        jump('activity');
     }
     if ($op==='subscribe') {
         $peer=number('recipient',0); validatePeer($u,$peer); $r=realtime(); allow((bool)$r);

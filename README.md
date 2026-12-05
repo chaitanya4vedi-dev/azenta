@@ -1,6 +1,6 @@
 # Azenta
 
-Azenta is a PHP and MySQL work management application with a signed Android client. Both clients use the same HTTPS application, accounts, authorization checks, files and database. Manrope is bundled from a single licensed font source for web screens and native Android controls. The Android client parses server-rendered workspace forms and records, then constructs Android views for navigation, text, lists, progress, input and actions. It uses native HTTP, private session storage, document selection and notification channels.
+Azenta is a PHP and MySQL work management application with a signed native Android client. Both clients use the same HTTPS application, accounts, authorization checks, files and database. Manrope is bundled from a single font source for web screens and native Android controls. The Android app uses native Java views and HTTP JSON endpoints; it does not embed a browser. It keeps only the signed-in session, notification cursor and UI preferences on the device.
 
 ## Visibility
 
@@ -42,13 +42,17 @@ RewriteRule ^(mark\.svg|live\.js|workspace\.css|fonts/Manrope\.ttf|android/(rele
 
 The foreground chat uses incremental authenticated requests, retries with a per-message idempotency key, and fetches older history on demand. Optional Pusher Channels credentials in the private config enable private WebSocket signals. Chat text stays in MySQL. An interrupted WebSocket connection falls back to five-second checks.
 
-The MilesWeb PHP application and MySQL database are the single source of truth for accounts, objectives, tasks, messages, documents, meetings and activity. Android stores only its sign-in session and notification cursor locally; it is a client, never the shared server. Native notifications are generated on the device from the authenticated activity feed. While Azenta is open it checks for new activity; when it is in the background Android schedules best-effort periodic synchronization (typically no more often than every 15 minutes, and subject to battery/network policy). This Firebase-free setup does not promise instant background push. Instant delivery while the app is closed requires an operating-system push transport such as Firebase Cloud Messaging or a UnifiedPush distributor installed and enabled by the user.
+The MilesWeb PHP application and MySQL-compatible database are the single source of truth for accounts, objectives, tasks, messages, documents, meetings and activity. Firebase Cloud Messaging (FCM) is used only as an Android wake-up and delivery relay. It is not used for database storage, accounts or authorization; the app fetches notification details from Azenta's authenticated activity feed. On Android 13+, Azenta asks for notification permission after sign-in and provides separate Android-managed channels for work, chat and meetings. Delivery depends on Google Play services, network access, the user's channel/permission settings and Android's power policy.
+
+To enable FCM, register package `in.ashki.azenta` in Firebase and provide the generated Android configuration as the repository secret `AZENTA_FIREBASE_XML_B64` (the release workflow converts it into a temporary Android resource; never commit it). Place the Firebase service-account JSON outside the public document root and set `firebase_service_account` in the private MilesWeb `config.php` to its absolute path. Grant that service account Firebase Cloud Messaging send permission. The PHP sender transmits only a data-only `sync` signal; the app fetches the authenticated event from MilesWeb and posts the local Android notification. There is no Firebase Realtime Database, Firestore or Firebase Authentication dependency.
 
 ## Android releases
 
 Use Java 17, Android SDK 35 and Gradle 8.9. `gradle -p android assembleDebug` builds a separate test package. Production builds use the long-lived Azenta signing key. Supply `AZENTA_KEYSTORE_B64` and `AZENTA_STORE_PASSWORD` as GitHub repository secrets. The keystore alias is `azenta`. Keep a recoverable private backup of the key and password. Never commit these files.
 
 The workflow increments the version code, publishes a signed APK and its SHA-256 manifest under `/android/`. The Android client checks the manifest and sends the user to the signed download; Android's package installer performs the user-approved update. Native APK code cannot be silently replaced by a web-style OTA update. Use the signed Android App Bundle and Play in-app updates if Azenta is distributed through Google Play. Changes to server screens are available on the next navigation or reload. Release counters must always exceed every previously distributed code, including after moving the workflow to another repository.
+
+See [FEATURES.md](FEATURES.md) for the concrete web and native Android feature catalog. It distinguishes currently available client features and calls out integrations that require external providers.
 
 ## Verification
 

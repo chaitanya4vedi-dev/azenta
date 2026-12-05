@@ -16,11 +16,15 @@ import java.util.concurrent.ExecutorService;
 
 public final class NativeAlerts extends JobService {
     static final String ORIGIN = "https://azenta.ashki.in";
-    private static final String CHANNEL = "workspace_activity";
+    private static final String WORK_CHANNEL = "workspace_work";
+    private static final String CHAT_CHANNEL = "workspace_messages";
+    private static final String MEETING_CHANNEL = "workspace_meetings";
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     static void schedule(Context ctx) {
-        ctx.getSystemService(NotificationManager.class).createNotificationChannel(
-            new NotificationChannel(CHANNEL,"Workspace activity",NotificationManager.IMPORTANCE_DEFAULT));
+        NotificationManager manager=ctx.getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(WORK_CHANNEL,"Work updates",NotificationManager.IMPORTANCE_DEFAULT));
+        manager.createNotificationChannel(new NotificationChannel(CHAT_CHANNEL,"Chat messages",NotificationManager.IMPORTANCE_HIGH));
+        manager.createNotificationChannel(new NotificationChannel(MEETING_CHANNEL,"Meetings",NotificationManager.IMPORTANCE_DEFAULT));
         JobScheduler scheduler=ctx.getSystemService(JobScheduler.class);
         if (scheduler.getPendingJob(1204)==null) scheduler.schedule(new JobInfo.Builder(1204,new ComponentName(ctx,NativeAlerts.class))
             .setPeriodic(15*60*1000L).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build());
@@ -49,6 +53,17 @@ public final class NativeAlerts extends JobService {
             } finally { conn.disconnect(); }
             if (!cookie.equals(ctx.getSharedPreferences("session",0).getString("cookie",null))) return true;
             long user=feed.getLong("user");
+            String token=prefs.getString("token","");
+            if (!token.isEmpty() && !prefs.getString("bound","").equals(user+":"+token)) {
+                HttpURLConnection register=open("/",cookie);
+                try {
+                    register.setRequestMethod("POST"); register.setDoOutput(true);
+                    register.setRequestProperty("Content-Type","application/x-www-form-urlencoded");
+                    String body="action=device&csrf="+feed.getString("csrf")+"&token="+URLEncoder.encode(token,"UTF-8");
+                    try(OutputStream out=register.getOutputStream()){ out.write(body.getBytes(StandardCharsets.UTF_8)); }
+                    if (register.getResponseCode()==204) prefs.edit().putString("bound",user+":"+token).apply();
+                } finally {register.disconnect();}
+            }
             if (user!=previous) cursor=feed.getLong("latest");
             JSONArray events=feed.getJSONArray("events");
             for(int i=0;i<events.length();i++){
@@ -76,10 +91,17 @@ public final class NativeAlerts extends JobService {
     private static void show(Context ctx,JSONObject event) throws JSONException {
         if(Build.VERSION.SDK_INT>=33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return;
         int id=event.getInt("id");
+        String kind=event.optString("kind","Workspace update");
+        String channel=kind.toLowerCase(java.util.Locale.ROOT).contains("chat")?CHAT_CHANNEL:kind.toLowerCase(java.util.Locale.ROOT).contains("meeting")?MEETING_CHANNEL:WORK_CHANNEL;
         Intent open=new Intent(ctx,WorkspaceActivity.class).putExtra("destination",event.getString("destination"));
         PendingIntent intent=PendingIntent.getActivity(ctx,id,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        Notification notification=new Notification.Builder(ctx,CHANNEL).setSmallIcon(R.drawable.notification_mark)
-            .setContentTitle("Azenta").setContentText(event.getString("kind")).setContentIntent(intent)
+        boolean chat=channel.equals(CHAT_CHANNEL), meeting=channel.equals(MEETING_CHANNEL);
+        String detail=chat?"A new message is waiting in your workspace.":meeting?"A meeting update is ready to review.":"A work assignment or progress update is ready.";
+        Notification notification=new Notification.Builder(ctx,channel).setSmallIcon(R.drawable.notification_mark).setColor(0xff14645c)
+            .setContentTitle(kind).setContentText("Open Azenta to view the update")
+            .setStyle(new Notification.BigTextStyle().bigText(detail))
+            .setCategory(chat?Notification.CATEGORY_MESSAGE:meeting?Notification.CATEGORY_EVENT:Notification.CATEGORY_STATUS)
+            .setGroup("azenta_workspace_updates").setContentIntent(intent)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build();
         ctx.getSystemService(NotificationManager.class).notify(id,notification);
     }

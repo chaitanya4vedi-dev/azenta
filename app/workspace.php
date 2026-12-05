@@ -29,9 +29,13 @@ function workspacePage(array $u,string $p): void {
         case 'activity':
             intro('Workspace','Activity','Your latest assignments, messages and meeting alerts.');
             panel('Recent activity');
-            $alerts=rows('SELECT kind,destination,created FROM alerts WHERE user_id=? ORDER BY id DESC LIMIT 50',[$u['id']]);
+            $alerts=rows('SELECT id,kind,destination,created,read_at FROM alerts WHERE user_id=? ORDER BY id DESC LIMIT 50',[$u['id']]);
             if (!$alerts) emptyBox('New workspace activity will appear here.');
-            foreach($alerts as $alert) echo '<a class="goalrow" href="'.h($alert['destination']).'"><strong>'.h($alert['kind']).'</strong><small>'.h($alert['created']).' UTC</small></a>';
+            if ($alerts) { form('read_all_alerts'); endform('Mark all as read'); }
+            foreach($alerts as $alert) {
+                echo '<a class="goalrow'.($alert['read_at']?'':' unread').'" href="'.h($alert['destination']).'"><strong>'.h($alert['kind']).'</strong><small>'.h($alert['created']).' UTC · '.($alert['read_at']?'Read':'Unread').'</small></a>';
+                if (!$alert['read_at']) { echo '<form method="post"><input type="hidden" name="csrf" value="'.h($_SESSION['csrf']).'"><input type="hidden" name="action" value="read_alert"><input type="hidden" name="alert" value="'.(int)$alert['id'].'"><button>Mark read</button></form>'; }
+            }
             echo '</section>'; break;
         case 'platform':
             allow((bool)$u['platform']); intro('Platform administration','Workspace licenses');

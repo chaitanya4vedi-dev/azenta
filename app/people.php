@@ -17,6 +17,7 @@ function changeMember(array $u): never {
         if (!$active && (one("SELECT id FROM tasks WHERE owner=? AND status<>'Done' LIMIT 1",[$person['id']]) || one('SELECT id FROM objectives WHERE owner=? LIMIT 1',[$person['id']]))) fail('Transfer owned objectives and open tasks before deactivating this member.');
         query('UPDATE users SET role=?,manager=?,enabled=? WHERE id=?',[$role,$boss,$active,$person['id']]);
         query('DELETE FROM invites WHERE manager=?',[$person['id']]);
+        if (!$active) query('DELETE FROM devices WHERE user_id=?',[$person['id']]);
     });
     notice('Member access updated.'); jump('team');
 }

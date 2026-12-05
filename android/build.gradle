@@ -4,6 +4,7 @@ plugins {
 android {
     namespace 'in.ashki.azenta'
     compileSdk 35
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/typography/res'))
     signingConfigs {
         production {
@@ -18,6 +19,11 @@ android {
     buildTypes {
         release { if (System.getenv('AZENTA_KEYSTORE')) signingConfig signingConfigs.production }
         debug { applicationIdSuffix '.debug' }
+    }
+    if (file('firebase-config.xml').exists()) {
+        sourceSets.main.java.srcDir('src/push/java')
+        sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/firebase/res'))
+        sourceSets.release.manifest.srcFile('src/push/AndroidManifest.xml')
     }
     defaultConfig {
         applicationId 'in.ashki.azenta'
@@ -36,4 +42,12 @@ def typeTask = tasks.register('prepareTypography', Copy) {
 }
 tasks.named('preBuild').configure { dependsOn typeTask }
 
-dependencies { implementation 'org.jsoup:jsoup:1.18.3' }
+if (file('firebase-config.xml').exists()) {
+    dependencies { implementation 'com.google.firebase:firebase-messaging:24.1.2' }
+    def configTask = tasks.register('prepareFirebaseResources', Copy) {
+        from 'firebase-config.xml'
+        into layout.buildDirectory.dir('generated/firebase/res/values')
+        rename { 'firebase.xml' }
+    }
+    tasks.named('preBuild').configure { dependsOn configTask }
+}

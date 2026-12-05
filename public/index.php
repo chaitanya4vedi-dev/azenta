@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require dirname(__DIR__).'/app/core.php';
 require dirname(__DIR__).'/app/native.php';
+require dirname(__DIR__).'/app/push.php';
 require dirname(__DIR__).'/app/people.php';
 require dirname(__DIR__).'/app/reporting.php';
 require dirname(__DIR__).'/app/chat.php';
@@ -14,6 +15,7 @@ try {
     if ($_SERVER['REQUEST_METHOD']==='POST') action();
     if ($p==='health') { query('SELECT id FROM alerts LIMIT 1'); header('Content-Type: application/json'); echo '{"ok":true}'; exit; }
     $u=me();
+    if ($p==='api') nativeApi($u,(string)($_GET['view']??'home'),(int)($_GET['id']??0),(int)($_GET['peer']??0),(int)($_GET['after']??0));
     if ($p==='mobile_tasks') {
         header('Content-Type: application/json');
         if (!$u) { http_response_code(401); echo '{}'; exit; }
