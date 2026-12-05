@@ -110,7 +110,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: android-update, path: ${{ runner.temp }}/azenta-android}
+        with:
+          name: android-update
+          path: ${{ runner.temp }}/azenta-android
       - name: Activate verified release on MilesWeb
         env:
           DEPLOY_KEY: ${{ secrets.AZENTA_SSH_KEY }}
