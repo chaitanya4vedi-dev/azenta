@@ -62,6 +62,7 @@ function overview(array $u,bool $home): void {
     }
     goalForm($u); panel($home?'Upcoming deadlines':'All objectives'); goalList($home?array_slice($goals,0,6):$goals); echo '</section>';
     if ($home) {
+        workload($u,$goals);
         panel('My open tasks');
         $tasks=rows("SELECT t.*,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? AND t.status<>'Done' ORDER BY t.due",[$u['org'],$u['id']]);
         if (!$tasks) emptyBox('Your assigned tasks will appear here.');
@@ -80,7 +81,7 @@ function objectivePage(array $u,int $id): void {
     if (!$tasks) emptyBox('No tasks assigned.');
     foreach($tasks as $t){ echo '<article><h3>'.h($t['title']).'</h3><small>'.h($t['name']).' · Due '.h($t['due']).' · '.h($t['status']).'</small>';
         if ($lead||manages($u,(int)$t['owner'])) { form('status',$ctx+['task'=>$t['id']]); if ($lead) selectBox('Assigned to','owner',ownerOptions($u),$t['owner']); selectBox('Task status','status',choices(STATES),$t['status']); endform('Update status'); } echo '</article>'; }
-    echo '</section>'; panel('Documents & reviews');
+    taskHistory($id); echo '</section>'; panel('Documents & reviews');
     $docs=rows('SELECT * FROM documents WHERE objective=? ORDER BY id DESC',[$id]);
     foreach($docs as $d) {
         echo '<article><h3>'.h($d['title']).'</h3>';

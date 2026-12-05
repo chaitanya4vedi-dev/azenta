@@ -3,6 +3,7 @@ import http.cookiejar
 import json
 import re
 import time
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,6 +35,21 @@ class Browser:
         match = re.search(r'name="csrf" value="([^"]+)"', page)
         assert match, page[-500:]
         return self.request(path, dict(fields, csrf=match[1], action=action), expected)
+
+    def upload(self, path, goal, filename, content, document="0"):
+        page = self.request(path)
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
+        boundary = "Azenta" + uuid4().hex
+        fields = dict(action="upload", csrf=csrf, objective=goal, document=document, title="Renewal brief")
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+                 for k, v in fields.items()]
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                     f'Content-Type: text/plain\r\n\r\n{content}\r\n--{boundary}--\r\n')
+        request = urllib.request.Request(BASE + path, "".join(parts).encode(), headers={
+            "Content-Type": "multipart/form-data; boundary=" + boundary})
+        with self.http.open(request, timeout=10) as response:
+            assert response.status == 200
+            return response.read().decode()
 
     def register(self, name):
         return self.post("/?p=register", "register", name=name, workspace=name,
@@ -86,6 +102,25 @@ admin.post("/?p=meetings", "meeting", title="Renewal review", starts="2027-03-01
            url="https://example.org/meeting", agenda="Review remaining renewals")
 assert "Renewal review" in employee.request("/?p=meetings")
 assert "Renewal review" not in outside.request("/?p=meetings")
+meeting = re.search(r'name="meeting" value="(\d+)"', employee.request("/?p=meetings"))[1]
+employee.post("/?p=meetings", "rsvp", meeting=meeting, response="Going")
+assert "Member · Going" in admin.request("/?p=meetings")
+uploaded = employee.upload(path, goal, "brief.txt", "Version one")
+version = re.search(r'p=file&amp;id=(\d+)', uploaded)[1]
+document = re.search(r'name="document" value="([1-9]\d*)"', uploaded)[1]
+assert employee.request("/?p=file&id=" + version) == "Version one"
+outside.request("/?p=file&id=" + version, expected=422)
+employee.post(path, "review", expected=422, objective=goal, version=version, review="Approved", feedback="No")
+admin.post(path, "review", objective=goal, version=version, review="Changes requested", feedback="Include totals")
+revised = employee.upload(path, goal, "revised.txt", "Version two", document)
+assert "Include totals" in revised and "v2" in revised
+assert "Team workload" in admin.request("/")
+subprocess.run(["php", "bin/platform-admin.php", str(leader)], check=True)
+org = re.search(r'name="org" value="(\d+)"', admin.request("/?p=platform"))[1]
+admin.post("/?p=platform", "license", org=org, plan="Licensed", expires="2020-01-01", seats=15)
+assert "read-only" in employee.request("/")
+employee.post("/?p=chat", "message", expected=422, nonce=uuid4().hex, recipient=0, body="expired")
+admin.post("/?p=platform", "license", org=org, plan="Licensed", expires="2099-01-01", seats=15)
 employee.request("/", dict(action="logout", csrf="wrong"), expected=422)
 employee.post("/?p=account", "logout")
 assert "Sign in" in employee.request("/")

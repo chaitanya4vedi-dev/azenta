@@ -1,0 +1,59 @@
+<?php
+declare(strict_types=1);
+function workload(array $u,array $goals): void {
+    if (!$goals) return;
+    $ids=implode(',',array_map('intval',array_column($goals,'id')));
+    $tasks=rows("SELECT t.*,u.name,o.title AS goal FROM tasks t JOIN users u ON u.id=t.owner JOIN objectives o ON o.id=t.objective WHERE objective IN ($ids) AND o.org=? ORDER BY t.due,t.id",[$u['org']]);
+    $work=[]; $blocked=[];
+    foreach($tasks as $task){
+        $owner=$task['owner'];
+        $work[$owner]??=['name'=>$task['name'],'active'=>0,'blocked'=>0,'done'=>0];
+        if($task['status']==='Done'){ $work[$owner]['done']++; continue; }
+        $work[$owner]['active']++;
+        if($task['status']==='Blocked'){ $work[$owner]['blocked']++; $blocked[]=$task; }
+    }
+    if ($blocked) {
+        panel('Needs attention');
+        foreach($blocked as $t) echo '<a class="goalrow" href="/?p=objective&amp;id='.(int)$t['objective'].'"><div><strong>'.h($t['title']).'</strong><small>'.h($t['name']).' · '.h($t['goal']).'</small></div><span class="tag">Blocked</span></a>';
+        echo '</section>';
+    }
+    if($work){
+        panel('Team workload'); echo '<small>Tasks on objectives visible to you</small><div class="tablewrap"><table><thead><tr><th scope="col">Assignee</th><th scope="col">Open</th><th scope="col">Blocked</th><th scope="col">Done</th></tr></thead><tbody>';
+        foreach($work as $row) echo '<tr><th scope="row">'.h($row['name']).'</th><td>'.$row['active'].'</td><td>'.$row['blocked'].'</td><td>'.$row['done'].'</td></tr>';
+        echo '</tbody></table></div></section>';
+    }
+}
+function rsvp(array $u): never {
+    $id=number('meeting'); allow((bool)one('SELECT id FROM meetings WHERE id=? AND org=?',[$id,$u['org']]));
+    $response=choice('response',['Going','Tentative','Declined']);
+    query('INSERT INTO attendance(meeting,member_id,response) VALUES(?,?,?) ON DUPLICATE KEY UPDATE response=VALUES(response)',[$id,$u['id'],$response]);
+    notice('Meeting response saved.'); jump('meetings');
+}
+function attendees(array $u,int $id): void {
+    $people=rows('SELECT a.member_id,a.response,u.name FROM attendance a JOIN users u ON u.id=a.member_id WHERE meeting=? AND u.org=? ORDER BY u.name',[$id,$u['org']]);
+    $byId=array_column($people,'response','member_id');
+    drawer('Attendance'.($people?' · '.count($people).' responses':''));
+    foreach($people as $p) echo '<p class="explain">'.h($p['name']).' · '.h($p['response']).'</p>';
+    form('rsvp',['meeting'=>$id]); selectBox('Your response','response',choices(['Going','Tentative','Declined']),$byId[$u['id']]??'Going'); endform('Save response'); echo '</details>';
+}
+function updateTask(array $u,int $objective,bool $lead): void {
+    txn(function()use($u,$objective,$lead){
+        $task=one('SELECT * FROM tasks WHERE id=? AND objective=? FOR UPDATE',[number('task'),$objective]);
+        allow($task && ($lead || manages($u,(int)$task['owner'])));
+        $owner=(int)$task['owner'];
+        if(isset($_POST['owner'])){ $owner=number('owner'); allow($lead && manages($u,$owner)); }
+        $state=choice('status',STATES);
+        if ($state===$task['status'] && $owner===(int)$task['owner']) return;
+        query('UPDATE tasks SET status=?,owner=? WHERE id=?',[$state,$owner,$task['id']]);
+        query('INSERT INTO task_history(task,author,old_status,new_status,assignee,created) VALUES(?,?,?,?,?,?)',[$task['id'],$u['id'],$task['status'],$state,$owner,gmdate('Y-m-d H:i:s')]);
+        if ($owner!==(int)$task['owner']) query('INSERT INTO alerts(user_id,kind,destination,created) VALUES(?,?,?,?)',[$owner,'Task assigned','/?p=objective&id='.$objective,gmdate('Y-m-d H:i:s')]);
+    });
+}
+function taskHistory(int $objective): void {
+    $log=rows('SELECT h.*,t.title,u.name AS author_name,a.name AS assignee_name FROM task_history h JOIN tasks t ON t.id=h.task JOIN users u ON u.id=h.author JOIN users a ON a.id=h.assignee WHERE t.objective=? ORDER BY h.id DESC',[$objective]);
+    if(!$log)return;
+    drawer('Task activity · '.count($log));
+    foreach($log as $row)echo '<article class="explain"><strong>'.h($row['title']).'</strong><p>'.h($row['old_status']).' → '.h($row['new_status']).' · Assigned to '.h($row['assignee_name']).'</p><small>'.h($row['author_name']).' · '.h($row['created']).' UTC</small></article>';
+    echo '</details>';
+}
+

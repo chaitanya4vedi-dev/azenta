@@ -58,6 +58,7 @@ function action(): never {
         notice('Workspace license updated.'); jump('platform');
     }
     if ($u['expires']<gmdate('Y-m-d')) fail('Your workspace is read-only. Contact the license administrator for renewal.');
+    if ($op==='rsvp') rsvp($u);
     if ($op==='member') changeMember($u);
     if ($op==='invite') {
         allow($u['role']==='Admin');
@@ -105,10 +106,7 @@ function action(): never {
             $owner=number('owner'); allow($lead && manages($u,$owner));
             query('INSERT INTO tasks(objective,title,owner,due) VALUES(?,?,?,?)',[$id,field('title'),$owner,day('due')]); break;
         case 'status':
-            $task=one('SELECT * FROM tasks WHERE id=? AND objective=?',[number('task'),$id]); allow($task && ($lead || manages($u,(int)$task['owner'])));
-            $owner=(int)$task['owner'];
-            if (isset($_POST['owner'])) { $owner=number('owner'); allow($lead && manages($u,$owner)); }
-            query('UPDATE tasks SET status=?,owner=? WHERE id=?',[choice('status',STATES),$owner,$task['id']]); break;
+            updateTask($u,$id,$lead); break;
         case 'upload':
             $file=$_FILES['file']??[]; if (($file['error']??1)!==UPLOAD_ERR_OK || $file['size']>8388608 || !$file['size']) fail('Choose a file up to 8 MB.');
             $filename=basename(str_replace('\\','/',$file['name'])); if (strlen($filename)>200 || preg_match('/[\x00-\x1F]/',$filename)) fail('Rename the file and try again.');

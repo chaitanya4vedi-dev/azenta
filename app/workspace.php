@@ -12,6 +12,7 @@ function workspacePage(array $u,string $p): void {
             if (!$meetings) emptyBox('No meetings scheduled.');
             foreach($meetings as $m) { panel($m['title']); echo '<small>'.h($m['starts']).' UTC · '.h($m['name']).'</small><h3>Agenda</h3><p>'.nl2br(h($m['agenda'])).'</p>';
                 if ($m['url']) echo '<a href="'.h($m['url']).'" target="_blank" rel="noopener noreferrer">Open meeting link</a>';
+                attendees($u,(int)$m['id']);
                 if ($m['minutes']) echo '<h3>Minutes</h3><p>'.nl2br(h($m['minutes'])).'</p>';
                 if (manages($u,(int)$m['host'])) { drawer('Edit minutes'); form('minutes',['meeting'=>$m['id']]); area('Meeting minutes','minutes',$m['minutes']); endform('Save minutes'); echo '</details>'; }
                 echo '</section>'; } break;
