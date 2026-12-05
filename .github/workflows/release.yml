@@ -48,7 +48,16 @@ jobs:
         with: {distribution: temurin, java-version: '17'}
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.9'}
-      - run: gradle -p android assembleDebug
+      - name: Compile native Android app
+        run: set -o pipefail; gradle -p android assembleDebug --stacktrace 2>&1 | tee "$RUNNER_TEMP/azenta-android-build.log"
+      - name: Surface Android compiler diagnostics
+        if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/azenta-android-build.log" ]; then
+            grep -E '(^e: |error:|What went wrong:|Execution failed for task|Compilation failed|FAILURE: Build failed)' "$RUNNER_TEMP/azenta-android-build.log" | head -n 30 | while IFS= read -r line; do
+              echo "::error title=Android build diagnostic::$line"
+            done
+          fi
       - name: Enable Android emulator acceleration
         run: sudo chmod 666 /dev/kvm
       - name: Exercise native Android sign-in controls
