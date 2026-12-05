@@ -23,15 +23,14 @@ function androidDownload(): void {
     $manifest=dirname(__DIR__).'/public/android/release.json';
     if (!is_readable($manifest)) return;
     $release=json_decode(file_get_contents($manifest),true);
-    if (($release['delivery']??null)==='review') {
-        echo '<p class="app-download" role="status">Android installation is under review. You can use Azenta in your browser.</p>';
-        return;
-    }
     $version=$release['versionCode']??null;
     if (!is_int($version) || $version<1) return;
     $path='/android/azenta-'.$version.'.apk';
     if (!is_readable(dirname(__DIR__).'/public'.$path)) return;
-    echo '<p class="app-download"><a href="'.h($path).'" download>Download Azenta for Android</a></p>';
+    $review=($release['delivery']??null)==='review';
+    echo '<div class="app-download"><a href="'.h($path).'" download>Download Azenta for Android</a>';
+    if ($review) echo '<small>Install review in progress. If Play Protect blocks installation, use Azenta in your browser.</small>';
+    echo '</div>';
 }
 function authPage(string $page): void {
     $titles=['login'=>'Sign in','register'=>'Create a workspace','join'=>'Accept invitation','recover'=>'Recover account'];

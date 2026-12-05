@@ -129,6 +129,9 @@ jobs:
           KNOWN_HOSTS: ${{ secrets.AZENTA_KNOWN_HOSTS }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON }}
           ANDROID_DELIVERY: ${{ vars.AZENTA_ANDROID_DELIVERY }}
+          LIVEKIT_URL: ${{ secrets.AZENTA_LIVEKIT_URL }}
+          LIVEKIT_KEY: ${{ secrets.AZENTA_LIVEKIT_KEY }}
+          LIVEKIT_SECRET: ${{ secrets.AZENTA_LIVEKIT_SECRET }}
         run: |
           set -euo pipefail
           test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS"
@@ -139,18 +142,25 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           remote=packetwi1@45.199.139.25
           mkdir -p public/android
-          case "$ANDROID_DELIVERY" in
-            direct)
-              cp "$RUNNER_TEMP"/azenta-android/*.apk public/android/
-              jq '. + {delivery:"direct"}' "$RUNNER_TEMP/azenta-android/release.json" > public/android/release.json
-              ;;
-            *) printf '%s\n' '{"delivery":"review"}' > public/android/release.json ;;
-          esac
+          delivery=review
+          if [ "$ANDROID_DELIVERY" = direct ]; then delivery=direct; fi
+          cp "$RUNNER_TEMP"/azenta-android/*.apk public/android/
+          jq --arg delivery "$delivery" '. + {delivery:$delivery}' "$RUNNER_TEMP/azenta-android/release.json" > public/android/release.json
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/azenta-firebase-service-account.json"
           chmod 600 "$RUNNER_TEMP/azenta-firebase-service-account.json"
           jq -e '.type == "service_account" and .project_id == "azenta-2c243" and (.private_key | type == "string") and (.client_email | type == "string")' "$RUNNER_TEMP/azenta-firebase-service-account.json" >/dev/null
+          private_files=(azenta-firebase-service-account.json)
+          if [ -n "$LIVEKIT_URL$LIVEKIT_KEY$LIVEKIT_SECRET" ]; then
+            test -n "$LIVEKIT_URL" && test -n "$LIVEKIT_KEY" && test -n "$LIVEKIT_SECRET" || {
+              echo 'Set all three Azenta LiveKit production secrets'; exit 1;
+            }
+            umask 077
+            jq -en 'env.LIVEKIT_URL | test("^wss://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$")' >/dev/null
+            jq -n '{url:env.LIVEKIT_URL,key:env.LIVEKIT_KEY,secret:env.LIVEKIT_SECRET}' > "$RUNNER_TEMP/azenta-conference.json"
+            private_files+=(azenta-conference.json)
+          fi
+          trap 'rm -f "$RUNNER_TEMP/azenta-firebase-service-account.json" "$RUNNER_TEMP/azenta-conference.json"' EXIT
           release="r-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          tar czf - app bin public database -C "$RUNNER_TEMP" azenta-firebase-service-account.json | ssh -o BatchMode=yes "$remote" "$release"
-          rm -f "$RUNNER_TEMP/azenta-firebase-service-account.json"
+          tar czf - app bin public database -C "$RUNNER_TEMP" "${private_files[@]}" | ssh -o BatchMode=yes "$remote" "$release"
           curl --fail --retry 3 https://azenta.ashki.in/?p=health
 

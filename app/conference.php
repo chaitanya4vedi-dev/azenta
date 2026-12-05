@@ -5,6 +5,10 @@ function conferenceConfig(): ?array {
     $path=dirname(__DIR__).'/config.php';
     $config=is_file($path)?require $path:[];
     $media=$config['conference']??[];
+    if (empty($media['url'])) {
+        $private=dirname(__DIR__).'/azenta-conference.json';
+        if (is_readable($private)) $media=json_decode(file_get_contents($private),true)??[];
+    }
     foreach (['url','key','secret'] as $field) {
         if (!is_string($media[$field]??null) || $media[$field]==='') return null;
     }
