@@ -14,6 +14,12 @@ try {
     if ($_SERVER['REQUEST_METHOD']==='POST') action();
     if ($p==='health') { query('SELECT id FROM alerts LIMIT 1'); header('Content-Type: application/json'); echo '{"ok":true}'; exit; }
     $u=me();
+    if ($p==='mobile_tasks') {
+        header('Content-Type: application/json');
+        if (!$u) { http_response_code(401); echo '{}'; exit; }
+        $tasks=rows('SELECT t.id,t.objective,t.title,t.due,t.status,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? ORDER BY t.due,t.id',[$u['org'],$u['id']]);
+        echo json_encode(['tasks'=>$tasks,'csrf'=>$_SESSION['csrf'],'today'=>gmdate('Y-m-d')],JSON_THROW_ON_ERROR); exit;
+    }
     if ($p==='native') nativeFeed($u);
     if ($p==='file' && $u) download($u,$id);
     if ($p==='messages') { if (!$u) { http_response_code(401); exit; } chatMessages($u,$id,(int)($_GET['after']??0)); exit; }

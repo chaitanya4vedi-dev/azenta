@@ -10,6 +10,8 @@ import android.view.*;
 import android.widget.*;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.*;
+import org.json.*;
+import java.time.LocalDate;
 import java.net.*;
 import java.io.*;
 import java.util.*;
@@ -36,6 +38,8 @@ public final class WorkspaceActivity extends Activity {
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
         LinearLayout bar=new LinearLayout(this); bar.setBackgroundColor(0xff153833);root.addView(bar);
         menu=button(bar,"Azenta  ▾",()->openMenu());
+        Button tasks=button(bar,"My tasks",()->load("/?p=mobile_tasks",null,null,true));
+        tasks.setVisibility(View.GONE);tasks.setTag("planner");
         button(bar,"Refresh",()->load(path,null,null,false));
         scroll=new ScrollView(this);root.addView(scroll);page=column();page.setPadding(dp(16),dp(12),dp(16),dp(32));scroll.addView(page);
         setContentView(root);
@@ -90,6 +94,15 @@ public final class WorkspaceActivity extends Activity {
                     try{
                         if(hop==0&&fields!=null)send(conn,fields,attachment);
                         int status=conn.getResponseCode();
+                        if(location.equals("/?p=mobile_tasks")&&status==200){
+                            JSONObject planner=new JSONObject(NativeAlerts.read(conn.getInputStream()));
+                            runOnUiThread(()->{if(ticket==generation&&!isDestroyed()){
+                                if(remember&&!previous.equals(target))history.push(previous);
+                                path=target;page.setEnabled(true);menu.setEnabled(true);showPlanner(planner);
+                            }});
+                            return;
+                        }
+                        if(location.equals("/?p=mobile_tasks")&&status==401){location="/";continue;}
                         for(Map.Entry<String,List<String>> header:conn.getHeaderFields().entrySet())
                             if("Set-Cookie".equalsIgnoreCase(header.getKey()))for(String val:header.getValue())
                                 if(val.startsWith("azenta="))getSharedPreferences("session",0).edit().putString("cookie",val.split(";",2)[0]).apply();
@@ -103,6 +116,7 @@ public final class WorkspaceActivity extends Activity {
                 runOnUiThread(()->{if(ticket!=generation||isDestroyed())return;
                     if(remember&&!previous.equals(finalPath))history.push(previous);path=finalPath;
                     page.removeAllViews();attachments.clear();navigation=model.selectFirst("aside nav");
+                    root.findViewWithTag("planner").setVisibility(navigation==null?View.GONE:View.VISIBLE);
                     menu.setEnabled(navigation!=null);page.setEnabled(true);
                     Element main=model.selectFirst("main.content,section.entry,main.errorpage");
                     if(main!=null)render(main,page);else label(page,"Workspace unavailable",20);
@@ -110,6 +124,57 @@ public final class WorkspaceActivity extends Activity {
                 });
             }catch(Exception e){runOnUiThread(()->{if(ticket==generation&&!isDestroyed()){page.setEnabled(true);menu.setEnabled(navigation!=null);label(page,"Connection failed. Tap Refresh to retry.",16);}});}
         });
+    }
+    private void showPlanner(JSONObject data){
+        timer.removeCallbacksAndMessages(null);page.removeAllViews();
+        label(page,"My tasks",28);
+        EditText search=new EditText(this);search.setSingleLine();search.setHint("Search tasks or objectives");page.addView(search);
+        Spinner filter=new Spinner(this);
+        String[] filters={"Open tasks","Due today","Past deadline","Next seven days","Blocked","Completed","All tasks"};
+        filter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,filters));page.addView(filter);
+        LinearLayout cards=column();page.addView(cards);
+        Runnable draw=()->{
+            cards.removeAllViews();
+            JSONArray tasks=data.optJSONArray("tasks");LocalDate today=LocalDate.parse(data.optString("today"));
+            String term=search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            for(int i=0;i<tasks.length();i++){
+                JSONObject task=tasks.optJSONObject(i);
+                String title=task.optString("title"),objective=task.optString("objective_title"),status=task.optString("status");
+                if(!(title+" "+objective).toLowerCase(Locale.ROOT).contains(term))continue;
+                LocalDate due=LocalDate.parse(task.optString("due"));boolean done=status.equals("Done");
+                int choice=filter.getSelectedItemPosition();
+                if(choice<5&&done||choice==5&&!done||choice==1&&!due.equals(today)||choice==2&&!due.isBefore(today)
+                    ||choice==3&&(due.isBefore(today)||due.isAfter(today.plusDays(6)))||choice==4&&!status.equals("Blocked"))continue;
+                LinearLayout card=column();cards.addView(card);label(card,title,20);label(card,objective+" · "+due+" · "+status,15);
+                button(card,"Open objective",()->load("/?p=objective&id="+task.optInt("objective"),null,null,true));
+                button(card,"Change status",()->{
+                    String[] states={"Planned","In progress","Blocked","Done"};
+                    new AlertDialog.Builder(this).setTitle(title).setItems(states,(d,n)->{
+                        Map<String,String> fields=new HashMap<>();fields.put("action","status");fields.put("csrf",data.optString("csrf"));
+                        fields.put("objective",task.optString("objective"));fields.put("task",task.optString("id"));fields.put("status",states[n]);
+                        load("/?p=objective&id="+task.optInt("objective"),fields,null,true);
+                    }).show();
+                });
+                button(card,"Add deadline to calendar",()->{
+                    long start=due.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
+                    Intent calendar=new Intent(Intent.ACTION_INSERT,android.provider.CalendarContract.Events.CONTENT_URI)
+                        .putExtra("title",title).putExtra("description",objective).putExtra("allDay",true)
+                        .putExtra("beginTime",start).putExtra("endTime",start+86400000L);
+                    try{startActivity(calendar);}catch(ActivityNotFoundException e){Toast.makeText(this,"No calendar app available",Toast.LENGTH_SHORT).show();}
+                });
+            }
+            if(cards.getChildCount()==0)label(cards,"No matching tasks",16);
+        };
+        filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> parent,View v,int pos,long id){draw.run();}
+            public void onNothingSelected(AdapterView<?> parent){}
+        });
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void afterTextChanged(android.text.Editable text){draw.run();}
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+        });
+        draw.run();scroll.scrollTo(0,0);
     }
     private void send(HttpURLConnection conn,Map<String,String> fields,Uri file)throws IOException{
         conn.setRequestMethod("POST");conn.setDoOutput(true);
