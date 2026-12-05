@@ -41,6 +41,19 @@ function action(): never {
         signedIn($id); $_SESSION['secret']='Save your private account recovery code: '.$code; jump();
     }
     $u=me(); allow((bool)$u);
+    if ($op==='password') {
+        throttle('password');
+        if (!password_verify(field('current_password',72),$u['pass'])) fail('Current password is incorrect.');
+        $new=passwordField();
+        if (password_verify((string)$_POST['password'],$u['pass'])) fail('Choose a different password.');
+        $code=bin2hex(random_bytes(18));
+        $updated=query('UPDATE users SET pass=?,recovery=? WHERE id=? AND pass=?',[$new,hash('sha256',$code),$u['id'],$u['pass']])->rowCount();
+        if (!$updated) fail('Sign in again before changing your password.');
+        signedIn((int)$u['id']);
+        $_SESSION['secret']='Save your new private recovery code: '.$code;
+        notice('Password changed. Other sessions will need to sign in again.');
+        jump('account');
+    }
     if ($op==='device') bindDevice($u);
     if ($op==='subscribe') {
         $peer=number('recipient',0); validatePeer($u,$peer); $r=realtime(); allow((bool)$r);

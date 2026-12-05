@@ -22,9 +22,17 @@ function workspacePage(array $u,string $p): void {
             panel('Reporting directory'); $all=people($u); $names=array_column($all,'name','id');
             foreach($all as $person) { echo '<article><strong>'.h($person['name']).'</strong><small>'.h($person['role']).' · '.h($person['email']).'</small>'.(isset($names[$person['manager']])?'<p>Reports to '.h($names[$person['manager']]).'</p>':''); editMember($u,$person); echo '</article>'; } echo '</section>'; break;
         case 'account':
+            drawer('Change password'); form('password'); input('Current password','current_password','password'); input('New password (12–72 bytes)','password','password'); endform('Change password'); echo '</details>';
             intro('Workspace','Account & license'); panel($u['name']); echo '<p>'.h($u['email']).'</p><small>'.h($u['role']).' · '.h($u['workspace']).'</small></section>'; panel('Workspace license');
             $used=one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
             echo '<dl><dt>Plan</dt><dd>'.h($u['plan']).'</dd><dt>Valid through (UTC)</dt><dd>'.h($u['expires']).'</dd><dt>Seats used</dt><dd>'.h($used).' / '.h($u['seats']).'</dd></dl><p>Contact your license administrator to change the seat limit or renew access.</p></section>'; form('logout'); endform('Sign out'); break;
+        case 'activity':
+            intro('Workspace','Activity','Your latest assignments, messages and meeting alerts.');
+            panel('Recent activity');
+            $alerts=rows('SELECT kind,destination,created FROM alerts WHERE user_id=? ORDER BY id DESC LIMIT 50',[$u['id']]);
+            if (!$alerts) emptyBox('New workspace activity will appear here.');
+            foreach($alerts as $alert) echo '<a class="goalrow" href="'.h($alert['destination']).'"><strong>'.h($alert['kind']).'</strong><small>'.h($alert['created']).' UTC</small></a>';
+            echo '</section>'; break;
         case 'platform':
             allow((bool)$u['platform']); intro('Platform administration','Workspace licenses');
             foreach(rows('SELECT o.*,(SELECT COUNT(*) FROM users WHERE org=o.id) AS members FROM organizations o ORDER BY o.id') as $o) {

@@ -37,7 +37,7 @@ function authPage(string $page): void {
 }
 function navShell(array $u,string $p): void {
     echo '<div class="shell"><aside>'; brand(); echo '<p class="workspace">'.h($u['workspace']).'</p><nav>';
-    $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'account'=>['Account & license','◇']];
+    $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'activity'=>['Activity','◉'],'account'=>['Account & license','◇']];
     if ($u['platform']) $items['platform']=['Platform admin','⚙'];
     foreach($items as $key=>[$label,$symbol]) echo '<a '.(($key===$p || ($key==='objectives' && $p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.'</a>';
     echo '</nav><div class="identity"><strong>'.h($u['name']).'</strong><small>'.h($u['role']).'</small>'; form('logout'); endform('Sign out'); echo '</div></aside><nav class="thumbnav" aria-label="Quick navigation">';
@@ -60,7 +60,29 @@ function overview(array $u,bool $home): void {
         $late=count(array_filter($goals,fn($g)=>$g['due']<gmdate('Y-m-d') && $g['achieved']<$g['target']));
         echo '<div class="metrics">'; foreach(['Active objectives'=>count($goals)-$done,'Past deadline'=>$late,'Target reached'=>$done] as $key=>$n) echo '<div><span>'.h($key).'</span><b>'.$n.'</b></div>'; echo '</div>';
     }
-    goalForm($u); panel($home?'Upcoming deadlines':'All objectives'); goalList($home?array_slice($goals,0,6):$goals); echo '</section>';
+    goalForm($u);
+    if (!$home) {
+        $term=is_string($_GET['q']??null)?substr(trim($_GET['q']),0,100):'';
+        $states=['all'=>'All objectives','open'=>'Open','late'=>'Past deadline','complete'=>'Target reached'];
+        $state=is_string($_GET['state']??null)&&isset($states[$_GET['state']])?$_GET['state']:'all';
+        echo '<form method="get" class="panel"><input type="hidden" name="p" value="objectives">';
+        input('Search title or owner','q','search',false,$term);
+        selectBox('Status','state',$states,$state); endform('Filter objectives');
+        $goals=array_values(array_filter($goals,function(array $goal)use($term,$state):bool{
+            if ($term!=='' && stripos($goal['title'].' '.$goal['owner_name'],$term)===false) return false;
+            $complete=$goal['achieved'] >= $goal['target'];
+            return match($state) {
+                'open'=>!$complete,
+                'late'=>!$complete && $goal['due']<gmdate('Y-m-d'),
+                'complete'=>$complete,
+                default=>true,
+            };
+        }));
+    }
+    panel($home?'Upcoming deadlines':'Objectives');
+    if (!$goals && !$home && ($term!==''||$state!=='all')) emptyBox('No objectives match these filters.');
+    else goalList($home?array_slice($goals,0,6):$goals);
+    echo '</section>';
     if ($home) {
         workload($u,$goals);
         panel('My open tasks');
