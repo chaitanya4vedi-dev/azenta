@@ -60,12 +60,6 @@ jobs:
           fi
       - name: Enable Android emulator acceleration
         run: sudo chmod 666 /dev/kvm
-      - name: Exercise native Android sign-in controls
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          script: bash tests/android-launch.sh
       - name: Build signed update
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
@@ -82,14 +76,32 @@ jobs:
           printf '%s' "$KEY_B64" | base64 -d > "$AZENTA_KEYSTORE"
           if [ -n "$FIREBASE_XML" ]; then printf '%s' "$FIREBASE_XML" | base64 -d > android/firebase-config.xml; fi
           export AZENTA_VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))
-          gradle -p android assembleRelease
-          mkdir -p dist
+          gradle -p android assembleRelease bundleRelease
+          if [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
+            sdkmanager "build-tools;35.0.0"
+          fi
+          mkdir -p dist play
           cp android/build/outputs/apk/release/*-release.apk "dist/azenta-$AZENTA_VERSION_CODE.apk"
+          cp android/build/outputs/bundle/release/*.aab "play/azenta-$AZENTA_VERSION_CODE.aab"
+          apk="dist/azenta-$AZENTA_VERSION_CODE.apk"
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$apksigner" verify --verbose --print-certs "$apk" > play/apk-signature.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > play/apk-permissions.txt
           digest=$(sha256sum "dist/azenta-$AZENTA_VERSION_CODE.apk" | cut -d' ' -f1)
           jq -n --argjson code "$AZENTA_VERSION_CODE" --arg hash "$digest" '{versionCode:$code,versionName:("1."+($code|tostring)),sha256:$hash}' > dist/release.json
+          cp dist/release.json play/
+      - name: Exercise native Android startup
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: bash tests/android-launch.sh && if compgen -G 'dist/*.apk' > /dev/null; then bash tests/android-launch.sh in.ashki.azenta dist/*.apk; fi
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with: {name: android-update, path: dist/}
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with: {name: android-release-verification, path: play/}
   deploy:
     needs: [web, android]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -98,12 +110,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: android-update, path: public/android}
+        with: {name: android-update, path: ${{ runner.temp }}/azenta-android}
       - name: Activate verified release on MilesWeb
         env:
           DEPLOY_KEY: ${{ secrets.AZENTA_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.AZENTA_KNOWN_HOSTS }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON }}
+          ANDROID_DELIVERY: ${{ vars.AZENTA_ANDROID_DELIVERY }}
         run: |
           set -euo pipefail
           test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS"
@@ -113,6 +126,14 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           remote=packetwi1@45.199.139.25
+          mkdir -p public/android
+          case "$ANDROID_DELIVERY" in
+            direct)
+              cp "$RUNNER_TEMP"/azenta-android/*.apk public/android/
+              jq '. + {delivery:"direct"}' "$RUNNER_TEMP/azenta-android/release.json" > public/android/release.json
+              ;;
+            *) printf '%s\n' '{"delivery":"review"}' > public/android/release.json ;;
+          esac
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/azenta-firebase-service-account.json"
           chmod 600 "$RUNNER_TEMP/azenta-firebase-service-account.json"
           jq -e '.type == "service_account" and .project_id == "azenta-2c243" and (.private_key | type == "string") and (.client_email | type == "string")' "$RUNNER_TEMP/azenta-firebase-service-account.json" >/dev/null

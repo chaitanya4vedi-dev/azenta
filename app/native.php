@@ -23,6 +23,10 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0): n
         echo json_encode($base+['date'=>gmdate('l, j F Y'),'metrics'=>['active'=>count($gs)-$done,'late'=>count(array_filter($gs,fn($g)=>$g['due']<gmdate('Y-m-d')&&$g['achieved']<$g['target'])),'complete'=>$done,'openTasks'=>count(array_filter($tasks,fn($t)=>$t['status']!=='Done'))],'objectives'=>array_slice($gs,0,5),'tasks'=>array_slice($tasks,0,6),'activity'=>$alerts],JSON_THROW_ON_ERROR); exit;
     }
     if ($view==='objectives') {echo json_encode($base+['items'=>goals($u)],JSON_THROW_ON_ERROR);exit;}
+    if ($view==='task_discussion') {
+        echo json_encode($base+taskDiscussion($u,$id)+['readOnly'=>$u['expires']<gmdate('Y-m-d')],JSON_THROW_ON_ERROR);
+        exit;
+    }
     if ($view==='tasks') {
         $visible=array_map('intval',array_column(goals($u),'id'));
         $tasks=[];

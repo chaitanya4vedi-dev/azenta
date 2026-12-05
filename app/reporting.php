@@ -57,3 +57,34 @@ function taskHistory(int $objective): void {
     echo '</details>';
 }
 
+function discussionTask(array $u,int $id): array {
+    $task=one('SELECT id,objective,title FROM tasks WHERE id=?',[$id]);
+    if (!$task) fail('Task unavailable.');
+    goal($u,(int)$task['objective']);
+    return $task;
+}
+
+function taskDiscussion(array $u,int $id): array {
+    $task=discussionTask($u,$id);
+    $comments=rows('SELECT c.id,c.body,c.created,u.name AS author_name FROM task_comments c JOIN users u ON u.id=c.author WHERE c.task=? ORDER BY c.id DESC LIMIT 100',[$id]);
+    return ['task'=>$task,'comments'=>array_reverse($comments)];
+}
+
+function taskDiscussionPage(array $u,int $id): void {
+    $discussion=taskDiscussion($u,$id);
+    $task=$discussion['task'];
+    echo '<a href="/?p=objective&amp;id='.(int)$task['objective'].'">Back to objective</a>';
+    intro('Task discussion',$task['title']);
+    panel('Comments');
+    foreach($discussion['comments'] as $comment) {
+        echo '<article><strong>'.h($comment['author_name']).'</strong><p>'.nl2br(h($comment['body'])).'</p><small>'.h($comment['created']).' UTC</small></article>';
+    }
+    if (!$discussion['comments']) emptyBox('No comments yet.');
+    if ($u['expires']>=gmdate('Y-m-d')) {
+        form('task_comment',['task'=>$id]);
+        area('Add a comment','body');
+        endform('Post comment');
+    }
+    echo '</section>';
+}
+

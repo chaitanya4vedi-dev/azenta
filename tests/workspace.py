@@ -101,6 +101,14 @@ assert any(row["kind"] == "Task assigned" for row in events)
 native_tasks = json.loads(employee.request("/?p=api&view=tasks"))
 assert any(row["id"] == int(task) and row["owner"] == member for row in native_tasks["items"])
 assert any(row["id"] == member for row in native_tasks["people"])
+discussion = "/?p=task_discussion&id=" + task
+discussion_api = "/?p=api&view=task_discussion&id=" + task
+employee.post(discussion, "task_comment", task=task, body="Pricing is ready.")
+assert "Pricing is ready." in admin.request(discussion)
+comments = json.loads(admin.request(discussion_api))["comments"]
+assert comments[-1]["body"] == "Pricing is ready." and comments[-1]["author_name"] == "Member"
+outside.request(discussion_api, expected=422)
+outside.post("/", "task_comment", expected=422, task=task, body="Cross-workspace write")
 native_chat = json.loads(employee.request("/?p=api&view=chat"))
 assert any(row["id"] == leader for row in native_chat["directory"])
 employee.post("/?p=activity", "read_all_alerts")
@@ -127,6 +135,8 @@ subprocess.run(["php", "bin/platform-admin.php", str(leader)], check=True)
 org = re.search(r'name="org" value="(\d+)"', admin.request("/?p=platform"))[1]
 admin.post("/?p=platform", "license", org=org, plan="Licensed", expires="2020-01-01", seats=15)
 assert "read-only" in employee.request("/")
+assert json.loads(employee.request(discussion_api))["readOnly"]
+employee.post(discussion, "task_comment", expected=422, task=task, body="Expired")
 employee.post("/?p=chat", "message", expected=422, nonce=uuid4().hex, recipient=0, body="expired")
 admin.post("/?p=platform", "license", org=org, plan="Licensed", expires="2099-01-01", seats=15)
 employee.request("/", dict(action="logout", csrf="wrong"), expected=422)

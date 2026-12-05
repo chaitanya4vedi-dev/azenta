@@ -31,7 +31,8 @@ public final class WorkspaceActivity extends Activity {
     private boolean resumed;
     private Typeface manrope;
     private String currentView="home", authMode="login";
-    private int objectiveId, chatPeer;
+    private int objectiveId, chatPeer, discussionTaskId;
+    private String discussionReturnView;
     private String taskFilter="Open";
     private JSONObject currentData;
     private LinearLayout root,toolbar,bottom,body;
@@ -101,7 +102,13 @@ public final class WorkspaceActivity extends Activity {
     }
     private void open(String view){currentView=view;fetch(view,true);}
     private void fetch(String view,boolean remember){
-        int ticket=++requestId;String query="/?p=api&view="+enc(view)+(view.equals("objective")?"&id="+objectiveId:view.equals("chat")?"&peer="+chatPeer:"");
+        int ticket = ++requestId;
+        String query = "/?p=api&view=" + enc(view) + switch (view) {
+            case "objective" -> "&id=" + objectiveId;
+            case "chat" -> "&peer=" + chatPeer;
+            case "task_discussion" -> "&id=" + discussionTaskId;
+            default -> "";
+        };
         io.execute(()->{try{HttpURLConnection c=NativeAlerts.open(query,cookie());int status=c.getResponseCode();captureSession(c);String payload=NativeAlerts.read(status>=400?c.getErrorStream():c.getInputStream());c.disconnect();JSONObject d=new JSONObject(payload);
             runOnUiThread(()->{if(ticket!=requestId||isFinishing())return;if(status==401){currentData=d;showLogin(false);drawBottom();}else if(status!=200){toast("Azenta could not load this screen. Pull down to retry.");}else{currentView=view;currentData=d;drawBottom();render(view,d);askForNotifications();NativeAlerts.refreshAsync(this);if(view.equals("chat"))scheduleChatPoll();}});
         }catch(Exception e){runOnUiThread(()->{if(ticket==requestId){if(currentData==null)showLogin(true);else toast("Connection problem. Pull down to retry.");}});}});
@@ -140,10 +147,10 @@ public final class WorkspaceActivity extends Activity {
         if(authMode.equals("join")){token=edit("Invitation token",InputType.TYPE_CLASS_TEXT);token.setSingleLine(true);}
         EditText finalName=name,finalWorkspace=workspace,finalToken=token,finalRecoveryCode=recoveryCode;
         LinearLayout.LayoutParams buttonp=lp(-1,50);Button go=action(authTitle(),()->{Map<String,String> f=fields(authMode);f.put("email",email.getText().toString().trim());f.put("password",password.getText().toString());if(finalRecoveryCode!=null)f.put("code",finalRecoveryCode.getText().toString());if(finalName!=null)f.put("name",finalName.getText().toString());if(finalWorkspace!=null)f.put("workspace",finalWorkspace.getText().toString());if(finalToken!=null)f.put("token",finalToken.getText().toString());post(f,()->open("home"));});body.addView(go,buttonp);
-        LinearLayout links=row();links.setGravity(Gravity.CENTER);String[] modes={"login","register","join","recover"};String[] names={"Sign in","Create workspace","Join invite","Recover"};for(int i=0;i<modes.length;i++){final String m=modes[i];TextView link=txt(names[i],11,GREEN,true);link.setGravity(Gravity.CENTER);link.setPadding(dp(4),dp(12),dp(4),dp(12));links.addView(link,new LinearLayout.LayoutParams(0,dp(48),1));link.setOnClickListener(v->{authMode=m;showLogin(false);});}body.addView(links);addAction("Download Azenta for Android",()->downloadLatest());scroll.scrollTo(0,0);
+        LinearLayout links=row();links.setGravity(Gravity.CENTER);String[] modes={"login","register","join","recover"};String[] names={"Sign in","Create workspace","Join invite","Recover"};for(int i=0;i<modes.length;i++){final String m=modes[i];TextView link=txt(names[i],11,GREEN,true);link.setGravity(Gravity.CENTER);link.setPadding(dp(4),dp(12),dp(4),dp(12));links.addView(link,new LinearLayout.LayoutParams(0,dp(48),1));link.setOnClickListener(v->{authMode=m;showLogin(false);});}body.addView(links);scroll.scrollTo(0,0);
     }
     private String authTitle(){return switch(authMode){case "register"->"Create a workspace";case "join"->"Accept invitation";case "recover"->"Recover account";default->"Sign in";};}
-    private void render(String view,JSONObject d){body.removeAllViews();switch(view){case "home"->home(d);case "objectives"->objectives(d);case "objective"->objective(d);case "tasks"->tasks(d);case "chat"->chat(d);case "inbox"->inbox(d);case "meetings"->meetings(d);case "team"->team(d);case "account"->account(d);default->home(d);}scroll.scrollTo(0,0);}
+    private void render(String view,JSONObject d){body.removeAllViews();switch(view){case "home"->home(d);case "objectives"->objectives(d);case "objective"->objective(d);case "tasks"->tasks(d);case "task_discussion"->taskDiscussion(d);case "chat"->chat(d);case "inbox"->inbox(d);case "meetings"->meetings(d);case "team"->team(d);case "account"->account(d);default->home(d);}scroll.scrollTo(0,0);}
     private JSONObject user(){return currentData==null?new JSONObject():currentData.optJSONObject("user");}
     private void home(JSONObject d){
         JSONObject u=d.optJSONObject("user"),m=d.optJSONObject("metrics");title(u==null?"Your workspace":u.optString("workspace"),"Hello, "+(u==null?"there":first(u.optString("name")))+".",d.optString("date","Today"));
@@ -160,10 +167,51 @@ public final class WorkspaceActivity extends Activity {
     private void objectives(JSONObject d){title("Targets","Objectives","Measurable outcomes and deadlines across your reporting line.");addAction("＋  Create objective",()->createObjective());JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"Create a measurable objective and assign an accountable owner.");return;}for(int i=0;i<items.length();i++){JSONObject o=items.optJSONObject(i);LinearLayout c=card();objectiveRow(c,o);int achieved=o.optInt("achieved"),target=Math.max(1,o.optInt("target"));TextView measure=txt(achieved+" / "+o.optInt("target")+" "+o.optString("unit")+"   ·   "+o.optString("owner_name"),12,MUTED,false);c.addView(measure);ProgressBar p=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);p.setMax(target);p.setProgress(achieved);p.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));LinearLayout.LayoutParams pp=lp(-1,7);pp.topMargin=dp(7);c.addView(p,pp);}}
     private void createObjective(){LinearLayout f=col();EditText name=new EditText(this);name.setHint("Objective title");f.addView(name);Spinner owner=memberPicker(f,currentData.optJSONArray("people"),user().optInt("id"));EditText target=new EditText(this);target.setHint("Target quantity");target.setInputType(InputType.TYPE_CLASS_NUMBER);f.addView(target);EditText unit=new EditText(this);unit.setHint("Unit, e.g. signed contracts");f.addView(unit);EditText due=new EditText(this);due.setHint("Deadline (YYYY-MM-DD)");f.addView(due);new AlertDialog.Builder(this).setTitle("Create objective").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Create",(d,w)->{Map<String,String>x=fields("objective");x.put("title",name.getText().toString());x.put("owner",String.valueOf(selectedMember(owner)));x.put("target",target.getText().toString());x.put("unit",unit.getText().toString());x.put("due",due.getText().toString());post(x,null);}).show();}
     private void tasks(JSONObject d){title("My work","Tasks","Search, filter, update status, and open the objective behind each task.");EditText search=new EditText(this);search.setSingleLine();search.setHint("Search tasks and objectives");search.setTextSize(14);search.setBackground(bg(WHITE,2));body.addView(search,lp(-1,48));String[] filters={"Open","Today","Overdue","Blocked","Done","All"};LinearLayout list=col();Runnable draw=()->{list.removeAllViews();JSONArray items=d.optJSONArray("items");String term=search.getText().toString().toLowerCase(Locale.ROOT);for(int i=0;items!=null&&i<items.length();i++){JSONObject t=items.optJSONObject(i);String status=t.optString("status"),due=t.optString("due");LocalDate day;try{day=LocalDate.parse(due);}catch(Exception e){day=LocalDate.MAX;}LocalDate today=LocalDate.parse(d.optString("today",LocalDate.now().toString()));boolean show=switch(taskFilter){case "Open"->!status.equals("Done")&&t.optInt("owner")==user().optInt("id");case "Today"->day.equals(today);case "Overdue"->day.isBefore(today)&&!status.equals("Done");case "Blocked"->status.equals("Blocked");case "Done"->status.equals("Done");default->true;};if(!show||!(t.optString("title")+" "+t.optString("objective_title")+" "+t.optString("owner_name")).toLowerCase(Locale.ROOT).contains(term))continue;taskCard(list,t);}if(list.getChildCount()==0){LinearLayout c=inlineCard(list);empty(c,"Nothing matches this filter. Try another status or search term.");}};chipRow(filters,taskFilter,x->{taskFilter=x;fetch("tasks",false);});body.addView(list);search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){draw.run();}public void afterTextChanged(android.text.Editable e){}});draw.run();}
-    private void taskCard(LinearLayout parent,JSONObject t){LinearLayout c=inlineCard(parent);TextView h=txt(t.optString("title"),16,INK,true);c.addView(h);c.addView(txt(t.optString("objective_title"),12,MUTED,false));LinearLayout r=row();r.addView(txt("Due "+t.optString("due"),12,MUTED,false),new LinearLayout.LayoutParams(0,-2,1));TextView s=txt(t.optString("status"),11,GREEN,true);r.addView(s);c.addView(r);LinearLayout buttons=row();Button open=action("Open objective",()->{objectiveId=t.optInt("objective");open("objective");});buttons.addView(open,lp(-2,40));Button update=action("Update status",()->chooseStatus(t));LinearLayout.LayoutParams up=lp(-2,40);up.leftMargin=dp(7);buttons.addView(update,up);c.addView(buttons);}
+    private void addDiscussionButton(LinearLayout parent, JSONObject task) {
+        LinearLayout.LayoutParams layout = lp(-1, 48);
+        layout.topMargin = dp(8);
+        parent.addView(action("Task discussion", () -> {
+            discussionTaskId = task.optInt("id");
+            discussionReturnView = currentView;
+            open("task_discussion");
+        }), layout);
+    }
+
+    private void taskDiscussion(JSONObject data) {
+        JSONObject task = data.optJSONObject("task");
+        if (task == null) return;
+        title("Task discussion", task.optString("title"), "");
+        addAction("Refresh discussion", () -> fetch("task_discussion", false));
+        JSONArray comments = data.optJSONArray("comments");
+        if (comments == null || comments.length() == 0) empty(card(), "No comments yet.");
+        for (int i = 0; comments != null && i < comments.length(); i++) {
+            JSONObject comment = comments.optJSONObject(i);
+            if (comment == null) continue;
+            LinearLayout item = card();
+            item.addView(txt(comment.optString("author_name"), 14, GREEN, true));
+            item.addView(txt(comment.optString("body"), 15, INK, false));
+            item.addView(txt(comment.optString("created") + " UTC", 12, MUTED, false));
+        }
+        if (data.optBoolean("readOnly")) return;
+        EditText comment = edit("Add a comment", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        addAction("Post comment", () -> {
+            String message = comment.getText().toString().trim();
+            if (message.isEmpty()) {
+                comment.setError("Enter a comment.");
+                return;
+            }
+            Map<String, String> form = fields("task_comment");
+            form.put("task", String.valueOf(discussionTaskId));
+            form.put("body", message);
+            hideKeyboard(comment);
+            post(form, null);
+        });
+    }
+
+    private void taskCard(LinearLayout parent,JSONObject t){LinearLayout c=inlineCard(parent);TextView h=txt(t.optString("title"),16,INK,true);c.addView(h);c.addView(txt(t.optString("objective_title"),12,MUTED,false));LinearLayout r=row();r.addView(txt("Due "+t.optString("due"),12,MUTED,false),new LinearLayout.LayoutParams(0,-2,1));TextView s=txt(t.optString("status"),11,GREEN,true);r.addView(s);c.addView(r);LinearLayout buttons=row();Button open=action("Open objective",()->{objectiveId=t.optInt("objective");open("objective");});buttons.addView(open,lp(-2,40));Button update=action("Update status",()->chooseStatus(t));LinearLayout.LayoutParams up=lp(-2,40);up.leftMargin=dp(7);buttons.addView(update,up);c.addView(buttons);addDiscussionButton(c,t); }
     private void chooseStatus(JSONObject t){String[] states={"Planned","In progress","Blocked","Done"};new AlertDialog.Builder(this).setTitle("Update task").setItems(states,(d,n)->{Map<String,String>f=fields("status");f.put("objective",t.optString("objective"));f.put("task",t.optString("id"));f.put("status",states[n]);post(f,null);}).show();}
     private void objective(JSONObject d){JSONObject o=d.optJSONObject("item");if(o==null){title("Targets","Objective unavailable","Refresh the workspace and try again.");return;}title("Objective",o.optString("title"),o.optString("owner_name")+" · Due "+o.optString("due"));LinearLayout progress=card();progress.addView(txt("Progress   "+o.optString("achieved")+" / "+o.optString("target")+" "+o.optString("unit"),18,INK,true));ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(Math.max(1,o.optInt("target")));bar.setProgress(o.optInt("achieved"));bar.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));progress.addView(bar,lp(-1,8));if(d.optBoolean("canManage")){addAction("Edit objective",()->editObjective(o));addAction("Record progress",()->recordProgress(o));addAction("Assign a task",()->assignTask(o));}
-        LinearLayout tasks=card();tasks.addView(txt("Tasks",18,INK,true));JSONArray ta=d.optJSONArray("tasks");if(ta==null||ta.length()==0)empty(tasks,"No tasks on this objective yet.");else for(int i=0;i<ta.length();i++){JSONObject t=ta.optJSONObject(i);LinearLayout c=inlineCard(tasks);c.addView(txt(t.optString("title"),15,INK,true));c.addView(txt(t.optString("owner_name")+" · "+t.optString("status")+" · "+t.optString("due"),12,MUTED,false));if(d.optBoolean("canManage")||t.optInt("owner")==user().optInt("id"))c.addView(action("Change status",()->chooseStatus(t)));}
+        LinearLayout tasks=card();tasks.addView(txt("Tasks",18,INK,true));JSONArray ta=d.optJSONArray("tasks");if(ta==null||ta.length()==0)empty(tasks,"No tasks on this objective yet.");else for(int i=0;i<ta.length();i++){JSONObject t=ta.optJSONObject(i);LinearLayout c=inlineCard(tasks);c.addView(txt(t.optString("title"),15,INK,true));c.addView(txt(t.optString("owner_name")+" · "+t.optString("status")+" · "+t.optString("due"),12,MUTED,false));if(d.optBoolean("canManage")||t.optInt("owner")==user().optInt("id"))c.addView(action("Change status",()->chooseStatus(t)));addDiscussionButton(c,t); }
         LinearLayout docs=card();docs.addView(txt("Documents & reviews",18,INK,true));JSONArray da=d.optJSONArray("documents");addInlineAction(docs,"＋  Upload a document",()->pickUpload(0,""));if(da==null||da.length()==0)empty(docs,"Objective files and review decisions appear here.");else for(int i=0;i<da.length();i++){JSONObject f=da.optJSONObject(i);LinearLayout c=inlineCard(docs);c.addView(txt(f.optString("title"),15,INK,true));c.addView(txt(f.optString("filename")+" · "+f.optString("review"),12,MUTED,false));if(!f.optString("feedback").isEmpty())c.addView(txt("Reviewer: "+f.optString("feedback"),12,MUTED,false));LinearLayout documentActions=row();c.addView(documentActions);if(f.has("version_id")){Button a=action("Download",()->download("/?p=file&id="+f.optInt("version_id"),f.optString("filename")));documentActions.addView(a,lp(-2,38));if(d.optBoolean("canManage")){Button review=action("Review",()->reviewDocument(f));LinearLayout.LayoutParams vp=lp(-2,38);vp.leftMargin=dp(7);documentActions.addView(review,vp);}}Button revision=action("Upload revision",()->pickUpload(f.optInt("id"),f.optString("title")));LinearLayout.LayoutParams rp=lp(-2,38);rp.leftMargin=dp(7);documentActions.addView(revision,rp);}
         LinearLayout history=card();history.addView(txt("Progress history",18,INK,true));JSONArray updates=d.optJSONArray("updates");if(updates==null||updates.length()==0)empty(history,"No progress updates recorded yet.");else for(int i=0;i<updates.length();i++){JSONObject u=updates.optJSONObject(i);LinearLayout c=inlineCard(history);c.addView(txt(u.optString("amount")+" · "+u.optString("author_name"),14,INK,true));c.addView(txt(u.optString("note")+" · "+u.optString("created"),12,MUTED,false));}}
     private void recordProgress(JSONObject o){LinearLayout f=col();EditText amount=new EditText(this);amount.setHint("Total achieved");amount.setInputType(InputType.TYPE_CLASS_NUMBER);f.addView(amount);EditText note=new EditText(this);note.setHint("What changed?");f.addView(note);new AlertDialog.Builder(this).setTitle("Record progress").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{Map<String,String>x=fields("update");x.put("objective",String.valueOf(objectiveId));x.put("amount",amount.getText().toString());x.put("note",note.getText().toString());post(x,null);}).show();}
@@ -218,8 +266,64 @@ public final class WorkspaceActivity extends Activity {
     private void calendar(JSONObject m){try{long start=LocalDateTime.parse(m.optString("starts").replace(' ','T')).toInstant(ZoneOffset.UTC).toEpochMilli();Intent i=new Intent(Intent.ACTION_INSERT,android.provider.CalendarContract.Events.CONTENT_URI).putExtra("title",m.optString("title")).putExtra("description",m.optString("agenda")).putExtra("beginTime",start).putExtra("endTime",start+3600000);startActivity(i);}catch(Exception e){toast("Meeting time could not be added to the calendar.");}}
     private void team(JSONObject d){title("Workspace","People","Your visible reporting line and workspace roles.");JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"No teammates are visible yet.");return;}for(int i=0;i<items.length();i++){JSONObject p=items.optJSONObject(i);LinearLayout c=card();c.addView(txt(p.optString("name"),16,INK,true));c.addView(txt(p.optString("role")+" · "+p.optString("email"),12,MUTED,false));}}
     private void account(JSONObject d){JSONObject u=d.optJSONObject("user"),lic=d.optJSONObject("license");title("Settings","Account & license",u==null?"":u.optString("workspace"));LinearLayout c=card();c.addView(txt(u==null?"":u.optString("name"),17,INK,true));c.addView(txt((u==null?"":u.optString("email"))+" · "+(u==null?"":u.optString("role")),13,MUTED,false));LinearLayout l=card();l.addView(txt("Workspace plan",17,INK,true));if(lic!=null){l.addView(txt(lic.optString("plan")+" · Valid through "+lic.optString("expires"),13,MUTED,false));l.addView(txt("Seats in use: "+lic.optInt("used")+" / "+lic.optInt("seats"),13,MUTED,false));}LinearLayout n=card();n.addView(txt("Native notifications",16,INK,true));n.addView(txt(d.optBoolean("pushConfigured")?"Background push relay is configured. Control sound and visibility under Android Settings → Notifications → Azenta.":"Notifications are available while Azenta is open. Background push setup needs administrator attention.",12,MUTED,false));addAction("Notification settings",()->{Intent settings=new Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE",getPackageName());startActivity(settings);});addAction("Check for app updates",()->checkUpdate());addAction("Sign out",()->post(fields("logout"),()->{getSharedPreferences("session",0).edit().clear().apply();currentData=null;showLogin(false);}));}
-    private void checkUpdate(){io.execute(()->{try{HttpURLConnection c=NativeAlerts.open("/android/release.json",null);JSONObject r=new JSONObject(NativeAlerts.read(c.getInputStream()));c.disconnect();int installed=getPackageManager().getPackageInfo(getPackageName(),0).versionCode;runOnUiThread(()->{if(r.optInt("versionCode")<=installed){toast("Azenta is up to date.");return;}new AlertDialog.Builder(this).setTitle("Azenta update ready").setMessage("Version "+r.optString("versionName")+" is ready. Android will ask you to approve the installation.").setNegativeButton("Later",null).setPositiveButton("Download",(d,w)->downloadLatest()).show();});}catch(Exception e){runOnUiThread(()->toast("Could not check for updates."));}});}
-    private void downloadLatest(){try{HttpURLConnection c=NativeAlerts.open("/android/release.json",null);JSONObject r=new JSONObject(NativeAlerts.read(c.getInputStream()));c.disconnect();startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(NativeAlerts.ORIGIN+"/android/azenta-"+r.optInt("versionCode")+".apk")));}catch(Exception e){toast("Could not open the Azenta download.");}}
+    private void checkUpdate() {
+        io.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                connection = NativeAlerts.open("/android/release.json", null);
+                JSONObject release = new JSONObject(NativeAlerts.read(connection.getInputStream()));
+                runOnUiThread(() -> showUpdate(release));
+            } catch (Exception error) {
+                runOnUiThread(() -> toast("Could not check for updates."));
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+    }
+
+    private void showUpdate(JSONObject release) {
+        if (isFinishing() || isDestroyed()) return;
+        if (!"direct".equals(release.optString("delivery"))) {
+            toast("Android distribution is under review.");
+            return;
+        }
+        int version = release.optInt("versionCode");
+        try {
+            if (version <= getPackageManager().getPackageInfo(getPackageName(), 0).versionCode) {
+                toast("Azenta is up to date.");
+                return;
+            }
+        } catch (PackageManager.NameNotFoundException error) {
+            toast("Could not read the installed Azenta version.");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Update Azenta")
+                .setMessage("Version " + release.optString("versionName") + " is available.")
+                .setNegativeButton("Later", null)
+                .setPositiveButton("Download", (dialog, button) -> fetchUpdate(version, release.optString("sha256")))
+                .show();
+    }
+
+    private void fetchUpdate(int version, String hash) {
+        toast("Downloading Azenta update…");
+        io.execute(() -> {
+            try {
+                Intent installer = AppUpdate.download(getApplicationContext(), version, hash);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    try {
+                        startActivity(installer);
+                    } catch (ActivityNotFoundException | SecurityException error) {
+                        toast("Android could not open the package installer.");
+                    }
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> toast("Could not download and verify the update."));
+            }
+        });
+    }
+
     private void download(String path,String name){DownloadManager.Request req=new DownloadManager.Request(Uri.parse(NativeAlerts.ORIGIN+path));String ck=cookie();if(ck!=null)req.addRequestHeader("Cookie",ck);req.setTitle(name).setDescription("Downloading from your Azenta workspace").setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,UUID.randomUUID()+"-"+name.replaceAll("[^A-Za-z0-9._ -]","_"));req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(req);}
     private void hideKeyboard(View v){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(),0);}
     private void toast(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
@@ -227,6 +331,6 @@ public final class WorkspaceActivity extends Activity {
     private void pollInbox(){if(!resumed)return;NativeAlerts.refreshAsync(this);handler.postDelayed(this::pollInbox,45000);}
     private final Runnable pollInboxTask=this::pollInbox;
     @Override protected void onPause(){resumed=false;handler.removeCallbacksAndMessages(null);super.onPause();}
-    @Override public void onBackPressed(){if(currentView.equals("objective")){open("objectives");return;}if(!currentView.equals("home")){open("home");return;}super.onBackPressed();}
+    @Override public void onBackPressed(){if(currentView.equals("task_discussion")){open(discussionReturnView);return;}if(currentView.equals("objective")){open("objectives");return;}if(!currentView.equals("home")){open("home");return;}super.onBackPressed();}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);io.shutdownNow();super.onDestroy();}
 }

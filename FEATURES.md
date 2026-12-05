@@ -81,6 +81,7 @@ These are working capabilities in the current web and Android implementation. An
 66. Download versioned, signed Android releases and install them through Android's user-approved package installer. **Android**
 67. Apply PHP web updates from the deployment pipeline without reinstalling the Android app.
 68. Use Manrope, teal colors, squared panels and compact mobile navigation in both clients.
+69. Discuss individual tasks in a shared thread with author names and timestamps. **Web, Android**
 
 ## Scope notes
 

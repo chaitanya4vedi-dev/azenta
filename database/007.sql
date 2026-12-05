@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS task_comments (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT,
+ task BIGINT NOT NULL,
+ author BIGINT NOT NULL,
+ body TEXT NOT NULL,
+ created DATETIME NOT NULL,
+ FOREIGN KEY(task) REFERENCES tasks(id),
+ FOREIGN KEY(author) REFERENCES users(id),
+ INDEX(task,id)
+);

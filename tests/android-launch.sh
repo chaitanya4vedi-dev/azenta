@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -eu
-app=in.ashki.azenta.debug
-adb install -r android/build/outputs/apk/debug/*-debug.apk
+app=${1:-in.ashki.azenta.debug}
+if [[ $# -gt 1 ]]; then
+  adb install -r "$2"
+else
+  adb install -r android/build/outputs/apk/debug/*-debug.apk
+fi
 adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
 adb shell am start -W -n "$app/in.ashki.azenta.WorkspaceActivity"
 for attempt in $(seq 1 15); do

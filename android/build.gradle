@@ -35,6 +35,10 @@ android {
 }
 
 
+dependencies {
+    implementation 'androidx.core:core:1.15.0'
+}
+
 def typeTask = tasks.register('prepareTypography', Copy) {
     from '../public/fonts/Manrope.ttf'
     into layout.buildDirectory.dir('generated/typography/res/font')

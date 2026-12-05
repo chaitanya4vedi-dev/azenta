@@ -120,6 +120,12 @@ function action(): never {
         $m=one('SELECT * FROM meetings WHERE org=? AND id=?',[$u['org'],number('meeting')]); allow($m && manages($u,(int)$m['host']));
         query('UPDATE meetings SET minutes=? WHERE id=?',[field('minutes',8000),$m['id']]); jump('meetings');
     }
+    if ($op==='task_comment') {
+        $task=discussionTask($u,number('task'));
+        query('INSERT INTO task_comments(task,author,body,created) VALUES(?,?,?,?)',
+            [$task['id'],$u['id'],field('body',4000),gmdate('Y-m-d H:i:s')]);
+        jump('task_discussion',(int)$task['id']);
+    }
     $g=goal($u,number('objective')); $id=(int)$g['id']; $lead=manages($u,(int)$g['owner']);
     switch($op) {
         case 'edit_goal':

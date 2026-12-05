@@ -23,6 +23,10 @@ function androidDownload(): void {
     $manifest=dirname(__DIR__).'/public/android/release.json';
     if (!is_readable($manifest)) return;
     $release=json_decode(file_get_contents($manifest),true);
+    if (($release['delivery']??null)==='review') {
+        echo '<p class="app-download" role="status">Android installation is under review. You can use Azenta in your browser.</p>';
+        return;
+    }
     $version=$release['versionCode']??null;
     if (!is_int($version) || $version<1) return;
     $path='/android/azenta-'.$version.'.apk';
@@ -114,6 +118,7 @@ function objectivePage(array $u,int $id): void {
     $tasks=rows('SELECT t.*,u.name FROM tasks t JOIN users u ON u.id=t.owner WHERE objective=? ORDER BY due,id',[$id]);
     if (!$tasks) emptyBox('No tasks assigned.');
     foreach($tasks as $t){ echo '<article><h3>'.h($t['title']).'</h3><small>'.h($t['name']).' · Due '.h($t['due']).' · '.h($t['status']).'</small>';
+        echo '<p><a href="/?p=task_discussion&amp;id='.(int)$t['id'].'">Open task discussion</a></p>';
         if ($lead||manages($u,(int)$t['owner'])) { form('status',$ctx+['task'=>$t['id']]); if ($lead) selectBox('Assigned to','owner',ownerOptions($u),$t['owner']); selectBox('Task status','status',choices(STATES),$t['status']); endform('Update status'); } echo '</article>'; }
     taskHistory($id); echo '</section>'; panel('Documents & reviews');
     $docs=rows('SELECT * FROM documents WHERE objective=? ORDER BY id DESC',[$id]);

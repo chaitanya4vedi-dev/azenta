@@ -33,6 +33,7 @@ try {
         if ($u['expires']<gmdate('Y-m-d')) echo '<p class="notice">License expired. Workspace records are read-only.</p>';
         if ($p==='home'||$p==='objectives') overview($u,$p==='home');
         elseif ($p==='objective') objectivePage($u,$id);
+        elseif ($p==='task_discussion') taskDiscussionPage($u,$id);
         else workspacePage($u,$p);
         echo '</main></div>';
     }
