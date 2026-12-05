@@ -41,6 +41,9 @@ function action(): never {
         signedIn($id); $_SESSION['secret']='Save your private account recovery code: '.$code; jump();
     }
     $u=me(); allow((bool)$u);
+    if (in_array($op,['message','task','status','objective','meeting','device'],true)) {
+        register_shutdown_function('dispatchAfterResponse');
+    }
     if ($op==='password') {
         throttle('password');
         if (!password_verify(field('current_password',72),$u['pass'])) fail('Current password is incorrect.');

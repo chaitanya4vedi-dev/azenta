@@ -34,7 +34,7 @@ public final class NativeAlerts extends JobService {
     }
     @Override public boolean onStopJob(JobParameters params) { return true; }
 
-    private static boolean sync(Context ctx) {
+    static synchronized boolean sync(Context ctx) {
         SharedPreferences prefs=ctx.getSharedPreferences("inbox",0);
         String cookie=ctx.getSharedPreferences("session",0).getString("cookie",null);
         if (cookie==null) return true;

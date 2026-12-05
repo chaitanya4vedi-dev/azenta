@@ -9,7 +9,7 @@ public final class PushService extends FirebaseMessagingService {
     }
     @Override public void onMessageReceived(RemoteMessage message) {
         NativeAlerts.schedule(this);
-        NativeAlerts.refreshAsync(this);
+        NativeAlerts.sync(this);
     }
 }
 
