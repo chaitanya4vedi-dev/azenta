@@ -31,6 +31,13 @@ Registration creates a 14-day, 15-seat trial. The administrator copies invitatio
 6. Push to `main`. The workflow tests using an isolated MySQL 8.4 service, builds Android, runs forward migrations in the staged release, activates it with a symlink swap, then requests the public health endpoint. Verify the new APK manifest and sign in on a device. A health-check failure after activation requires inspection or rollback. Restore the previous symlink only when the migrated schema remains compatible. Back up and restore-test MySQL, documents, configuration and the signing key before onboarding real organizations.
 7. After verifying the first platform operator's identity, run `php bin/platform-admin.php USER_ID` in the active release. New workspace registrations have organization-level access.
 
+When MilesWeb keeps a fixed subdomain directory, copy `bin/milesweb-entry.php` into that directory as `index.php`. Keep the release tree under `~/azenta`. Enable rewriting in the subdomain's `.htaccess` and direct the public asset paths to that entry point:
+
+```apache
+RewriteEngine On
+RewriteRule ^(mark\.svg|live\.js|workspace\.css|fonts/Manrope\.ttf|android/(release\.json|azenta-[0-9]+\.apk))$ index.php [L]
+```
+
 ## Chat and Android notifications
 
 The foreground chat uses incremental authenticated requests, retries with a per-message idempotency key, and fetches older history on demand. Optional Pusher Channels credentials in the private config enable private WebSocket signals. Chat text stays in MySQL. An interrupted WebSocket connection falls back to five-second checks.
