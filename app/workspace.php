@@ -22,6 +22,7 @@ function workspacePage(array $u,string $p): void {
             panel('Reporting directory'); $all=people($u); $names=array_column($all,'name','id');
             foreach($all as $person) { echo '<article><strong>'.h($person['name']).'</strong><small>'.h($person['role']).' · '.h($person['email']).'</small>'.(isset($names[$person['manager']])?'<p>Reports to '.h($names[$person['manager']]).'</p>':''); editMember($u,$person); echo '</article>'; } echo '</section>'; break;
         case 'account':
+            androidDownload();
             drawer('Change password'); form('password'); input('Current password','current_password','password'); input('New password (12–72 bytes)','password','password'); endform('Change password'); echo '</details>';
             intro('Workspace','Account & license'); panel($u['name']); echo '<p>'.h($u['email']).'</p><small>'.h($u['role']).' · '.h($u['workspace']).'</small></section>'; panel('Workspace license');
             $used=one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];

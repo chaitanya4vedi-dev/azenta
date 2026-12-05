@@ -19,6 +19,16 @@ function panel(string $title): void { echo '<section class="panel"><h2>'.h($titl
 function drawer(string $title): void { echo '<details class="drawer"><summary>'.h($title).'</summary>'; }
 function choices(array $values): array { return array_combine($values,$values); }
 function ownerOptions(array $u): array { return array_column(array_filter(people($u),fn($p)=>$p['enabled']),'name','id'); }
+function androidDownload(): void {
+    $manifest=dirname(__DIR__).'/public/android/release.json';
+    if (!is_readable($manifest)) return;
+    $release=json_decode(file_get_contents($manifest),true);
+    $version=$release['versionCode']??null;
+    if (!is_int($version) || $version<1) return;
+    $path='/android/azenta-'.$version.'.apk';
+    if (!is_readable(dirname(__DIR__).'/public'.$path)) return;
+    echo '<p class="app-download"><a href="'.h($path).'" download>Download Azenta for Android</a></p>';
+}
 function authPage(string $page): void {
     $titles=['login'=>'Sign in','register'=>'Create a workspace','join'=>'Accept invitation','recover'=>'Recover account'];
     $page=isset($titles[$page])?$page:'login';
@@ -33,7 +43,8 @@ function authPage(string $page): void {
     if ($page==='recover') input('Recovery code','code');
     input($page==='login'?'Password':'Password (12–72 bytes)','password','password');
     endform($titles[$page]); echo '<nav class="authlinks">';
-    foreach($titles as $key=>$label) if ($key!==$page) echo '<a href="/?p='.$key.'">'.$label.'</a>'; echo '</nav></section></main>';
+    foreach($titles as $key=>$label) if ($key!==$page) echo '<a href="/?p='.$key.'">'.$label.'</a>';
+    echo '</nav>'; androidDownload(); echo '</section></main>';
 }
 function navShell(array $u,string $p): void {
     echo '<div class="shell"><aside>'; brand(); echo '<p class="workspace">'.h($u['workspace']).'</p><nav>';
