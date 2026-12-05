@@ -26,6 +26,7 @@ public final class WorkspaceActivity extends Activity {
     private LinearLayout page,root;
     private ScrollView scroll;
     private Button menu;
+    private LinearLayout tabs;
     private Element navigation;
     private int generation;
     private interface Value { String get(); }
@@ -41,7 +42,8 @@ public final class WorkspaceActivity extends Activity {
         Button tasks=button(bar,"My tasks",()->load("/?p=mobile_tasks",null,null,true));
         tasks.setVisibility(View.GONE);tasks.setTag("planner");
         button(bar,"Refresh",()->load(path,null,null,false));
-        scroll=new ScrollView(this);root.addView(scroll);page=column();page.setPadding(dp(16),dp(12),dp(16),dp(32));scroll.addView(page);
+        scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));page=column();page.setPadding(dp(20),dp(16),dp(20),dp(32));scroll.addView(page);
+        tabs=new LinearLayout(this);tabs.setBackgroundColor(0xff153833);tabs.setVisibility(View.GONE);root.addView(tabs);
         setContentView(root);
         try{NativeAlerts.schedule(this);}catch(RuntimeException e){android.util.Log.w("Azenta","Notifications unavailable",e);}
         if(Build.VERSION.SDK_INT>=33&&!getPreferences(0).getBoolean("asked",false)){
@@ -52,6 +54,25 @@ public final class WorkspaceActivity extends Activity {
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
+    private void updateTabs(){
+        tabs.removeAllViews();
+        tabs.setVisibility(navigation==null?View.GONE:View.VISIBLE);
+        if(navigation==null)return;
+        String[] names={"Home","Targets","My tasks","Chat","Activity"};
+        String[] routes={"home","objectives","mobile_tasks","chat","activity"};
+        Uri current=Uri.parse(path);
+        String route=current.getQueryParameter("p");
+        if(route==null)route="home";
+        if(route.equals("objective"))route="objectives";
+        for(int i=0;i<routes.length;i++){
+            String destination=routes[i];
+            Button tab=button(tabs,names[i],()->load("/?p="+destination,null,null,true));
+            tab.setLayoutParams(new LinearLayout.LayoutParams(0,dp(56),1));
+            tab.setPadding(dp(2),0,dp(2),0);tab.setTextSize(11);
+            tab.setSelected(destination.equals(route));
+            tab.setBackgroundColor(tab.isSelected()?0xff14645c:0xff153833);
+        }
+    }
     private Button button(LinearLayout l,String title,Runnable action){
         Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setBackgroundColor(0xff14645c);
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);params.setMargins(0,dp(3),dp(3),dp(3));l.addView(b,params);b.setOnClickListener(v->action.run());return b;
@@ -62,11 +83,34 @@ public final class WorkspaceActivity extends Activity {
     private void openMenu(){
         if(navigation==null)return;PopupMenu popup=new PopupMenu(this,menu);
         for(Element a:navigation.select("a[href]"))popup.getMenu().add(a.text()).setOnMenuItemClickListener(i->{link(a);return true;});
+        popup.getMenu().add("Check for updates").setOnMenuItemClickListener(i->{checkUpdate();return true;});
         popup.getMenu().add("Share workspace link").setOnMenuItemClickListener(i->{
             Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,NativeAlerts.ORIGIN+path);
             startActivity(Intent.createChooser(send,"Share workspace link"));return true;
         });
         popup.show();
+    }
+    private void checkUpdate(){
+        io.execute(()->{
+            try{
+                HttpURLConnection connection=NativeAlerts.open("/android/release.json",null);
+                JSONObject release;
+                try{release=new JSONObject(NativeAlerts.read(connection.getInputStream()));}
+                finally{connection.disconnect();}
+                int installed=getPackageManager().getPackageInfo(getPackageName(),0).versionCode;
+                int latest=release.getInt("versionCode");
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed())return;
+                    if(latest<=installed){Toast.makeText(this,"Azenta is up to date",Toast.LENGTH_SHORT).show();return;}
+                    new AlertDialog.Builder(this).setTitle("Azenta update available")
+                        .setMessage("Version "+release.optString("versionName")+" is ready to download.")
+                        .setNegativeButton("Later",null).setPositiveButton("Open download",(d,w)->{
+                            try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(NativeAlerts.ORIGIN+"/android/azenta-"+latest+".apk")));}
+                            catch(ActivityNotFoundException e){Toast.makeText(this,"No browser available",Toast.LENGTH_SHORT).show();}
+                        }).show();
+                });
+            }catch(Exception error){runOnUiThread(()->Toast.makeText(this,"Unable to check for updates",Toast.LENGTH_SHORT).show());}
+        });
     }
     private void link(Element a){
         String href=a.attr("href");
@@ -97,7 +141,7 @@ public final class WorkspaceActivity extends Activity {
                             JSONObject planner=new JSONObject(NativeAlerts.read(conn.getInputStream()));
                             runOnUiThread(()->{if(ticket==generation&&!isDestroyed()){
                                 if(remember&&!previous.equals(target))history.push(previous);
-                                path=target;page.setEnabled(true);menu.setEnabled(true);showPlanner(planner);
+                                path=target;page.setEnabled(true);menu.setEnabled(true);updateTabs();showPlanner(planner);
                             }});
                             return;
                         }
@@ -115,6 +159,7 @@ public final class WorkspaceActivity extends Activity {
                 runOnUiThread(()->{if(ticket!=generation||isDestroyed())return;
                     if(remember&&!previous.equals(finalPath))history.push(previous);path=finalPath;
                     page.removeAllViews();attachments.clear();navigation=model.selectFirst("aside nav");
+                    updateTabs();
                     root.findViewWithTag("planner").setVisibility(navigation==null?View.GONE:View.VISIBLE);
                     menu.setEnabled(navigation!=null);page.setEnabled(true);
                     Element main=model.selectFirst("main.content,section.entry,main.errorpage");
@@ -192,6 +237,14 @@ public final class WorkspaceActivity extends Activity {
     }
     private void render(Element e,LinearLayout l){
         if(e.hasClass("app-download"))return;
+        if(e.hasClass("panel")||e.tagName().equals("article")){
+            LinearLayout card=column();card.setBackgroundColor(0xfffcfdfb);
+            card.setPadding(dp(16),dp(12),dp(16),dp(12));
+            LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(-1,-2);
+            layout.bottomMargin=dp(10);l.addView(card,layout);
+            for(Element child:e.children())render(child,card);
+            return;
+        }
         switch(e.tagName()){
             case "form": form(e,l);return;
             case "a": button(l,e.text(),()->link(e));return;
