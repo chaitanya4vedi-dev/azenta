@@ -1,0 +1,13 @@
+/.codex-attachments/
+/.env
+/android/.gradle/
+/android/build/
+/android/local.properties
+/android/*.jks
+/tmp/
+
+
+/config.php
+/android/firebase-config.xml
+/android/google-services.json
+/android/*.keystore

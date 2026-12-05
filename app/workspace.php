@@ -1,0 +1,35 @@
+<?php
+declare(strict_types=1);
+
+function workspacePage(array $u,string $p): void {
+    switch($p) {
+        case 'chat':
+            chatPage($u); break;
+        case 'meetings':
+            intro('Communication','Meetings','Workspace-wide agenda, meeting links and minutes. All times are UTC.');
+            drawer('Schedule meeting'); form('meeting'); input('Meeting title','title'); input('Start time (UTC)','starts','datetime-local'); input('Meeting link','url','url',false); area('Agenda','agenda'); endform('Schedule meeting'); echo '</details>';
+            $meetings=rows('SELECT m.*,u.name FROM meetings m JOIN users u ON u.id=m.host WHERE m.org=? ORDER BY starts DESC',[$u['org']]);
+            if (!$meetings) emptyBox('No meetings scheduled.');
+            foreach($meetings as $m) { panel($m['title']); echo '<small>'.h($m['starts']).' UTC · '.h($m['name']).'</small><h3>Agenda</h3><p>'.nl2br(h($m['agenda'])).'</p>';
+                if ($m['url']) echo '<a href="'.h($m['url']).'" target="_blank" rel="noopener noreferrer">Open meeting link</a>';
+                if ($m['minutes']) echo '<h3>Minutes</h3><p>'.nl2br(h($m['minutes'])).'</p>';
+                if (manages($u,(int)$m['host'])) { drawer('Edit minutes'); form('minutes',['meeting'=>$m['id']]); area('Meeting minutes','minutes',$m['minutes']); endform('Save minutes'); echo '</details>'; }
+                echo '</section>'; } break;
+        case 'team':
+            intro('Organization','People','Your reporting line and workspace roles.');
+            if ($u['role']==='Admin') { drawer('Invite a colleague'); form('invite'); input('Work email','email','email'); selectBox('Role','role',choices(ROLES)); selectBox('Reports to','manager',ownerOptions($u),$u['id']); endform('Create invitation'); echo '</details>'; }
+            panel('Reporting directory'); $all=people($u); $names=array_column($all,'name','id');
+            foreach($all as $person) { echo '<article><strong>'.h($person['name']).'</strong><small>'.h($person['role']).' · '.h($person['email']).'</small>'.(isset($names[$person['manager']])?'<p>Reports to '.h($names[$person['manager']]).'</p>':''); editMember($u,$person); echo '</article>'; } echo '</section>'; break;
+        case 'account':
+            intro('Workspace','Account & license'); panel($u['name']); echo '<p>'.h($u['email']).'</p><small>'.h($u['role']).' · '.h($u['workspace']).'</small></section>'; panel('Workspace license');
+            $used=one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
+            echo '<dl><dt>Plan</dt><dd>'.h($u['plan']).'</dd><dt>Valid through (UTC)</dt><dd>'.h($u['expires']).'</dd><dt>Seats used</dt><dd>'.h($used).' / '.h($u['seats']).'</dd></dl><p>Contact your license administrator to change the seat limit or renew access.</p></section>'; form('logout'); endform('Sign out'); break;
+        case 'platform':
+            allow((bool)$u['platform']); intro('Platform administration','Workspace licenses');
+            foreach(rows('SELECT o.*,(SELECT COUNT(*) FROM users WHERE org=o.id) AS members FROM organizations o ORDER BY o.id') as $o) {
+                panel($o['name']); echo '<small>'.(int)$o['members'].' registered members</small>'; form('license',['org'=>$o['id']]); selectBox('Plan','plan',choices(['Trial','Licensed']),$o['plan']); input('Seat limit','seats','number',true,(string)$o['seats']); input('Valid through','expires','date',true,$o['expires']); endform('Save license'); echo '</section>';
+            } break;
+        default: fail('Page unavailable.');
+    }
+}
+

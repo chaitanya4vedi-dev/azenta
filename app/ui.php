@@ -1,0 +1,99 @@
+<?php
+declare(strict_types=1);
+function input(string $label,string $name,string $type='text',bool $required=true,string $value=''): void {
+    echo '<label>'.h($label).'<input name="'.h($name).'" type="'.h($type).'" value="'.h($value).'"'.($required?' required':'').($type==='password'?' maxlength="72"':'').($type==='number'?' min="0" step="1"':'').'></label>';
+}
+function area(string $label,string $name,string $value=''): void { echo '<label>'.h($label).'<textarea name="'.h($name).'" required rows="3">'.h($value).'</textarea></label>'; }
+function selectBox(string $label,string $name,array $options,mixed $current=null): void {
+    echo '<label>'.h($label).'<select name="'.h($name).'">'; foreach($options as $k=>$v) echo '<option value="'.h($k).'"'.((string)$k===(string)$current?' selected':'').'>'.h($v).'</option>'; echo '</select></label>';
+}
+function form(string $op,array $hidden=[],bool $upload=false): void {
+    echo '<form method="post"'.($upload?' enctype="multipart/form-data"':'').'>';
+    foreach (['action'=>$op,'csrf'=>$_SESSION['csrf']]+$hidden as $k=>$v) echo '<input type="hidden" name="'.h($k).'" value="'.h($v).'">';
+}
+function endform(string $label): void { echo '<button type="submit">'.h($label).'</button></form>'; }
+function brand(): void { echo '<a class="brand" href="/"><img width="39" height="39" src="/mark.svg" alt="">Azenta</a>'; }
+function intro(string $category,string $title,string $description=''): void { echo '<header class="intro"><small>'.h($category).'</small><h1>'.h($title).'</h1>'.($description?'<p>'.h($description).'</p>':'').'</header>'; }
+function emptyBox(string $text): void { echo '<p class="empty">'.h($text).'</p>'; }
+function panel(string $title): void { echo '<section class="panel"><h2>'.h($title).'</h2>'; }
+function drawer(string $title): void { echo '<details class="drawer"><summary>'.h($title).'</summary>'; }
+function choices(array $values): array { return array_combine($values,$values); }
+function ownerOptions(array $u): array { return array_column(array_filter(people($u),fn($p)=>$p['enabled']),'name','id'); }
+function authPage(string $page): void {
+    $titles=['login'=>'Sign in','register'=>'Create a workspace','join'=>'Accept invitation','recover'=>'Recover account'];
+    $page=isset($titles[$page])?$page:'login';
+    echo '<main class="auth"><section class="cover">'; brand();
+    echo '<div class="covertext"><small>WORK MANAGEMENT</small><h1>One workspace for your team.</h1><p>Set targets, assign work and review progress together.</p></div><div class="tiles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div><footer>Maverick Studios</footer></section><section class="entry">';
+    intro('Azenta workspace',$titles[$page],['login'=>'Enter your workspace credentials.','register'=>'Start a 14-day trial for up to 15 people.','join'=>'Use the email address on your invitation.','recover'=>'Use the recovery code saved when you joined.'][$page]);
+    form($page);
+    if ($page==='register') input('Organization name','workspace');
+    if (in_array($page,['join','register'],true)) input('Your name','name');
+    if ($page==='join') input('Invitation token','token','text',true,(string)($_GET['token']??''));
+    input('Email address','email','email');
+    if ($page==='recover') input('Recovery code','code');
+    input($page==='login'?'Password':'Password (12–72 bytes)','password','password');
+    endform($titles[$page]); echo '<nav class="authlinks">';
+    foreach($titles as $key=>$label) if ($key!==$page) echo '<a href="/?p='.$key.'">'.$label.'</a>'; echo '</nav></section></main>';
+}
+function navShell(array $u,string $p): void {
+    echo '<div class="shell"><aside>'; brand(); echo '<p class="workspace">'.h($u['workspace']).'</p><nav>';
+    $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'account'=>['Account & license','◇']];
+    if ($u['platform']) $items['platform']=['Platform admin','⚙'];
+    foreach($items as $key=>[$label,$symbol]) echo '<a '.(($key===$p || ($key==='objectives' && $p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.'</a>';
+    echo '</nav><div class="identity"><strong>'.h($u['name']).'</strong><small>'.h($u['role']).'</small>'; form('logout'); endform('Sign out'); echo '</div></aside><nav class="thumbnav" aria-label="Quick navigation">';
+    foreach (['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','team'=>'People'] as $key=>$label) echo '<a '.(($p===$key||($key==='objectives'&&$p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$items[$key][1].'</span>'.$label.'</a>';
+    echo '</nav><main class="content">';
+}
+function goalList(array $goals): void {
+    if (!$goals) { emptyBox('No objectives yet. Create one to set an owner, deadline and measurable target.'); return; }
+    foreach($goals as $g) {
+        $percent=min(100,(int)round(100*$g['achieved']/$g['target']));
+        echo '<a class="goalrow" href="/?p=objective&amp;id='.(int)$g['id'].'"><div><strong>'.h($g['title']).'</strong><small>'.h($g['owner_name']).' · Due '.h($g['due']).'</small></div><div class="measure"><span>'.h($g['achieved']).' / '.h($g['target']).' '.h($g['unit']).'</span><progress value="'.$percent.'" max="100">'.$percent.'%</progress></div></a>';
+    }
+}
+function goalForm(array $u): void { drawer('Create objective'); form('objective'); input('Objective title','title'); selectBox('Accountable owner','owner',ownerOptions($u),$u['id']); echo '<div class="pair">'; input('Target quantity','target','number'); input('Unit (e.g. signed contracts)','unit'); echo '</div>'; input('Deadline','due','date'); endform('Create objective'); echo '</details>'; }
+function overview(array $u,bool $home): void {
+    $goals=goals($u);
+    intro($u['workspace'],$home?'Work overview':'Objectives',$home?gmdate('l, j F Y').' · UTC':'Targets and deadlines across your reporting line.');
+    if ($home) {
+        $done=count(array_filter($goals,fn($g)=>$g['achieved']>=$g['target']));
+        $late=count(array_filter($goals,fn($g)=>$g['due']<gmdate('Y-m-d') && $g['achieved']<$g['target']));
+        echo '<div class="metrics">'; foreach(['Active objectives'=>count($goals)-$done,'Past deadline'=>$late,'Target reached'=>$done] as $key=>$n) echo '<div><span>'.h($key).'</span><b>'.$n.'</b></div>'; echo '</div>';
+    }
+    goalForm($u); panel($home?'Upcoming deadlines':'All objectives'); goalList($home?array_slice($goals,0,6):$goals); echo '</section>';
+    if ($home) {
+        panel('My open tasks');
+        $tasks=rows("SELECT t.*,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? AND t.status<>'Done' ORDER BY t.due",[$u['org'],$u['id']]);
+        if (!$tasks) emptyBox('Your assigned tasks will appear here.');
+        foreach($tasks as $t) echo '<a class="goalrow" href="/?p=objective&amp;id='.(int)$t['objective'].'"><div><strong>'.h($t['title']).'</strong><small>'.h($t['objective_title']).' · Due '.h($t['due']).'</small></div><span class="tag">'.h($t['status']).'</span></a>'; echo '</section>';
+    }
+}
+function objectivePage(array $u,int $id): void {
+    $g=goal($u,$id); $lead=manages($u,(int)$g['owner']); $ctx=['objective'=>$id];
+    intro('Objective',$g['title'],$g['owner_name'].' · Due '.$g['due']);
+    echo '<div class="progresshero"><small>Current result</small><h2>'.h($g['achieved']).' <span>/ '.h($g['target']).' '.h($g['unit']).'</span></h2><progress max="'.(int)$g['target'].'" value="'.(int)$g['achieved'].'"></progress></div>';
+    if ($lead) { drawer('Edit objective'); form('edit_goal',$ctx); input('Title','title','text',true,$g['title']); selectBox('Accountable owner','owner',ownerOptions($u),$g['owner']); input('Deadline','due','date',true,$g['due']); input('Target quantity','target','number',true,(string)$g['target']); input('Unit','unit','text',true,$g['unit']); endform('Save objective'); echo '</details>'; drawer('Record progress'); form('update',$ctx); input('Current total achieved','amount','number',true,(string)$g['achieved']); area('Progress note','note'); endform('Save progress'); echo '</details>'; }
+    drawer('Who can see this objective?');
+    echo '<p class="explain">The owner, task assignees, their reporting managers and workspace admins can see this objective, its tasks, progress notes and document versions.</p><p class="explain">'.($lead?'You can assign tasks, record results and review submissions.':'You can update tasks assigned to your reporting line and submit documents.').'</p></details>';
+    panel('Tasks'); if ($lead) { drawer('Assign a task'); form('task',$ctx); input('Task','title'); selectBox('Assigned to','owner',ownerOptions($u)); input('Due date','due','date',true,$g['due']); endform('Assign task'); echo '</details>'; }
+    $tasks=rows('SELECT t.*,u.name FROM tasks t JOIN users u ON u.id=t.owner WHERE objective=? ORDER BY due,id',[$id]);
+    if (!$tasks) emptyBox('No tasks assigned.');
+    foreach($tasks as $t){ echo '<article><h3>'.h($t['title']).'</h3><small>'.h($t['name']).' · Due '.h($t['due']).' · '.h($t['status']).'</small>';
+        if ($lead||manages($u,(int)$t['owner'])) { form('status',$ctx+['task'=>$t['id']]); if ($lead) selectBox('Assigned to','owner',ownerOptions($u),$t['owner']); selectBox('Task status','status',choices(STATES),$t['status']); endform('Update status'); } echo '</article>'; }
+    echo '</section>'; panel('Documents & reviews');
+    $docs=rows('SELECT * FROM documents WHERE objective=? ORDER BY id DESC',[$id]);
+    foreach($docs as $d) {
+        echo '<article><h3>'.h($d['title']).'</h3>';
+        $versions=rows('SELECT v.*,u.name FROM versions v JOIN users u ON u.id=v.author WHERE document=? ORDER BY v.id DESC',[$d['id']]);
+        foreach($versions as $idx=>$v){
+            echo '<p><a href="/?p=file&amp;id='.(int)$v['id'].'">'.h($v['filename']).'</a> · v'.(count($versions)-$idx).'</p><small>'.h($v['name']).' · '.h($v['created']).' UTC · '.h($v['review']).'</small>';
+            if ($v['feedback']!=='') echo '<p>'.nl2br(h($v['feedback'])).'</p>';
+            if ($lead && $idx===0) { drawer('Review version'); form('review',$ctx+['version'=>$v['id']]); selectBox('Decision','review',choices(['Approved','Changes requested'])); area('Feedback','feedback'); endform('Save decision'); echo '</details>'; }
+        } drawer('Upload revision'); form('upload',$ctx+['document'=>$d['id']],true); input('File (up to 8 MB)','file','file'); endform('Upload revision'); echo '</details></article>';
+    }
+    drawer('Add document'); form('upload',$ctx+['document'=>0],true); input('Document title','title'); input('File (up to 8 MB)','file','file'); endform('Upload document'); echo '</details></section>';
+    panel('Progress history'); $log=rows('SELECT a.*,u.name FROM updates a JOIN users u ON u.id=a.author WHERE objective=? ORDER BY a.id DESC',[$id]);
+    if (!$log) emptyBox('Progress notes will appear here.');
+    foreach($log as $a) echo '<article><strong>'.h($a['amount']).' '.h($g['unit']).'</strong><p>'.nl2br(h($a['note'])).'</p><small>'.h($a['name']).' · '.h($a['created']).' UTC</small></article>'; echo '</section>';
+}
+

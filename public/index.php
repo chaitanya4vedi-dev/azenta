@@ -1,0 +1,39 @@
+<?php
+declare(strict_types=1);
+require dirname(__DIR__).'/app/core.php';
+require dirname(__DIR__).'/app/native.php';
+require dirname(__DIR__).'/app/people.php';
+require dirname(__DIR__).'/app/chat.php';
+require dirname(__DIR__).'/app/actions.php';
+require dirname(__DIR__).'/app/ui.php';
+require dirname(__DIR__).'/app/workspace.php';
+$p=(string)($_GET['p']??'home'); $id=(int)($_GET['id']??0);
+ob_start();
+try {
+    if ($_SERVER['REQUEST_METHOD']==='POST') action();
+    if ($p==='health') { query('SELECT id FROM alerts LIMIT 1'); header('Content-Type: application/json'); echo '{"ok":true}'; exit; }
+    $u=me();
+    if ($p==='native') nativeFeed($u);
+    if ($p==='file' && $u) download($u,$id);
+    if ($p==='messages') { if (!$u) { http_response_code(401); exit; } chatMessages($u,$id,(int)($_GET['after']??0)); exit; }
+    if ($u) navShell($u,$p);
+    if (isset($_SESSION['notice'])) { echo '<p class="notice" role="status">'.h($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
+    if (isset($_SESSION['secret'])) { $secret=$_SESSION['secret']; unset($_SESSION['secret']); echo '<section class="notice"><strong>Save this now</strong><p>'.h($secret).'</p></section>'; }
+    if (!$u) authPage($p);
+    else {
+        if ($u['expires']<gmdate('Y-m-d')) echo '<p class="notice">License expired. Workspace records are read-only.</p>';
+        if ($p==='home'||$p==='objectives') overview($u,$p==='home');
+        elseif ($p==='objective') objectivePage($u,$id);
+        else workspacePage($u,$p);
+        echo '</main></div>';
+    }
+} catch(Throwable $e) {
+    ob_clean(); $expected=$e instanceof InputError;
+    http_response_code($expected?422:503);
+    if (!$expected) error_log('Azenta request failure: '.get_class($e).' '.$e->getCode());
+    echo '<main class="errorpage">'; brand(); intro('Workspace',$expected?'Check your request':'Workspace temporarily unavailable',$expected?$e->getMessage():'The service could not complete this request. Try again or contact the administrator.');
+    echo '<a href="/">Return to workspace</a></main>';
+}
+$body=ob_get_clean();
+?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#153833"><title>Azenta · Team workspace</title><link rel="icon" href="/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="/workspace.css"><script defer src="/live.js"></script></head><body><?= $body ?></body></html>
+

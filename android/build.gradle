@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+}
+android {
+    namespace 'in.ashki.azenta'
+    compileSdk 35
+    signingConfigs {
+        production {
+            if (System.getenv('AZENTA_KEYSTORE')) {
+                storeFile file(System.getenv('AZENTA_KEYSTORE'))
+                storePassword System.getenv('AZENTA_STORE_PASSWORD')
+                keyAlias System.getenv('AZENTA_KEY_ALIAS')
+                keyPassword System.getenv('AZENTA_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release { if (System.getenv('AZENTA_KEYSTORE')) signingConfig signingConfigs.production }
+        debug { applicationIdSuffix '.debug' }
+    }
+    if (file('firebase-config.xml').exists()) {
+        sourceSets.main.java.srcDir('src/push/java')
+        sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/firebase/res'))
+        sourceSets.release.manifest.srcFile('src/push/AndroidManifest.xml')
+    }
+    defaultConfig {
+        applicationId 'in.ashki.azenta'
+        minSdk 26
+        targetSdk 35
+        versionCode Integer.parseInt(System.getenv('AZENTA_VERSION_CODE') ?: '1')
+        versionName '1.' + versionCode
+    }
+}
+
+
+if (file('firebase-config.xml').exists()) {
+    dependencies { implementation 'com.google.firebase:firebase-messaging:24.1.2' }
+    def configTask = tasks.register('prepareFirebaseResources', Copy) {
+        from 'firebase-config.xml'
+        into layout.buildDirectory.dir('generated/firebase/res/values')
+        rename { 'firebase.xml' }
+    }
+    tasks.named('preBuild').configure { dependsOn configTask }
+}

@@ -1,0 +1,100 @@
+name: Test and release Azenta
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: azenta-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: azenta_test
+          MYSQL_ROOT_PASSWORD: ci-test-only
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=4s --health-retries=30
+    env:
+      DB_DSN: mysql:host=127.0.0.1;dbname=azenta_test;charset=utf8mb4
+      DB_USER: root
+      DB_PASSWORD: ci-test-only
+      COOKIE_SECURE: '0'
+      AZENTA_STORAGE: /tmp/azenta-test-files
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_mysql
+      - name: Validate PHP and exercise workspace flows
+        run: |
+          find app bin public -name '*.php' -exec php -l {} \;
+          mkdir -p "$AZENTA_STORAGE"
+          php bin/migrate.php
+          php bin/migrate.php
+          php -S 127.0.0.1:8890 -t public >/tmp/azenta-php.log 2>&1 &
+          python3 tests/workspace.py
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - run: gradle -p android assembleDebug
+      - name: Build signed update
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          KEY_B64: ${{ secrets.AZENTA_KEYSTORE_B64 }}
+          AZENTA_STORE_PASSWORD: ${{ secrets.AZENTA_STORE_PASSWORD }}
+          AZENTA_KEY_ALIAS: azenta
+          AZENTA_KEY_PASSWORD: ${{ secrets.AZENTA_STORE_PASSWORD }}
+          FIREBASE_XML: ${{ secrets.AZENTA_FIREBASE_XML_B64 }}
+        run: |
+          set -eu
+          test -n "$KEY_B64" && test -n "$AZENTA_STORE_PASSWORD" || { echo 'Configure the Azenta release signing secrets'; exit 1; }
+          export AZENTA_KEYSTORE="$RUNNER_TEMP/azenta.p12"
+          printf '%s' "$KEY_B64" | base64 -d > "$AZENTA_KEYSTORE"
+          if [ -n "$FIREBASE_XML" ]; then printf '%s' "$FIREBASE_XML" | base64 -d > android/firebase-config.xml; fi
+          export AZENTA_VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))
+          gradle -p android assembleRelease
+          mkdir -p dist
+          cp android/build/outputs/apk/release/*-release.apk "dist/azenta-$AZENTA_VERSION_CODE.apk"
+          digest=$(sha256sum "dist/azenta-$AZENTA_VERSION_CODE.apk" | cut -d' ' -f1)
+          jq -n --argjson code "$AZENTA_VERSION_CODE" --arg hash "$digest" '{versionCode:$code,versionName:("1."+($code|tostring)),sha256:$hash}' > dist/release.json
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with: {name: android-update, path: dist/}
+  deploy:
+    needs: [web, android]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: android-update, path: public/android}
+      - name: Activate verified release on MilesWeb
+        env:
+          DEPLOY_KEY: ${{ secrets.AZENTA_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.AZENTA_KNOWN_HOSTS }}
+        run: |
+          set -eu
+          test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          remote=packetwi1@45.199.139.25
+          release="r-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          ssh -o BatchMode=yes "$remote" "set -eu; umask 027; test -r ~/azenta/shared/config.php; mkdir -p ~/azenta/releases; mkdir ~/azenta/releases/$release"
+          tar czf - app bin public database | ssh "$remote" "set -eu; cd ~/azenta/releases/$release; tar xzf -; ln -s ../../shared/config.php config.php; php bin/migrate.php; php -r 'require \"app/core.php\"; query(\"SELECT id FROM alerts LIMIT 1\");'; cd ~/azenta; ln -s releases/$release current-$release; mv -Tf current-$release current"
+          curl --fail --retry 3 https://azenta.ashki.in/?p=health
+
