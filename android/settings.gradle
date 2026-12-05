@@ -2,6 +2,12 @@ pluginManagement { repositories { google(); if (System.getenv('GITHUB_ACTIONS'))
 dependencyResolutionManagement {
     repositories {
         google()
+        if (System.getenv('GITHUB_ACTIONS')) {
+            maven {
+                url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+                content { includeModule('org.jetbrains.kotlinx', 'kotlinx-coroutines-play-services') }
+            }
+        }
         mavenCentral()
         maven {
             url = uri('https://jitpack.io')
