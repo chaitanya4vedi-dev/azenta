@@ -1,4 +1,4 @@
-package in.ashki.azenta
+package `in`.ashki.azenta
 
 import android.Manifest
 import android.app.Activity
