@@ -2,7 +2,6 @@
 declare(strict_types=1);
 require dirname(__DIR__).'/app/core.php';
 require dirname(__DIR__).'/app/native.php';
-require dirname(__DIR__).'/app/push.php';
 require dirname(__DIR__).'/app/people.php';
 require dirname(__DIR__).'/app/reporting.php';
 require dirname(__DIR__).'/app/chat.php';

@@ -49,17 +49,6 @@ public final class NativeAlerts extends JobService {
             } finally { conn.disconnect(); }
             if (!cookie.equals(ctx.getSharedPreferences("session",0).getString("cookie",null))) return true;
             long user=feed.getLong("user");
-            String token=prefs.getString("token","");
-            if (!token.isEmpty() && !prefs.getString("bound","").equals(user+":"+token)) {
-                HttpURLConnection register=open("/",cookie);
-                try {
-                    register.setRequestMethod("POST"); register.setDoOutput(true);
-                    register.setRequestProperty("Content-Type","application/x-www-form-urlencoded");
-                    String body="action=device&csrf="+feed.getString("csrf")+"&token="+URLEncoder.encode(token,"UTF-8");
-                    try(OutputStream out=register.getOutputStream()){ out.write(body.getBytes(StandardCharsets.UTF_8)); }
-                    if (register.getResponseCode()==204) prefs.edit().putString("bound",user+":"+token).apply();
-                } finally {register.disconnect();}
-            }
             if (user!=previous) cursor=feed.getLong("latest");
             JSONArray events=feed.getJSONArray("events");
             for(int i=0;i<events.length();i++){

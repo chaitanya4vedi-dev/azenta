@@ -19,6 +19,7 @@ import java.util.concurrent.*;
 import java.nio.charset.StandardCharsets;
 
 public final class WorkspaceActivity extends Activity {
+    private static final int INK=0xff172c28, MUTED=0xff60736d, GREEN=0xff14645c, FOREST=0xff153833, PAPER=0xffffffff, CANVAS=0xfff3f7f5;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final ArrayDeque<String> history=new ArrayDeque<>();
     private final Handler timer=new Handler(Looper.getMainLooper());
@@ -29,21 +30,26 @@ public final class WorkspaceActivity extends Activity {
     private LinearLayout tabs;
     private Element navigation;
     private int generation;
+    private Typeface manrope;
+    private boolean resumed;
+    private final Runnable notificationRefresh=new Runnable(){public void run(){if(resumed&&!isFinishing()&&!isDestroyed()){NativeAlerts.refreshAsync(WorkspaceActivity.this);timer.postDelayed(this,45_000);}}};
+    private final Runnable chatRefresh=new Runnable(){public void run(){if(!resumed||isFinishing()||isDestroyed()||!path.contains("p=chat")||path.contains("before="))return;if(hasWindowFocus()&&!(getCurrentFocus() instanceof EditText))load(path,null,null,false);else timer.postDelayed(this,2_000);}};
     private interface Value { String get(); }
     private Button picker;
     private final Map<Button,Uri> attachments=new HashMap<>();
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        root=column(); root.setBackgroundColor(0xffedf2f0);
+        try{manrope=getResources().getFont(R.font.manrope);}catch(RuntimeException ignored){manrope=Typeface.create("sans-serif",Typeface.NORMAL);}
+        root=column(); root.setBackgroundColor(CANVAS);
         root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
-        LinearLayout bar=new LinearLayout(this); bar.setBackgroundColor(0xff153833);root.addView(bar);
+        LinearLayout bar=new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL);bar.setPadding(dp(12),0,dp(8),0);bar.setBackgroundColor(FOREST);root.addView(bar,new LinearLayout.LayoutParams(-1,dp(58)));
         menu=button(bar,"Azenta  ▾",()->openMenu());
         Button tasks=button(bar,"My tasks",()->load("/?p=mobile_tasks",null,null,true));
         tasks.setVisibility(View.GONE);tasks.setTag("planner");
-        button(bar,"Refresh",()->load(path,null,null,false));
-        scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));page=column();page.setPadding(dp(20),dp(16),dp(20),dp(32));scroll.addView(page);
-        tabs=new LinearLayout(this);tabs.setBackgroundColor(0xff153833);tabs.setVisibility(View.GONE);root.addView(tabs);
+        Button refresh=button(bar,"↻",()->load(path,null,null,false));refresh.setContentDescription("Refresh");refresh.setMinWidth(dp(48));
+        scroll=new ScrollView(this);scroll.setClipToPadding(false);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));page=column();page.setPadding(dp(20),dp(18),dp(20),dp(30));scroll.addView(page);
+        tabs=new LinearLayout(this);tabs.setPadding(dp(4),dp(5),dp(4),dp(5));tabs.setBackgroundColor(FOREST);tabs.setVisibility(View.GONE);root.addView(tabs);
         setContentView(root);
         try{NativeAlerts.schedule(this);}catch(RuntimeException e){android.util.Log.w("Azenta","Notifications unavailable",e);}
         if(Build.VERSION.SDK_INT>=33&&!getPreferences(0).getBoolean("asked",false)){
@@ -68,17 +74,18 @@ public final class WorkspaceActivity extends Activity {
             String destination=routes[i];
             Button tab=button(tabs,names[i],()->load("/?p="+destination,null,null,true));
             tab.setLayoutParams(new LinearLayout.LayoutParams(0,dp(56),1));
-            tab.setPadding(dp(2),0,dp(2),0);tab.setTextSize(11);
+            tab.setPadding(dp(1),0,dp(1),0);tab.setTextSize(10);tab.setMinWidth(0);
             tab.setSelected(destination.equals(route));
-            tab.setBackgroundColor(tab.isSelected()?0xff14645c:0xff153833);
+            tab.setBackgroundColor(tab.isSelected()?GREEN:FOREST);
         }
     }
     private Button button(LinearLayout l,String title,Runnable action){
-        Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setBackgroundColor(0xff14645c);
-        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);params.setMargins(0,dp(3),dp(3),dp(3));l.addView(b,params);b.setOnClickListener(v->action.run());return b;
+        Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setTextSize(14);b.setTypeface(Typeface.create(manrope,Typeface.BOLD));b.setMinHeight(dp(46));b.setPadding(dp(14),0,dp(14),0);b.setBackground(tint(GREEN,dp(2)));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);params.setMargins(0,dp(4),dp(6),dp(4));l.addView(b,params);b.setOnClickListener(v->action.run());return b;
     }
+    private GradientDrawable tint(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(radius);return d;}
     private void label(LinearLayout l,String text,int size){
-        if(text.isEmpty())return;TextView t=new TextView(this);t.setText(text);t.setTextSize(size);t.setTextColor(0xff153833);t.setTextIsSelectable(true);t.setPadding(0,dp(4),0,dp(4));l.addView(t);
+        if(text.isEmpty())return;TextView t=new TextView(this);t.setText(text);t.setTextSize(size);t.setTextColor(INK);t.setTypeface(manrope);t.setTextIsSelectable(true);t.setPadding(0,dp(5),0,dp(5));t.setLineSpacing(dp(2),1f);l.addView(t);
     }
     private void openMenu(){
         if(navigation==null)return;PopupMenu popup=new PopupMenu(this,menu);
@@ -237,14 +244,20 @@ public final class WorkspaceActivity extends Activity {
     }
     private void render(Element e,LinearLayout l){
         if(e.hasClass("app-download"))return;
+        if(e.hasClass("authlinks")){HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);LinearLayout links=new LinearLayout(this);links.setGravity(Gravity.CENTER_VERTICAL);for(Element a:e.select("a[href]")){TextView link=new TextView(this);link.setText(a.text());link.setTextColor(GREEN);link.setTextSize(13);link.setTypeface(Typeface.create(manrope,Typeface.BOLD));link.setPadding(dp(10),dp(12),dp(10),dp(12));link.setOnClickListener(v->this.link(a));links.addView(link);}rail.addView(links);l.addView(rail);return;}
+        if(e.hasClass("metrics")){renderMetrics(e,l);return;}
+        if(e.hasClass("goalrow")){renderGoal(e,l);return;}
+        if(e.hasClass("empty")){renderEmpty(e,l);return;}
+        if(e.hasClass("tag")){TextView chip=new TextView(this);chip.setText(e.text());chip.setTextColor(GREEN);chip.setTextSize(12);chip.setTypeface(Typeface.create(manrope,Typeface.BOLD));chip.setPadding(dp(9),dp(4),dp(9),dp(4));chip.setBackground(tint(0xffe2f0e9,dp(16)));l.addView(chip);return;}
         if(e.hasClass("panel")||e.tagName().equals("article")){
-            LinearLayout card=column();card.setBackgroundColor(0xfffcfdfb);
-            card.setPadding(dp(16),dp(12),dp(16),dp(12));
+            LinearLayout card=column();card.setBackground(tint(PAPER,dp(5)));
+            card.setPadding(dp(17),dp(14),dp(17),dp(14));
             LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(-1,-2);
-            layout.bottomMargin=dp(10);l.addView(card,layout);
+            layout.bottomMargin=dp(12);l.addView(card,layout);
             for(Element child:e.children())render(child,card);
             return;
         }
+        if(e.hasClass("intro")){for(Element child:e.children())render(child,l);return;}
         switch(e.tagName()){
             case "form": form(e,l);return;
             case "a": button(l,e.text(),()->link(e));return;
@@ -252,13 +265,21 @@ public final class WorkspaceActivity extends Activity {
                 LinearLayout inside=column();button(l,e.selectFirst("summary").text()+"  ▾",()->inside.setVisibility(inside.getVisibility()==View.GONE?View.VISIBLE:View.GONE));
                 l.addView(inside);inside.setVisibility(View.GONE);
                 for(Element child:e.children())if(!child.tagName().equals("summary"))render(child,inside);return;
-            case "h1":case "h2":case "h3":label(l,e.text(),e.tagName().equals("h1")?28:21);return;
+            case "h1":heading(l,e.text(),30,true);return;
+            case "h2":heading(l,e.text(),21,true);return;
+            case "h3":heading(l,e.text(),16,false);return;
+            case "small": {TextView t=new TextView(this);t.setText(e.text());t.setTextSize(12);t.setTextColor(MUTED);t.setPadding(0,dp(2),0,dp(5));l.addView(t);return;}
+            case "strong": {TextView t=new TextView(this);t.setText(e.text());t.setTextSize(15);t.setTextColor(INK);t.setTypeface(Typeface.create(manrope,Typeface.BOLD));l.addView(t);return;}
             case "progress":ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(Integer.parseInt(e.attr("max")));progress.setProgress(Integer.parseInt(e.attr("value")));l.addView(progress);return;
             case "tr":label(l,String.join("   ",e.children().eachText()),15);return;
             case "script":case "img":return;
             default:for(Node node:e.childNodes()){if(node instanceof TextNode)label(l,((TextNode)node).text().trim(),16);else if(node instanceof Element)render((Element)node,l);}
         }
     }
+    private void heading(LinearLayout l,String text,int size,boolean bold){TextView t=new TextView(this);t.setText(text);t.setTextSize(size);t.setTextColor(INK);t.setTypeface(Typeface.create(manrope,bold?Typeface.BOLD:Typeface.NORMAL));t.setPadding(0,dp(5),0,dp(7));t.setLetterSpacing(-.02f);l.addView(t);}
+    private void renderEmpty(Element e,LinearLayout l){LinearLayout box=column();box.setPadding(dp(13),dp(10),dp(13),dp(10));box.setBackground(tint(0xffedf5f1,dp(3)));TextView text=new TextView(this);text.setText(e.text());text.setTextSize(14);text.setTextColor(MUTED);text.setTypeface(manrope);text.setLineSpacing(dp(3),1f);box.addView(text);l.addView(box,new LinearLayout.LayoutParams(-1,-2));}
+    private void renderMetrics(Element e,LinearLayout l){LinearLayout row=new LinearLayout(this);row.setOrientation(0);row.setWeightSum(3);LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);rp.bottomMargin=dp(12);l.addView(row,rp);int index=0;for(Element item:e.children()){LinearLayout card=column();card.setPadding(dp(11),dp(12),dp(7),dp(11));card.setBackground(tint(index==0?FOREST:index==1?0xffe5ece8:0xffdcebe3,dp(4)));LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(88),1);cp.setMargins(index==0?0:dp(6),0,0,0);row.addView(card,cp);for(Element child:item.children()){if(child.tagName().equals("b")){TextView n=new TextView(this);n.setText(child.text());n.setTextSize(25);n.setTextColor(index==0?Color.WHITE:INK);n.setTypeface(Typeface.create(manrope,Typeface.BOLD));card.addView(n);}else{TextView label=new TextView(this);label.setText(child.text());label.setTextSize(11);label.setTextColor(index==0?0xffd4e4de:MUTED);label.setTypeface(manrope);card.addView(label);}}index++;}}
+    private void renderGoal(Element e,LinearLayout l){LinearLayout card=column();card.setPadding(dp(14),dp(11),dp(14),dp(11));card.setBackground(tint(PAPER,dp(4)));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(8);l.addView(card,p);for(Element child:e.children())render(child,card);}
     private void form(Element f,LinearLayout l){
         Map<String,Value> values=new LinkedHashMap<>();Button[] file={null};
         for(Element e:f.select("input,textarea,select")){
@@ -272,7 +293,7 @@ public final class WorkspaceActivity extends Activity {
                 spin.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names));spin.setSelection(selected);l.addView(spin);
                 values.put(name,()->opts.isEmpty()?"":opts.get(spin.getSelectedItemPosition()).attr("value"));continue;
             }
-            EditText edit=new EditText(this);edit.setSingleLine(!e.tagName().equals("textarea"));
+            EditText edit=new EditText(this);edit.setSingleLine(!e.tagName().equals("textarea"));edit.setTextColor(INK);edit.setTextSize(16);edit.setHintTextColor(0xff879791);edit.setTypeface(manrope);edit.setPadding(dp(13),dp(10),dp(13),dp(10));edit.setMinHeight(dp(48));edit.setBackground(tint(PAPER,dp(3)));
             if(type.equals("password"))edit.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
             if(type.equals("number"))edit.setInputType(InputType.TYPE_CLASS_NUMBER);
             if(type.equals("email"))edit.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
@@ -281,7 +302,7 @@ public final class WorkspaceActivity extends Activity {
                 edit.setOnClickListener(v->pickDate(edit,type.equals("datetime-local")));
             }
             edit.setHint(type.equals("date")?"YYYY-MM-DD":type.equals("datetime-local")?"YYYY-MM-DDTHH:MM":title);
-            edit.setText(e.tagName().equals("textarea")?e.text():e.attr("value"));l.addView(edit);
+            edit.setText(e.tagName().equals("textarea")?e.text():e.attr("value"));LinearLayout.LayoutParams fieldParams=new LinearLayout.LayoutParams(-1,-2);fieldParams.setMargins(0,0,0,dp(8));l.addView(edit,fieldParams);
             values.put(name,()->edit.getText().toString());
         }
         Element submit=f.selectFirst("button");if(submit==null)return;
@@ -301,10 +322,9 @@ public final class WorkspaceActivity extends Activity {
         },utc.get(Calendar.YEAR),utc.get(Calendar.MONTH),utc.get(Calendar.DAY_OF_MONTH)).show();
     }
     @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req==14&&res==RESULT_OK&&data!=null&&picker!=null){attachments.put(picker,data.getData());picker.setText("File selected");}}
-    private void startChatRefresh(){timer.removeCallbacksAndMessages(null);if(path.contains("p=chat")&&!path.contains("before="))timer.postDelayed(()->{
-        if(isFinishing()||isDestroyed())return;
-        if(hasWindowFocus()&&!(getCurrentFocus() instanceof EditText))load(path,null,null,false);else startChatRefresh();
-    },6000);}
+    private void startChatRefresh(){timer.removeCallbacks(chatRefresh);if(path.contains("p=chat")&&!path.contains("before="))timer.postDelayed(chatRefresh,6000);}
+    @Override protected void onResume(){super.onResume();resumed=true;NativeAlerts.refreshAsync(this);startChatRefresh();timer.removeCallbacks(notificationRefresh);timer.postDelayed(notificationRefresh,45_000);}
+    @Override protected void onPause(){resumed=false;timer.removeCallbacks(notificationRefresh);timer.removeCallbacks(chatRefresh);super.onPause();}
     @Override public void onBackPressed(){if(history.isEmpty())super.onBackPressed();else load(history.pop(),null,null,false);}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("page",path);}
     @Override protected void onDestroy(){timer.removeCallbacksAndMessages(null);io.shutdownNow();super.onDestroy();}
