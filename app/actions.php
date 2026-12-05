@@ -135,7 +135,17 @@ function action(): never {
             allow($lead); query('INSERT INTO updates(objective,author,amount,note,created) VALUES(?,?,?,?,?)',[$id,$u['id'],number('amount',0),field('note',4000),gmdate('Y-m-d H:i:s')]); break;
         case 'task':
             $owner=number('owner'); allow($lead && manages($u,$owner));
-            query('INSERT INTO tasks(objective,title,owner,due) VALUES(?,?,?,?)',[$id,field('title'),$owner,day('due')]); break;
+            $priority=isset($_POST['priority'])?choice('priority',TASK_PRIORITIES):'Normal';
+            query('INSERT INTO tasks(objective,title,owner,due,priority,instructions) VALUES(?,?,?,?,?,?)',
+                [$id,field('title'),$owner,day('due'),$priority,field('instructions',4000,true)]);
+            break;
+        case 'edit_task':
+            allow($lead);
+            $task=one('SELECT id FROM tasks WHERE id=? AND objective=?',[number('task'),$id]);
+            allow((bool)$task);
+            query('UPDATE tasks SET title=?,due=?,priority=?,instructions=? WHERE id=? AND objective=?',
+                [field('title'),day('due'),choice('priority',TASK_PRIORITIES),field('instructions',4000,true),$task['id'],$id]);
+            break;
         case 'status':
             updateTask($u,$id,$lead); break;
         case 'upload':

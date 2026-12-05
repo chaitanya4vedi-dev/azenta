@@ -1,0 +1,3 @@
+ALTER TABLE tasks
+ ADD COLUMN priority VARCHAR(10) NOT NULL DEFAULT 'Normal',
+ ADD COLUMN instructions TEXT NULL;

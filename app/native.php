@@ -17,7 +17,7 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0): n
     $base=['user'=>['id'=>(int)$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role'],'workspace'=>$u['workspace']],'people'=>$members,'csrf'=>$_SESSION['csrf']];
     if ($view==='home') {
         $gs=goals($u);
-        $tasks=rows("SELECT t.id,t.objective,t.title,t.due,t.status,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? ORDER BY t.due,t.id LIMIT 100",[$u['org'],$u['id']]);
+        $tasks=rows("SELECT t.id,t.objective,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? ORDER BY t.due,t.id LIMIT 100",[$u['org'],$u['id']]);
         $alerts=rows('SELECT id,kind,destination,created,read_at FROM alerts WHERE user_id=? ORDER BY id DESC LIMIT 6',[$u['id']]);
         $done=count(array_filter($gs,fn($g)=>$g['achieved']>=$g['target']));
         echo json_encode($base+['date'=>gmdate('l, j F Y'),'metrics'=>['active'=>count($gs)-$done,'late'=>count(array_filter($gs,fn($g)=>$g['due']<gmdate('Y-m-d')&&$g['achieved']<$g['target'])),'complete'=>$done,'openTasks'=>count(array_filter($tasks,fn($t)=>$t['status']!=='Done'))],'objectives'=>array_slice($gs,0,5),'tasks'=>array_slice($tasks,0,6),'activity'=>$alerts],JSON_THROW_ON_ERROR); exit;
@@ -32,7 +32,7 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0): n
         $tasks=[];
         if ($visible) {
             $marks=implode(',',array_fill(0,count($visible),'?'));
-            $tasks=rows("SELECT t.id,t.objective,t.owner,t.title,t.due,t.status,o.title AS objective_title,u.name AS owner_name FROM tasks t JOIN objectives o ON o.id=t.objective JOIN users u ON u.id=t.owner WHERE o.org=? AND t.objective IN ($marks) ORDER BY t.due,t.id LIMIT 300",array_merge([$u['org']],$visible));
+            $tasks=rows("SELECT t.id,t.objective,t.owner,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title,u.name AS owner_name FROM tasks t JOIN objectives o ON o.id=t.objective JOIN users u ON u.id=t.owner WHERE o.org=? AND t.objective IN ($marks) ORDER BY t.due,t.id LIMIT 300",array_merge([$u['org']],$visible));
         }
         echo json_encode($base+['today'=>gmdate('Y-m-d'),'items'=>$tasks],JSON_THROW_ON_ERROR);exit;
     }
@@ -58,7 +58,7 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0): n
     }
     if ($view==='objective') {
         $g=goal($u,$id);$lead=manages($u,(int)$g['owner']);
-        $tasks=rows('SELECT t.id,t.owner,t.title,t.due,t.status,u.name AS owner_name FROM tasks t JOIN users u ON u.id=t.owner WHERE t.objective=? ORDER BY t.due,t.id',[$id]);
+        $tasks=rows('SELECT t.id,t.objective,t.owner,t.title,t.due,t.status,t.priority,t.instructions,u.name AS owner_name FROM tasks t JOIN users u ON u.id=t.owner WHERE t.objective=? ORDER BY t.due,t.id',[$id]);
         $updates=rows('SELECT a.amount,a.note,a.created,u.name AS author_name FROM updates a JOIN users u ON u.id=a.author WHERE a.objective=? ORDER BY a.id DESC LIMIT 30',[$id]);
         $docs=rows('SELECT d.id,d.title,v.id AS version_id,v.filename,v.created,v.review,v.feedback,u.name AS author_name FROM documents d LEFT JOIN versions v ON v.id=(SELECT v2.id FROM versions v2 WHERE v2.document=d.id ORDER BY v2.id DESC LIMIT 1) LEFT JOIN users u ON u.id=v.author WHERE d.objective=? ORDER BY d.id DESC',[$id]);
         echo json_encode($base+['item'=>$g,'canManage'=>$lead,'tasks'=>$tasks,'updates'=>$updates,'documents'=>$docs],JSON_THROW_ON_ERROR);exit;

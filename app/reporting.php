@@ -57,8 +57,10 @@ function taskHistory(int $objective): void {
     echo '</details>';
 }
 
+const TASK_PRIORITIES=['Low','Normal','High','Urgent'];
+
 function discussionTask(array $u,int $id): array {
-    $task=one('SELECT id,objective,title FROM tasks WHERE id=?',[$id]);
+    $task=one('SELECT id,objective,title,due,priority,instructions FROM tasks WHERE id=?',[$id]);
     if (!$task) fail('Task unavailable.');
     goal($u,(int)$task['objective']);
     return $task;
@@ -75,6 +77,8 @@ function taskDiscussionPage(array $u,int $id): void {
     $task=$discussion['task'];
     echo '<a href="/?p=objective&amp;id='.(int)$task['objective'].'">Back to objective</a>';
     intro('Task discussion',$task['title']);
+    echo '<p>'.h($task['priority']).' priority · Due '.h($task['due']).'</p>';
+    if ($task['instructions']) echo '<p>'.nl2br(h($task['instructions'])).'</p>';
     panel('Comments');
     foreach($discussion['comments'] as $comment) {
         echo '<article><strong>'.h($comment['author_name']).'</strong><p>'.nl2br(h($comment['body'])).'</p><small>'.h($comment['created']).' UTC</small></article>';

@@ -82,6 +82,10 @@ These are working capabilities in the current web and Android implementation. An
 67. Apply PHP web updates from the deployment pipeline without reinstalling the Android app.
 68. Use Manrope, teal colors, squared panels and compact mobile navigation in both clients.
 69. Discuss individual tasks in a shared thread with author names and timestamps. **Web, Android**
+70. Add detailed task instructions and view them in the task discussion. **Web, Android**
+71. Set a task priority and display it alongside task status and deadline. **Web, Android**
+72. Rename or reschedule an assigned task when you manage its objective. **Web, Android**
+73. Filter for urgent open tasks. **Android**
 
 ## Scope notes
 

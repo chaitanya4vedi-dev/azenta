@@ -81,6 +81,11 @@ admin.post(path, "task", objective=goal, owner=member, title="Send proposals", d
 task_page = employee.request(path)
 assert "Who can see this objective?" in task_page
 task = re.search(r'name="task" value="(\d+)"', task_page)[1]
+employee.post(path, "edit_task", expected=422, objective=goal, task=task,
+              title="Unauthorized change", due="2027-03-08", priority="Urgent")
+admin.post(path, "edit_task", objective=goal, task=task, title="Send renewal proposals",
+           due="2027-03-08", priority="Urgent", instructions="Include renewal dates.")
+assert "Include renewal dates." in employee.request(path)
 employee.post(path, "status", objective=goal, task=task, status="Done")
 assert "Done" in admin.request(path)
 employee.post(path, "update", expected=422, objective=goal, amount=6, note="unauthorized")
@@ -100,6 +105,8 @@ assert any(row["kind"] == "New chat message" for row in events)
 assert any(row["kind"] == "Task assigned" for row in events)
 native_tasks = json.loads(employee.request("/?p=api&view=tasks"))
 assert any(row["id"] == int(task) and row["owner"] == member for row in native_tasks["items"])
+edited_task = next(row for row in native_tasks["items"] if row["id"] == int(task))
+assert (edited_task["title"], edited_task["due"], edited_task["priority"]) == ("Send renewal proposals", "2027-03-08", "Urgent")
 assert any(row["id"] == member for row in native_tasks["people"])
 discussion = "/?p=task_discussion&id=" + task
 discussion_api = "/?p=api&view=task_discussion&id=" + task
