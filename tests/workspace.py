@@ -126,7 +126,10 @@ assert [row["body"] for row in new_messages] == ["Follow-up"]
 previous = json.loads(employee.request(direct_path + "&before=" + str(new_messages[0]["id"])))["messages"]
 assert [row["id"] for row in previous] == [first_message["id"]]
 outside.request(direct_path, expected=422)
+unread = json.loads(employee.request("/?p=api&view=inbox&unread=1"))
+assert unread["unread"] > 0 and all(row["read_at"] is None for row in unread["items"])
 employee.post("/?p=activity", "read_all_alerts")
+assert json.loads(employee.request("/?p=api&view=inbox&unread=1"))["items"] == []
 native_inbox = json.loads(employee.request("/?p=api&view=inbox"))
 assert all(row["read_at"] is not None for row in native_inbox["items"])
 admin.post("/?p=meetings", "meeting", title="Renewal review", starts="2027-03-01T13:30",

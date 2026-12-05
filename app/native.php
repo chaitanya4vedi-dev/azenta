@@ -36,7 +36,14 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         }
         echo json_encode($base+['today'=>gmdate('Y-m-d'),'items'=>$tasks],JSON_THROW_ON_ERROR);exit;
     }
-    if ($view==='inbox') {echo json_encode($base+['items'=>rows('SELECT id,kind,destination,created,read_at FROM alerts WHERE user_id=? ORDER BY id DESC LIMIT 100',[$u['id']])],JSON_THROW_ON_ERROR);exit;}
+    if ($view==='inbox') {
+        $unreadOnly=($_GET['unread']??'')==='1';
+        $scope=$unreadOnly?' AND read_at IS NULL':'';
+        $items=rows("SELECT id,kind,destination,created,read_at FROM alerts WHERE user_id=?$scope ORDER BY id DESC LIMIT 100",[$u['id']]);
+        $unread=(int)one('SELECT COUNT(*) AS n FROM alerts WHERE user_id=? AND read_at IS NULL',[$u['id']])['n'];
+        echo json_encode($base+['items'=>$items,'unread'=>$unread],JSON_THROW_ON_ERROR);
+        exit;
+    }
     if ($view==='chat') {
         $person=validatePeer($u,$peer);
         $directory=rows('SELECT id,name,role FROM users WHERE org=? AND id<>? AND enabled=1 ORDER BY name',[$u['org'],$u['id']]);

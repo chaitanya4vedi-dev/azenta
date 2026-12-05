@@ -89,6 +89,7 @@ These are working capabilities in the current web and Android implementation. An
 74. Browse earlier messages in a native conversation without losing your scroll position. **Android**
 75. Keep a separate draft for each conversation during the signed-in session. **Android**
 76. Receive new chat messages while typing, with the composer anchored above the keyboard. **Android**
+77. Filter activity to unread events and see the full unread count. **Web, Android**
 
 ## Scope notes
 

@@ -40,6 +40,7 @@ public final class WorkspaceActivity extends Activity {
     private int objectiveId, chatPeer, discussionTaskId;
     private String discussionReturnView;
     private String taskFilter="Open";
+    private boolean unreadOnly;
     private JSONObject currentData;
     private LinearLayout root,toolbar,bottom,body;
     private View toolbarInbox;
@@ -241,6 +242,7 @@ public final class WorkspaceActivity extends Activity {
             case "objective" -> "&id=" + objectiveId;
             case "chat" -> "&peer=" + chatPeer;
             case "task_discussion" -> "&id=" + discussionTaskId;
+            case "inbox" -> unreadOnly ? "&unread=1" : "";
             default -> "";
         };
         io.execute(()->{try{HttpURLConnection c=NativeAlerts.open(query,cookie());int status=c.getResponseCode();captureSession(c);String payload=NativeAlerts.read(status>=400?c.getErrorStream():c.getInputStream());c.disconnect();JSONObject d=new JSONObject(payload);
@@ -499,8 +501,44 @@ public final class WorkspaceActivity extends Activity {
     private void chooseFile(){try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),41);}catch(ActivityNotFoundException e){toast("No file picker is available.");}}
     private void sendUpload(Uri uri,Map<String,String> fields){io.execute(()->{HttpURLConnection c=null;try{c=NativeAlerts.open("/",cookie());c.setRequestMethod("POST");c.setDoOutput(true);String boundary="Azenta"+UUID.randomUUID().toString().replace("-","");c.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary);try(DataOutputStream out=new DataOutputStream(c.getOutputStream())){Map<String,String> data=new LinkedHashMap<>(fields);data.put("csrf",currentData.optString("csrf"));for(Map.Entry<String,String> e:data.entrySet()){out.writeBytes("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+e.getKey()+"\"\r\n\r\n");out.write(e.getValue().getBytes(StandardCharsets.UTF_8));out.writeBytes("\r\n");}String filename="document";try(Cursor cur=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(cur!=null&&cur.moveToFirst())filename=cur.getString(0);}out.writeBytes("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\""+filename.replaceAll("[^A-Za-z0-9._ -]","_")+"\"\r\nContent-Type: application/octet-stream\r\n\r\n");try(InputStream in=getContentResolver().openInputStream(uri)){byte[] b=new byte[8192];int n,total=0;while((n=in.read(b))!=-1){total+=n;if(total>8388608)throw new IOException("File exceeds 8 MB");out.write(b,0,n);}}out.writeBytes("\r\n--"+boundary+"--\r\n");}int status=c.getResponseCode();InputStream response=status>=400?c.getErrorStream():c.getInputStream();if(response!=null)NativeAlerts.read(response);c.disconnect();runOnUiThread(()->{if(status==303){toast("Document uploaded.");fetch("objective",false);}else toast(status==422?"Upload failed. Choose a file under 8 MB.":"Upload could not complete.");});}catch(Exception e){if(c!=null)c.disconnect();runOnUiThread(()->toast("Upload failed. Check the file and connection."));}});}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==41&&result==RESULT_OK&&data!=null&&data.getData()!=null&&uploadFields!=null){uploadUri=data.getData();sendUpload(uploadUri,uploadFields);}}
-    private void inbox(JSONObject d){title("Your updates","Activity","Assignments, messages, and meeting alerts from your team.");addAction("Mark all as read",()->post(fields("read_all_alerts"),null));JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"You’re all caught up.");return;}for(int i=0;i<items.length();i++)alertRow(card(),items.optJSONObject(i));}
-    private void alertRow(LinearLayout parent,JSONObject a){LinearLayout c=inlineCard(parent);LinearLayout r=row();View dot=new View(this);dot.setBackground(bg(a.isNull("read_at")?GREEN:0xffbfcac5,8));r.addView(dot,lp(8,8));TextView name=txt(a.optString("kind"),14,INK,true);LinearLayout.LayoutParams p=lp(0,-2);p.weight=1;p.leftMargin=dp(10);r.addView(name,p);c.addView(r);c.addView(txt(a.optString("created")+" UTC",11,MUTED,false));c.setOnClickListener(v->{Map<String,String>f=fields("read_alert");f.put("alert",a.optString("id"));post(f,()->openDestination(a.optString("destination")));});}
+    private void inbox(JSONObject data) {
+        int unread = data.optInt("unread");
+        title("Inbox", "Activity", unread + " unread");
+        chipRow(new String[]{"All", "Unread"}, unreadOnly ? "Unread" : "All", filter -> {
+            unreadOnly = "Unread".equals(filter);
+            fetch("inbox", false);
+        });
+        if (unread > 0) addAction("Mark all as read", () -> post(fields("read_all_alerts"), null));
+        JSONArray items = data.optJSONArray("items");
+        if (items == null || items.length() == 0) {
+            empty(card(), unreadOnly ? "You’re caught up." : "No activity yet.");
+            return;
+        }
+        for (int i = 0; i < items.length(); i++) alertRow(body, items.optJSONObject(i));
+    }
+
+    private void alertRow(LinearLayout parent, JSONObject alert) {
+        if (alert == null) return;
+        boolean unread = alert.isNull("read_at");
+        LinearLayout tile = row();
+        tile.setMinimumHeight(dp(64));
+        tile.setPadding(dp(14), dp(10), dp(12), dp(10));
+        tile.setBackground(pressable(unread ? PALE : WHITE, 0x200b4d47));
+        LinearLayout label = col();
+        label.addView(txt(alert.optString("kind"), 15, INK, unread));
+        label.addView(txt(alert.optString("created") + " UTC" + (unread ? " · Unread" : ""), 12, MUTED, false));
+        tile.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        tile.addView(new WorkspaceIcon(this, "next", GREEN), lp(20, 20));
+        LinearLayout.LayoutParams layout = lp(-1, -2);
+        layout.bottomMargin = dp(8);
+        parent.addView(tile, layout);
+        tile.setFocusable(true);
+        tile.setOnClickListener(view -> {
+            Map<String, String> request = fields("read_alert");
+            request.put("alert", alert.optString("id"));
+            post(request, () -> openDestination(alert.optString("destination")));
+        });
+    }
     private void openDestination(String destination) {
         open(destinationView(destination));
     }

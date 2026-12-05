@@ -29,11 +29,15 @@ function workspacePage(array $u,string $p): void {
             $used=one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
             echo '<dl><dt>Plan</dt><dd>'.h($u['plan']).'</dd><dt>Valid through (UTC)</dt><dd>'.h($u['expires']).'</dd><dt>Seats used</dt><dd>'.h($used).' / '.h($u['seats']).'</dd></dl><p>Contact your license administrator to change the seat limit or renew access.</p></section>'; form('logout'); endform('Sign out'); break;
         case 'activity':
-            intro('Workspace','Activity','Your latest assignments, messages and meeting alerts.');
+            $unread=(int)one('SELECT COUNT(*) AS n FROM alerts WHERE user_id=? AND read_at IS NULL',[$u['id']])['n'];
+            $unreadOnly=($_GET['unread']??'')==='1';
+            $filter=$unreadOnly?' AND read_at IS NULL':'';
+            intro('Workspace','Activity',$unread.' unread');
             panel('Recent activity');
-            $alerts=rows('SELECT id,kind,destination,created,read_at FROM alerts WHERE user_id=? ORDER BY id DESC LIMIT 50',[$u['id']]);
-            if (!$alerts) emptyBox('New workspace activity will appear here.');
-            if ($alerts) { form('read_all_alerts'); endform('Mark all as read'); }
+            echo '<nav class="activity-filters" aria-label="Activity filters"><a href="/?p=activity"'.(!$unreadOnly?' aria-current="page"':'').'>All</a> <a href="/?p=activity&amp;unread=1"'.($unreadOnly?' aria-current="page"':'').'>Unread</a></nav>';
+            $alerts=rows("SELECT id,kind,destination,created,read_at FROM alerts WHERE user_id=?$filter ORDER BY id DESC LIMIT 50",[$u['id']]);
+            if (!$alerts) emptyBox($unreadOnly?'You’re caught up.':'New workspace activity will appear here.');
+            if ($unread) { form('read_all_alerts'); endform('Mark all as read'); }
             foreach($alerts as $alert) {
                 echo '<a class="goalrow'.($alert['read_at']?'':' unread').'" href="'.h($alert['destination']).'"><strong>'.h($alert['kind']).'</strong><small>'.h($alert['created']).' UTC · '.($alert['read_at']?'Read':'Unread').'</small></a>';
                 if (!$alert['read_at']) { echo '<form method="post"><input type="hidden" name="csrf" value="'.h($_SESSION['csrf']).'"><input type="hidden" name="action" value="read_alert"><input type="hidden" name="alert" value="'.(int)$alert['id'].'"><button>Mark read</button></form>'; }

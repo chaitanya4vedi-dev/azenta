@@ -1,4 +1,13 @@
 pluginManagement { repositories { google(); if (System.getenv('GITHUB_ACTIONS')) { maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') } }; mavenCentral(); gradlePluginPortal() } }
-dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri('https://jitpack.io')
+            content { includeModule('com.github.davidliu', 'audioswitch') }
+        }
+    }
+}
 rootProject.name = 'Azenta'
 
