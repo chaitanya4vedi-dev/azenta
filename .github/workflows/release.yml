@@ -113,8 +113,8 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           remote=packetwi1@45.199.139.25
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | ssh -o BatchMode=yes "$remote" install-firebase
           release="r-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           tar czf - app bin public database | ssh -o BatchMode=yes "$remote" "$release"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | ssh -o BatchMode=yes "$remote" install-firebase
           curl --fail --retry 3 https://azenta.ashki.in/?p=health
 
