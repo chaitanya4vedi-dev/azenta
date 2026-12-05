@@ -75,7 +75,7 @@ jobs:
           AZENTA_KEY_PASSWORD: ${{ secrets.AZENTA_STORE_PASSWORD }}
           FIREBASE_XML: ${{ secrets.AZENTA_FIREBASE_XML_B64 }}
         run: |
-          set -eu
+          set -euo pipefail
           test -n "$KEY_B64" && test -n "$AZENTA_STORE_PASSWORD" || { echo 'Configure the Azenta release signing secrets'; exit 1; }
           test -n "$FIREBASE_XML" || { echo 'Configure AZENTA_FIREBASE_XML_B64 to enable Android background push'; exit 1; }
           export AZENTA_KEYSTORE="$RUNNER_TEMP/azenta.p12"
@@ -105,7 +105,7 @@ jobs:
           KNOWN_HOSTS: ${{ secrets.AZENTA_KNOWN_HOSTS }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON }}
         run: |
-          set -eu
+          set -euo pipefail
           test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS"
           test -n "$FIREBASE_SERVICE_ACCOUNT" || { echo 'Configure AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON to enable server push delivery'; exit 1; }
           install -d -m 700 ~/.ssh
@@ -113,8 +113,11 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           remote=packetwi1@45.199.139.25
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/azenta-firebase-service-account.json"
+          chmod 600 "$RUNNER_TEMP/azenta-firebase-service-account.json"
+          jq -e '.type == "service_account" and .project_id == "azenta-2c243" and (.private_key | type == "string") and (.client_email | type == "string")' "$RUNNER_TEMP/azenta-firebase-service-account.json" >/dev/null
           release="r-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          tar czf - app bin public database | ssh -o BatchMode=yes "$remote" "$release"
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | ssh -o BatchMode=yes "$remote" install-firebase
+          tar czf - app bin public database -C "$RUNNER_TEMP" azenta-firebase-service-account.json | ssh -o BatchMode=yes "$remote" "$release"
+          rm -f "$RUNNER_TEMP/azenta-firebase-service-account.json"
           curl --fail --retry 3 https://azenta.ashki.in/?p=health
 

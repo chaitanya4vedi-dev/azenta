@@ -13,6 +13,10 @@ function dispatchPendingPush(): void {
     if (!is_file($configPath)) return;
     $config=require $configPath;
     $credential=$config['firebase_service_account']??dirname(__DIR__,3).'/shared/firebase-service-account.json';
+    if (!is_readable($credential)) {
+        $releaseCredential=dirname(__DIR__).'/azenta-firebase-service-account.json';
+        if (is_readable($releaseCredential)) $credential=$releaseCredential;
+    }
     if (!$credential || !is_readable($credential)) return;
     if ((int)query("SELECT GET_LOCK('azenta_push_dispatch',0)")->fetchColumn()!==1) return;
     try {

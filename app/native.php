@@ -49,7 +49,7 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0): n
     if ($view==='team') {echo json_encode($base+['items'=>people($u)],JSON_THROW_ON_ERROR);exit;}
     if ($view==='account') {
         $used=(int)one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
-        $cfgPath=dirname(__DIR__).'/config.php';$cfg=is_file($cfgPath)?require $cfgPath:[];$credential=$cfg['firebase_service_account']??dirname(__DIR__,3).'/shared/firebase-service-account.json';
+        $cfgPath=dirname(__DIR__).'/config.php';$cfg=is_file($cfgPath)?require $cfgPath:[];$credential=$cfg['firebase_service_account']??dirname(__DIR__,3).'/shared/firebase-service-account.json';if(!is_readable($credential)&&is_readable(dirname(__DIR__).'/azenta-firebase-service-account.json'))$credential=dirname(__DIR__).'/azenta-firebase-service-account.json';
         echo json_encode($base+['pushConfigured'=>is_string($credential)&&$credential!==''&&is_readable($credential),'license'=>['plan'=>$u['plan'],'expires'=>$u['expires'],'seats'=>(int)$u['seats'],'used'=>$used]],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='objective') {
