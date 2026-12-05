@@ -45,7 +45,7 @@ public final class WorkspaceActivity extends Activity {
         }
         String dest=getIntent().getStringExtra("destination");
         load(state!=null?state.getString("page","/"):dest!=null&&dest.startsWith("/?p=")?dest:"/",null,null,false);
-        Updates.check(this);
+        if(!getPackageName().endsWith(".debug")) Updates.check(this);
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}
@@ -59,6 +59,10 @@ public final class WorkspaceActivity extends Activity {
     private void openMenu(){
         if(navigation==null)return;PopupMenu popup=new PopupMenu(this,menu);
         for(Element a:navigation.select("a[href]"))popup.getMenu().add(a.text()).setOnMenuItemClickListener(i->{link(a);return true;});
+        popup.getMenu().add("Share workspace link").setOnMenuItemClickListener(i->{
+            Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,NativeAlerts.ORIGIN+path);
+            startActivity(Intent.createChooser(send,"Share workspace link"));return true;
+        });
         popup.show();
     }
     private void link(Element a){
@@ -155,16 +159,29 @@ public final class WorkspaceActivity extends Activity {
             if(type.equals("password"))edit.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
             if(type.equals("number"))edit.setInputType(InputType.TYPE_CLASS_NUMBER);
             if(type.equals("email"))edit.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+            if(type.equals("date")||type.equals("datetime-local")){
+                edit.setFocusable(false);
+                edit.setOnClickListener(v->pickDate(edit,type.equals("datetime-local")));
+            }
             edit.setHint(type.equals("date")?"YYYY-MM-DD":type.equals("datetime-local")?"YYYY-MM-DDTHH:MM":title);
             edit.setText(e.tagName().equals("textarea")?e.text():e.attr("value"));l.addView(edit);
             values.put(name,()->edit.getText().toString());
         }
         Element submit=f.selectFirst("button");if(submit==null)return;
-        Button b=button(l,submit.text(),()->{
+        button(l,submit.text(),()->{
             Map<String,String> data=new LinkedHashMap<>();for(Map.Entry<String,Value> field:values.entrySet())data.put(field.getKey(),field.getValue().get());
             if(f.attr("method").equalsIgnoreCase("post"))load(path,data,attachments.get(file[0]),true);
             else{Uri.Builder uri=new Uri.Builder().path("/");for(Map.Entry<String,String> entry:data.entrySet())uri.appendQueryParameter(entry.getKey(),entry.getValue());load(uri.build().toString(),null,null,true);}
         });
+    }
+    private void pickDate(EditText field,boolean withTime){
+        Calendar utc=Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+        new DatePickerDialog(this,(view,year,month,day)->{
+            String date=String.format(Locale.ROOT,"%04d-%02d-%02d",year,month+1,day);
+            if(!withTime){field.setText(date);return;}
+            new TimePickerDialog(this,(clock,hour,minute)->field.setText(String.format(Locale.ROOT,"%sT%02d:%02d",date,hour,minute)),
+                utc.get(Calendar.HOUR_OF_DAY),utc.get(Calendar.MINUTE),true).show();
+        },utc.get(Calendar.YEAR),utc.get(Calendar.MONTH),utc.get(Calendar.DAY_OF_MONTH)).show();
     }
     @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req==14&&res==RESULT_OK&&data!=null&&picker!=null){attachments.put(picker,data.getData());picker.setText("File selected");}}
     private void startChatRefresh(){timer.removeCallbacksAndMessages(null);if(path.contains("p=chat")&&!path.contains("before="))timer.postDelayed(()->{
