@@ -26,8 +26,11 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 
 public final class WorkspaceActivity extends Activity {
     private static final int INK=0xff17332e, MUTED=0xff60756f, GREEN=0xff14645c, FOREST=0xff123c36,
@@ -44,15 +47,20 @@ public final class WorkspaceActivity extends Activity {
     private JSONObject currentData;
     private LinearLayout root,toolbar,bottom,body;
     private View toolbarInbox;
+    private TextView inboxBadge;
+    private long latestActivity = -1;
+    private int unreadActivity;
     private boolean keyboardVisible;
     private ScrollView scroll;
     private TextView toolbarTitle;
     private LinearLayout chatComposer, chatMessages;
     private Button earlierMessages;
     private final Map<Integer, String> chatDrafts = new HashMap<>();
+    private final Map<Integer, PendingMessage> pendingMessages = new HashMap<>();
     private long firstMessage, lastMessage;
     private int chatGeneration;
     private boolean chatPageLoading;
+    private boolean chatRefreshQueued;
     private Uri uploadUri;
     private Map<String,String> uploadFields;
     private int requestId;
@@ -70,6 +78,21 @@ public final class WorkspaceActivity extends Activity {
         try{NativeAlerts.schedule(this);}catch(RuntimeException ex){android.util.Log.w("Azenta","Notification scheduler unavailable",ex);}
         currentView = destinationView(getIntent().getStringExtra("destination"));
         fetch(currentView,false);
+    }
+
+    private static final class PendingMessage {
+        final String body;
+        final String nonce = UUID.randomUUID().toString().replace("-", "");
+        boolean sending;
+
+        PendingMessage(String body) { this.body = body; }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String destination = intent.getStringExtra("destination");
+        if (destination != null) openDestination(destination);
     }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
@@ -98,6 +121,14 @@ public final class WorkspaceActivity extends Activity {
         titleParams.leftMargin = dp(10);
         toolbar.addView(toolbarTitle, titleParams);
         toolbarInbox = iconButton("inbox", "Open inbox", () -> open("inbox"));
+        inboxBadge = txt("", 10, WHITE, true);
+        inboxBadge.setGravity(Gravity.CENTER);
+        inboxBadge.setPadding(dp(3), 0, dp(3), 0);
+        inboxBadge.setBackground(bg(0xffb34d40, 8));
+        inboxBadge.setVisibility(View.GONE);
+        FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams(-2, dp(16), Gravity.TOP | Gravity.END);
+        badge.setMargins(0, dp(3), dp(1), 0);
+        ((FrameLayout) toolbarInbox).addView(inboxBadge, badge);
         toolbarInbox.setVisibility(View.GONE);
         toolbar.addView(toolbarInbox, lp(48, 48));
         toolbar.addView(iconButton("menu", "More options", this::openMore), lp(48, 48));
@@ -265,14 +296,56 @@ public final class WorkspaceActivity extends Activity {
     private void askForNotifications(){if(Build.VERSION.SDK_INT>=33&&currentData!=null&&currentData.has("user")&&!getPreferences(0).getBoolean("asked_notifications",false)){getPreferences(0).edit().putBoolean("asked_notifications",true).apply();requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},9);}}
     private static String enc(String s){try{return URLEncoder.encode(s,"UTF-8");}catch(Exception e){return s;}}
     private void post(Map<String,String> fields,Runnable success){
+        post(fields, success, null);
+    }
+    private void post(Map<String,String> fields,Runnable success,Consumer<String> failure){
         fields.put("csrf",currentData==null?"":currentData.optString("csrf"));
-        io.execute(()->{try{HttpURLConnection c=NativeAlerts.open("/",cookie());c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");StringBuilder b=new StringBuilder();for(Map.Entry<String,String> f:fields.entrySet()){if(b.length()>0)b.append('&');b.append(enc(f.getKey())).append('=').append(enc(f.getValue()));}try(OutputStream out=c.getOutputStream()){out.write(b.toString().getBytes(StandardCharsets.UTF_8));}int status=c.getResponseCode();captureSession(c);InputStream in=status>=400?c.getErrorStream():c.getInputStream();if(in!=null)NativeAlerts.read(in);c.disconnect();runOnUiThread(()->{if(status==303||status==204){if(success!=null)success.run();else fetch(currentView,false);}else toast(status==422?"Please check the fields and try again.":"Could not save. Check your connection and try again.");});}catch(Exception e){runOnUiThread(()->toast("Could not connect to Azenta."));}});
+        String session = cookie();
+        Consumer<String> showError = failure == null ? this::toast : failure;
+        io.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                connection = NativeAlerts.open("/", session);
+                connection.setRequestMethod("POST");
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");
+                if (failure != null) connection.setRequestProperty("Accept", "application/json");
+                StringJoiner form = new StringJoiner("&");
+                fields.forEach((key, value) -> form.add(enc(key) + "=" + enc(value)));
+                try (OutputStream out = connection.getOutputStream()) {
+                    out.write(form.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int status = connection.getResponseCode();
+                captureSession(connection);
+                String payload = NativeAlerts.read(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
+                if (status == 303 || status == 204 || (status == 200 && failure != null)) {
+                    runOnUiThread(() -> {
+                        if (isDestroyed()) return;
+                        if (success != null) success.run();
+                        else fetch(currentView, false);
+                    });
+                } else {
+                    String error = status == 422 ? "Please check the fields and try again." : "Could not save. Try again.";
+                    if (failure != null) {
+                        try { error = new JSONObject(payload).optString("error", error); }
+                        catch (JSONException ignored) {}
+                    }
+                    String message = error;
+                    runOnUiThread(() -> { if (!isDestroyed()) showError.accept(message); });
+                }
+            } catch (IOException error) {
+                runOnUiThread(() -> { if (!isDestroyed()) showError.accept("Could not connect to Azenta. Try again."); });
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
     }
     private Map<String,String> fields(String action){Map<String,String> f=new LinkedHashMap<>();f.put("action",action);return f;}
     private EditText edit(String hint,int type){EditText e=new EditText(this);e.setHint(hint);e.setTextSize(15);e.setTextColor(INK);e.setHintTextColor(MUTED);applyTypography(e, 500);e.setPadding(dp(14),dp(11),dp(14),dp(11));e.setMinHeight(dp(50));e.setBackground(outline(WHITE));e.setInputType(type);applyTypography(e, 500);LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(10);body.addView(e,p);return e;}
     private void showLogin(boolean offline){
         chatComposer.setVisibility(View.GONE);
         chatDrafts.clear();
+        pendingMessages.clear();
         if(currentData==null){currentData=new JSONObject();try{currentData.put("csrf","");}catch(JSONException ignored){}}drawBottom();toolbarTitle.setText("Azenta workspace");body.removeAllViews();
         LinearLayout hero = card();
         hero.setBackground(bg(FOREST, 0));
@@ -569,6 +642,7 @@ public final class WorkspaceActivity extends Activity {
     private void chat(JSONObject data) {
         chatGeneration++;
         chatPageLoading = false;
+        chatRefreshQueued = false;
         firstMessage = 0;
         lastMessage = 0;
         int peer = chatPeer;
@@ -646,26 +720,45 @@ public final class WorkspaceActivity extends Activity {
         controls.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
 
         String session = cookie();
-        final String[] lastAttempt = {"", ""};
-        Button send = action("Send", () -> {
+        Button send = action("Send", () -> {});
+        PendingMessage pending = pendingMessages.get(peer);
+        send.setEnabled(pending == null || !pending.sending);
+        send.setOnClickListener(view -> {
             String message = input.getText().toString().trim();
             if (message.isEmpty()) return;
-            if (!message.equals(lastAttempt[0])) {
-                lastAttempt[0] = message;
-                lastAttempt[1] = UUID.randomUUID().toString().replace("-", "");
-            }
+            PendingMessage previous = pendingMessages.get(peer);
+            if (previous != null && previous.sending) return;
+            PendingMessage attempt = previous != null && previous.body.equals(message) ? previous : new PendingMessage(message);
+            attempt.sending = true;
+            pendingMessages.put(peer, attempt);
+            send.setEnabled(false);
             Map<String, String> request = fields("message");
             request.put("recipient", String.valueOf(peer));
-            request.put("nonce", lastAttempt[1]);
+            request.put("nonce", attempt.nonce);
             request.put("body", message);
             post(request, () -> {
                 if (!Objects.equals(session, cookie())) return;
+                pendingMessages.remove(peer, attempt);
                 if (message.equals(chatDrafts.getOrDefault(peer, "").trim())) chatDrafts.remove(peer);
-                if (message.equals(input.getText().toString().trim())) input.setText("");
-                lastAttempt[0] = "";
-                if (currentView.equals("chat") && chatPeer == peer) fetchChatPage(false);
+                if (currentView.equals("chat") && chatPeer == peer) {
+                    EditText composer = chatComposer.findViewWithTag("message");
+                    if (composer != null && message.equals(composer.getText().toString().trim())) composer.setText("");
+                    View currentSend = chatComposer.findViewWithTag("send");
+                    if (currentSend != null) currentSend.setEnabled(true);
+                    fetchChatPage(false);
+                }
+            }, error -> {
+                if (!Objects.equals(session, cookie())) return;
+                attempt.sending = false;
+                if (currentView.equals("chat") && chatPeer == peer) {
+                    View currentSend = chatComposer.findViewWithTag("send");
+                    if (currentSend != null) currentSend.setEnabled(true);
+                    toast(error);
+                }
             });
         });
+        send.setTag("send");
+        input.setTag("message");
         LinearLayout.LayoutParams sendLayout = lp(-2, -2);
         sendLayout.leftMargin = dp(8);
         controls.addView(send, sendLayout);
@@ -700,18 +793,24 @@ public final class WorkspaceActivity extends Activity {
     }
 
     private void fetchChatPage(boolean earlier) {
-        if (!currentView.equals("chat") || !chatComposer.isShown() || chatMessages == null || chatPageLoading) return;
+        if (!currentView.equals("chat") || !chatComposer.isShown() || chatMessages == null) return;
+        if (chatPageLoading) {
+            if (!earlier) chatRefreshQueued = true;
+            return;
+        }
         int generation = chatGeneration;
         String session = cookie();
-        String path = "/?p=api&view=chat&peer=" + chatPeer
+        String path = "/?p=api&view=chat&delta=1&peer=" + chatPeer
                 + (earlier ? "&before=" + firstMessage : "&after=" + lastMessage);
         chatPageLoading = true;
         io.execute(() -> {
             JSONObject page = null;
+            int status = 0;
             HttpURLConnection connection = null;
             try {
                 connection = NativeAlerts.open(path, session);
-                if (connection.getResponseCode() == 200) {
+                status = connection.getResponseCode();
+                if (status == 200) {
                     page = new JSONObject(NativeAlerts.read(connection.getInputStream()));
                 }
             } catch (IOException | JSONException ignored) {
@@ -719,9 +818,14 @@ public final class WorkspaceActivity extends Activity {
                 if (connection != null) connection.disconnect();
             }
             JSONObject result = page;
+            int responseStatus = status;
             runOnUiThread(() -> {
                 if (generation != chatGeneration || !currentView.equals("chat") || isFinishing()) return;
                 chatPageLoading = false;
+                if (responseStatus == 401) {
+                    fetch("chat", false);
+                    return;
+                }
                 if (result != null) {
                     int oldHeight = body.getHeight();
                     int oldY = scroll.getScrollY();
@@ -736,20 +840,23 @@ public final class WorkspaceActivity extends Activity {
                 } else if (earlier) {
                     toast("Could not load earlier messages.");
                 }
-                scheduleChatPoll();
+                boolean catchUp = chatRefreshQueued || (!earlier && result != null && result.optBoolean("hasMore"));
+                chatRefreshQueued = false;
+                if (catchUp && resumed) fetchChatPage(false);
+                else scheduleChatPoll();
             });
         });
     }
 
     private void scheduleChatPoll() {
         handler.removeCallbacks(pollChatTask);
-        if (resumed && currentView.equals("chat")) handler.postDelayed(pollChatTask, 7000);
+        if (resumed && currentView.equals("chat")) handler.postDelayed(pollChatTask, 2500);
     }
 
     private final Runnable pollChatTask = () -> fetchChatPage(false);
     private void meetings(JSONObject data) {
         title("Team calendar", "Meetings", "");
-        addAction("Schedule meeting", this::createMeeting);
+        if (!data.optBoolean("readOnly")) addAction("Schedule meeting", this::createMeeting);
         JSONArray items = data.optJSONArray("items");
         if (items == null || items.length() == 0) {
             empty(card(), "No meetings scheduled.");
@@ -760,8 +867,16 @@ public final class WorkspaceActivity extends Activity {
             if (meeting == null) continue;
             LinearLayout panel = card();
             panel.addView(txt(meeting.optString("title"), 18, INK, true));
-            panel.addView(txt(meeting.optString("starts") + " UTC · " + meeting.optString("host_name"), 13, MUTED, false));
-            panel.addView(txt(meeting.optString("agenda"), 14, INK, false));
+            String starts = meeting.optString("starts");
+            try {
+                starts = LocalDateTime.parse(starts.replace(' ', 'T')).atZone(ZoneOffset.UTC)
+                        .withZoneSameInstant(ZoneId.systemDefault())
+                        .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT));
+            } catch (DateTimeException ignored) {
+                starts += " UTC";
+            }
+            panel.addView(txt(starts + " · " + meeting.optString("host_name"), 13, MUTED, false));
+            if (!meeting.optString("agenda").isEmpty()) panel.addView(txt(meeting.optString("agenda"), 14, INK, false));
             if (!meeting.optString("minutes").isEmpty()) {
                 panel.addView(txt("Minutes", 13, FOREST, true));
                 panel.addView(txt(meeting.optString("minutes"), 14, MUTED, false));
@@ -784,7 +899,7 @@ public final class WorkspaceActivity extends Activity {
                 });
             }
             String response = meeting.isNull("response") ? "Respond to invitation" : "RSVP · " + meeting.optString("response");
-            meetingAction(panel, response, () -> chooseRsvp(meeting));
+            if (!data.optBoolean("readOnly")) meetingAction(panel, response, () -> chooseRsvp(meeting));
             meetingAction(panel, "Add to calendar", () -> calendar(meeting));
         }
     }
@@ -794,12 +909,115 @@ public final class WorkspaceActivity extends Activity {
         layout.topMargin = dp(8);
         panel.addView(action(label, callback), layout);
     }
-    private void createMeeting(){LinearLayout f=col();EditText name=new EditText(this);name.setHint("Meeting title");f.addView(name);EditText starts=new EditText(this);starts.setHint("Start time UTC (YYYY-MM-DDTHH:MM)");f.addView(starts);EditText agenda=new EditText(this);agenda.setHint("Agenda");agenda.setMinLines(3);f.addView(agenda);EditText url=new EditText(this);url.setHint("Video link (optional)");f.addView(url);new AlertDialog.Builder(this).setTitle("Schedule meeting").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Schedule",(d,w)->{Map<String,String>x=fields("meeting");x.put("title",name.getText().toString());x.put("starts",starts.getText().toString());x.put("agenda",agenda.getText().toString());x.put("url",url.getText().toString());post(x,null);}).show();}
+    private void createMeeting() {
+        ZoneId zone = ZoneId.systemDefault();
+        LocalDateTime suggested = LocalDateTime.now(zone).plusHours(1).withMinute(0).withSecond(0).withNano(0);
+        LocalDate[] date = {suggested.toLocalDate()};
+        LocalTime[] time = {suggested.toLocalTime()};
+        DateTimeFormatter dateLabel = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM);
+        DateTimeFormatter timeLabel = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT);
+        LinearLayout form = col();
+        form.setPadding(dp(24), dp(12), dp(24), dp(10));
+        EditText name = meetingField(form, "Meeting title", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        form.addView(txt("Start time · " + TimeZone.getDefault().getDisplayName(false, TimeZone.SHORT), 13, MUTED, true));
+        LinearLayout pickers = row();
+        form.addView(pickers);
+        Button pickDate = new Button(this);
+        pickDate.setAllCaps(false);
+        pickDate.setText(date[0].format(dateLabel));
+        pickDate.setContentDescription("Meeting date, " + pickDate.getText());
+        pickDate.setOnClickListener(view -> new DatePickerDialog(this, (dialog, year, month, day) -> {
+            date[0] = LocalDate.of(year, month + 1, day);
+            pickDate.setText(date[0].format(dateLabel));
+            pickDate.setContentDescription("Meeting date, " + pickDate.getText());
+        }, date[0].getYear(), date[0].getMonthValue() - 1, date[0].getDayOfMonth()).show());
+        pickers.addView(pickDate, new LinearLayout.LayoutParams(0, -2, 1));
+        Button pickTime = new Button(this);
+        pickTime.setAllCaps(false);
+        pickTime.setText(time[0].format(timeLabel));
+        pickTime.setContentDescription("Meeting time, " + pickTime.getText());
+        pickTime.setOnClickListener(view -> new TimePickerDialog(this, (dialog, hour, minute) -> {
+            time[0] = LocalTime.of(hour, minute);
+            pickTime.setText(time[0].format(timeLabel));
+            pickTime.setContentDescription("Meeting time, " + pickTime.getText());
+        }, time[0].getHour(), time[0].getMinute(), android.text.format.DateFormat.is24HourFormat(this)).show());
+        pickers.addView(pickTime, new LinearLayout.LayoutParams(0, -2, 1));
+        EditText agenda = meetingField(form, "Agenda (optional)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        agenda.setMinLines(2);
+        EditText url = meetingField(form, "Video link (optional)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        TextView error = txt("", 13, 0xff963b3d, true);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        form.addView(error);
+        ScrollView fieldsView = new ScrollView(this);
+        fieldsView.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Schedule meeting")
+                .setView(fieldsView).setNegativeButton("Cancel", null).setPositiveButton("Schedule", null).create();
+        dialog.show();
+        Button schedule = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        schedule.setOnClickListener(view -> {
+            if (name.getText().toString().trim().isEmpty()) {
+                name.setError("Enter a meeting title.");
+                name.requestFocus();
+                return;
+            }
+            LocalDateTime selected = LocalDateTime.of(date[0], time[0]);
+            if (zone.getRules().getValidOffsets(selected).isEmpty()) {
+                error.setText("Choose a time outside the daylight saving change.");
+                return;
+            }
+            ZonedDateTime starts = selected.atZone(zone);
+            Map<String, String> request = fields("meeting");
+            request.put("title", name.getText().toString());
+            request.put("starts", starts.withZoneSameInstant(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm", Locale.ROOT)));
+            request.put("agenda", agenda.getText().toString());
+            request.put("url", url.getText().toString());
+            schedule.setEnabled(false);
+            error.setText("");
+            post(request, () -> {
+                dialog.dismiss();
+                if (currentView.equals("meetings")) fetch("meetings", false);
+            }, message -> {
+                schedule.setEnabled(true);
+                error.setText(message);
+            });
+        });
+    }
+
+    private EditText meetingField(LinearLayout form, String label, int type) {
+        TextView caption = txt(label, 13, INK, true);
+        EditText input = new EditText(this);
+        input.setId(View.generateViewId());
+        caption.setLabelFor(input.getId());
+        input.setInputType(type);
+        input.setSingleLine((type & InputType.TYPE_TEXT_FLAG_MULTI_LINE) == 0);
+        applyTypography(input, 500);
+        input.setTextSize(15);
+        input.setTextColor(INK);
+        form.addView(caption);
+        LinearLayout.LayoutParams layout = lp(-1, -2);
+        layout.bottomMargin = dp(9);
+        form.addView(input, layout);
+        return input;
+    }
     private void rsvp(JSONObject m,String response){Map<String,String>f=fields("rsvp");f.put("meeting",m.optString("id"));f.put("response",response);post(f,null);}
     private void chooseRsvp(JSONObject meeting){String[] choices={"Going","Tentative","Declined"};new AlertDialog.Builder(this).setTitle("Your meeting response").setItems(choices,(dialog,index)->rsvp(meeting,choices[index])).show();}
     private void calendar(JSONObject m){try{long start=LocalDateTime.parse(m.optString("starts").replace(' ','T')).toInstant(ZoneOffset.UTC).toEpochMilli();Intent i=new Intent(Intent.ACTION_INSERT,android.provider.CalendarContract.Events.CONTENT_URI).putExtra("title",m.optString("title")).putExtra("description",m.optString("agenda")).putExtra("beginTime",start).putExtra("endTime",start+3600000);startActivity(i);}catch(Exception e){toast("Meeting time could not be added to the calendar.");}}
     private void team(JSONObject d){title("Workspace","People","Your visible reporting line and workspace roles.");JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"No teammates are visible yet.");return;}for(int i=0;i<items.length();i++){JSONObject p=items.optJSONObject(i);LinearLayout c=card();c.addView(txt(p.optString("name"),16,INK,true));c.addView(txt(p.optString("role")+" · "+p.optString("email"),12,MUTED,false));}}
-    private void account(JSONObject d){JSONObject u=d.optJSONObject("user"),lic=d.optJSONObject("license");title("Settings","Account & license",u==null?"":u.optString("workspace"));LinearLayout c=card();c.addView(txt(u==null?"":u.optString("name"),17,INK,true));c.addView(txt((u==null?"":u.optString("email"))+" · "+(u==null?"":u.optString("role")),13,MUTED,false));LinearLayout l=card();l.addView(txt("Workspace plan",17,INK,true));if(lic!=null){l.addView(txt(lic.optString("plan")+" · Valid through "+lic.optString("expires"),13,MUTED,false));l.addView(txt("Seats in use: "+lic.optInt("used")+" / "+lic.optInt("seats"),13,MUTED,false));}LinearLayout n=card();n.addView(txt("Native notifications",16,INK,true));n.addView(txt(d.optBoolean("pushConfigured")?"Background push relay is configured. Control sound and visibility under Android Settings → Notifications → Azenta.":"Notifications are available while Azenta is open. Background push setup needs administrator attention.",12,MUTED,false));addAction("Notification settings",()->{Intent settings=new Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE",getPackageName());startActivity(settings);});addAction("Check for app updates",()->checkUpdate());addAction("Sign out",()->post(fields("logout"),()->{getSharedPreferences("session",0).edit().clear().apply();currentData=null;showLogin(false);}));}
+    private void account(JSONObject d){JSONObject u=d.optJSONObject("user"),lic=d.optJSONObject("license");title("Settings","Account & license",u==null?"":u.optString("workspace"));LinearLayout c=card();c.addView(txt(u==null?"":u.optString("name"),17,INK,true));c.addView(txt((u==null?"":u.optString("email"))+" · "+(u==null?"":u.optString("role")),13,MUTED,false));LinearLayout l=card();l.addView(txt("Workspace plan",17,INK,true));if(lic!=null){l.addView(txt(lic.optString("plan")+" · Valid through "+lic.optString("expires"),13,MUTED,false));l.addView(txt("Seats in use: "+lic.optInt("used")+" / "+lic.optInt("seats"),13,MUTED,false));}LinearLayout n=card();n.addView(txt("Native notifications",16,INK,true));n.addView(txt(d.optBoolean("pushConfigured")?"Background push relay is configured. Control sound and visibility under Android Settings → Notifications → Azenta.":"Notifications are available while Azenta is open. Background push setup needs administrator attention.",12,MUTED,false));addAction("Notification settings",()->{Intent settings=new Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE",getPackageName());startActivity(settings);});addAction("Check for app updates",()->checkUpdate());addAction("Sign out", this::signOut);}
+
+    private void signOut() {
+        Map<String, String> request = fields("logout");
+        request.put("token", getSharedPreferences("inbox", 0).getString("token", ""));
+        post(request, () -> {
+            getSharedPreferences("session", 0).edit().clear().apply();
+            NativeAlerts.clearAccount(this);
+            latestActivity = -1;
+            unreadActivity = 0;
+            inboxBadge.setVisibility(View.GONE);
+            currentData = null;
+            open("home");
+        });
+    }
     private void checkUpdate() {
         io.execute(() -> {
             HttpURLConnection connection = null;
@@ -861,10 +1079,41 @@ public final class WorkspaceActivity extends Activity {
     private void download(String path,String name){DownloadManager.Request req=new DownloadManager.Request(Uri.parse(NativeAlerts.ORIGIN+path));String ck=cookie();if(ck!=null)req.addRequestHeader("Cookie",ck);req.setTitle(name).setDescription("Downloading from your Azenta workspace").setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,UUID.randomUUID()+"-"+name.replaceAll("[^A-Za-z0-9._ -]","_"));req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(req);}
     private void hideKeyboard(View v){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(),0);}
     private void toast(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
-    @Override protected void onResume(){super.onResume();resumed=true;NativeAlerts.refreshAsync(this);handler.removeCallbacks(pollInboxTask);handler.postDelayed(pollInboxTask,45000);if(currentView.equals("chat"))scheduleChatPoll();}
-    private void pollInbox(){if(!resumed)return;NativeAlerts.refreshAsync(this);handler.postDelayed(this::pollInbox,45000);}
+    private final NativeAlerts.Listener activityListener = (latest, unread) -> runOnUiThread(() -> {
+        if (!resumed || currentData == null || !currentData.has("user")) return;
+        boolean incoming = latestActivity >= 0 && latest != latestActivity;
+        boolean countChanged = unread >= 0 && unread != unreadActivity;
+        latestActivity = latest;
+        if (unread >= 0) {
+            unreadActivity = unread;
+            inboxBadge.setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
+            inboxBadge.setText(unread > 99 ? "99+" : Integer.toString(unread));
+            toolbarInbox.setContentDescription(unread > 0 ? "Open inbox, " + unread + " unread" : "Open inbox");
+        }
+        if (incoming && currentView.equals("chat")) fetchChatPage(false);
+        if ((incoming || countChanged) && currentView.equals("inbox") && currentData.has("unread")
+                && currentData.optInt("unread") != unread) fetch("inbox", false);
+    });
+    @Override protected void onResume(){
+        super.onResume();
+        resumed=true;
+        NativeAlerts.listener = activityListener;
+        pollInbox();
+        if(currentView.equals("chat"))fetchChatPage(false);
+    }
+    private void pollInbox(){
+        if (!resumed) return;
+        if (currentData != null && currentData.has("user")) NativeAlerts.refreshAsync(this);
+        handler.removeCallbacks(pollInboxTask);
+        handler.postDelayed(pollInboxTask,5000);
+    }
     private final Runnable pollInboxTask=this::pollInbox;
-    @Override protected void onPause(){resumed=false;handler.removeCallbacksAndMessages(null);super.onPause();}
+    @Override protected void onPause(){
+        resumed=false;
+        if (NativeAlerts.listener == activityListener) NativeAlerts.listener = null;
+        handler.removeCallbacksAndMessages(null);
+        super.onPause();
+    }
     @Override public void onBackPressed(){if(currentView.equals("task_discussion")){open(discussionReturnView);return;}if(currentView.equals("objective")){open("objectives");return;}if(!currentView.equals("home")){open("home");return;}super.onBackPressed();}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);io.shutdownNow();super.onDestroy();}
 }

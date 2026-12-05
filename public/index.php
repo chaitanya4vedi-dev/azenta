@@ -36,7 +36,7 @@ try {
         exit;
     }
     if ($p==='file' && $u) download($u,$id);
-    if ($p==='messages') { if (!$u) { http_response_code(401); exit; } chatMessages($u,$id,(int)($_GET['after']??0)); exit; }
+    if ($p==='messages') { if (!$u) { http_response_code(401); exit; } session_write_close(); chatMessages($u,$id,(int)($_GET['after']??0),0,isset($_GET['after'])); exit; }
     if ($u) navShell($u,$p);
     if (isset($_SESSION['notice'])) { echo '<p class="notice" role="status">'.h($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
     if (isset($_SESSION['secret'])) { $secret=$_SESSION['secret']; unset($_SESSION['secret']); echo '<section class="notice"><strong>Save this now</strong><p>'.h($secret).'</p></section>'; }
@@ -54,6 +54,11 @@ try {
     ob_clean(); $expected=$e instanceof InputError;
     http_response_code($expected?422:503);
     if (!$expected) error_log('Azenta request failure: '.get_class($e).' '.$e->getCode());
+    if (($_SERVER['HTTP_ACCEPT']??'')==='application/json' || in_array($p,['api','native'],true)) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['error'=>$expected?$e->getMessage():'The service could not complete this request. Try again.']);
+        exit;
+    }
     echo '<main class="errorpage">'; brand(); intro('Workspace',$expected?'Check your request':'Workspace temporarily unavailable',$expected?$e->getMessage():'The service could not complete this request. Try again or contact the administrator.');
     echo '<a href="/">Return to workspace</a></main>';
 }

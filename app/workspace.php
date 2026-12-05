@@ -7,7 +7,9 @@ function workspacePage(array $u,string $p): void {
             chatPage($u); break;
         case 'meetings':
             intro('Communication','Meetings','Workspace-wide agenda, meeting links and minutes. All times are UTC.');
-            drawer('Schedule meeting'); form('meeting'); input('Meeting title','title'); input('Start time (UTC)','starts','datetime-local'); input('Meeting link','url','url',false); area('Agenda','agenda'); endform('Schedule meeting'); echo '</details>';
+            if ($u['expires']>=gmdate('Y-m-d')) {
+                drawer('Schedule meeting'); form('meeting'); input('Meeting title','title'); input('Start time (UTC)','starts','datetime-local'); input('Meeting link','url','url',false); area('Agenda (optional)','agenda','',false); endform('Schedule meeting'); echo '</details>';
+            }
             $meetings=rows('SELECT m.*,u.name FROM meetings m JOIN users u ON u.id=m.host WHERE m.org=? ORDER BY starts DESC',[$u['org']]);
             $nativeCalling=$u['expires']>=gmdate('Y-m-d')&&conferenceConfig()!==null&&is_readable(dirname(__DIR__).'/public/conference-sdk.js');
             if (!$meetings) emptyBox('No meetings scheduled.');

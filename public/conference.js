@@ -6,104 +6,199 @@
     const mic = document.getElementById("call-mic");
     const camera = document.getElementById("call-camera");
     const leave = document.getElementById("call-leave");
+    const playAudio = document.getElementById("call-play-audio");
     const videos = document.getElementById("call-videos");
     const audio = document.getElementById("call-audio");
     const sdk = window.LivekitClient;
-    let room;
     const tiles = new Map();
+    const audioTracks = new Map();
+    let room;
+    let joining;
+    let online = false;
 
-    function setConnected(connected) {
-        join.disabled = connected;
-        mic.disabled = !connected;
-        camera.disabled = !connected;
-        leave.disabled = !connected;
+    function controls() {
+        join.hidden = Boolean(room || joining);
+        mic.disabled = !online || mic.dataset.busy === "true";
+        camera.disabled = !online || camera.dataset.busy === "true";
+        leave.disabled = !room && !joining;
+        playAudio.hidden = !online || room.canPlaybackAudio;
+        mic.textContent = room?.localParticipant.isMicrophoneEnabled ? "Mute" : "Unmute";
+        camera.textContent = room?.localParticipant.isCameraEnabled ? "Turn camera off" : "Turn camera on";
     }
 
-    function attach(track, participant) {
-        if (tiles.has(track)) return;
-        const media = track.attach();
-        if (track.kind === sdk.Track.Kind.Video) {
-            const tile = document.createElement("figure");
-            const caption = document.createElement("figcaption");
-            caption.textContent = participant.name || "Participant";
-            tile.append(media, caption);
-            videos.append(tile);
-            tiles.set(track, tile);
-        } else {
-            audio.append(media);
-            tiles.set(track, media);
+    function detach(track, media) {
+        track.detach(media);
+        media.remove();
+    }
+
+    function renderRoom(candidate) {
+        const local = candidate.localParticipant;
+        const participants = [local, ...candidate.remoteParticipants.values()];
+        const activeAudio = new Set();
+        for (const [participant, tile] of tiles) {
+            if (participants.includes(participant)) continue;
+            if (tile.track) detach(tile.track, tile.media);
+            tile.figure.remove();
+            tiles.delete(participant);
         }
-    }
 
-    function detach(track) {
-        track.detach();
-        tiles.get(track)?.remove();
-        tiles.delete(track);
+        for (const participant of participants) {
+            let tile = tiles.get(participant);
+            if (!tile) {
+                const figure = document.createElement("figure");
+                const placeholder = document.createElement("div");
+                const caption = document.createElement("figcaption");
+                placeholder.className = "call-placeholder";
+                figure.append(placeholder, caption);
+                videos.append(figure);
+                tile = { figure, placeholder, caption };
+                tiles.set(participant, tile);
+            }
+            const publication = participant.getTrackPublication(sdk.Track.Source.Camera);
+            const track = publication?.isMuted ? undefined : publication?.videoTrack;
+            if (tile.track !== track) {
+                if (tile.track) detach(tile.track, tile.media);
+                tile.track = track;
+                if (track) {
+                    const media = document.createElement("video");
+                    media.autoplay = true;
+                    media.playsInline = true;
+                    media.muted = true;
+                    if (participant === local) media.className = "call-self";
+                    tile.media = track.attach(media);
+                    tile.figure.prepend(tile.media);
+                }
+            }
+            tile.placeholder.hidden = Boolean(track);
+            tile.placeholder.textContent = participant.isCameraEnabled ? "Connecting video…" : "Camera off";
+            const name = participant === local ? "You" : participant.name || "Participant";
+            tile.caption.textContent = name + (participant.isMicrophoneEnabled ? " · Mic on" : " · Muted");
+
+            if (participant === local) continue;
+            const remoteAudio = participant.getTrackPublication(sdk.Track.Source.Microphone)?.audioTrack;
+            if (remoteAudio) {
+                activeAudio.add(remoteAudio);
+                if (!audioTracks.has(remoteAudio)) {
+                    const media = remoteAudio.attach();
+                    audio.append(media);
+                    audioTracks.set(remoteAudio, media);
+                }
+            }
+        }
+        for (const [track, media] of audioTracks) {
+            if (activeAudio.has(track)) continue;
+            detach(track, media);
+            audioTracks.delete(track);
+        }
+        controls();
+        status.textContent = participants.length === 1 ? "In call · Waiting for others" : "In call · " + participants.length + " participants";
     }
 
     function reset(message) {
+        joining?.abort();
+        joining = undefined;
+        const candidate = room;
         room = undefined;
-        for (const track of tiles.keys()) detach(track);
-        mic.textContent = "Unmute";
-        camera.textContent = "Start camera";
-        setConnected(false);
+        online = false;
+        for (const tile of tiles.values()) {
+            if (tile.track) detach(tile.track, tile.media);
+            tile.figure.remove();
+        }
+        tiles.clear();
+        for (const [track, media] of audioTracks) detach(track, media);
+        audioTracks.clear();
+        delete mic.dataset.busy;
+        delete camera.dataset.busy;
+        if (candidate) void candidate.disconnect().catch(() => {});
+        controls();
         status.textContent = message;
     }
 
     join.addEventListener("click", async () => {
-        join.disabled = true;
-        status.textContent = "Connecting…";
+        if (joining || room) return;
+        const attempt = new AbortController();
+        joining = attempt;
+        controls();
+        status.textContent = "Joining call…";
+        join.textContent = "Retry connection";
         let candidate;
         try {
+            if (!sdk) throw Error("Calling is unavailable. Reload and try again.");
             const response = await fetch("/", {
                 method: "POST",
+                headers: { Accept: "application/json" },
+                signal: attempt.signal,
                 body: new URLSearchParams({
                     action: "conference_token",
                     meeting: panel.dataset.meeting,
                     csrf: panel.dataset.csrf
                 })
             });
-            if (!response.ok || !sdk) throw new Error("Calling unavailable");
             const grant = await response.json();
+            if (joining !== attempt) return;
+            if (!response.ok) throw Error(grant.error || "Unable to join this meeting.");
             candidate = new sdk.Room();
             room = candidate;
-            candidate.on(sdk.RoomEvent.TrackSubscribed, (track, publication, participant) => attach(track, participant));
-            candidate.on(sdk.RoomEvent.TrackUnsubscribed, detach);
-            candidate.on(sdk.RoomEvent.Reconnecting, () => { status.textContent = "Reconnecting…"; });
-            candidate.on(sdk.RoomEvent.Reconnected, () => { status.textContent = "In call"; });
-            candidate.on(sdk.RoomEvent.Disconnected, () => { if (room === candidate) reset("Call ended."); });
+            const refresh = () => { if (room === candidate && online) renderRoom(candidate); };
+            for (const event of [
+                sdk.RoomEvent.ParticipantConnected, sdk.RoomEvent.ParticipantDisconnected,
+                sdk.RoomEvent.ParticipantNameChanged, sdk.RoomEvent.TrackSubscribed, sdk.RoomEvent.TrackUnsubscribed,
+                sdk.RoomEvent.TrackMuted, sdk.RoomEvent.TrackUnmuted, sdk.RoomEvent.LocalTrackPublished,
+                sdk.RoomEvent.LocalTrackUnpublished
+            ]) candidate.on(event, refresh);
+            candidate.on(sdk.RoomEvent.AudioPlaybackStatusChanged, () => { if (room === candidate) controls(); });
+            candidate.on(sdk.RoomEvent.Reconnecting, () => {
+                if (room !== candidate) return;
+                online = false;
+                status.textContent = "Reconnecting…";
+                controls();
+            });
+            candidate.on(sdk.RoomEvent.Reconnected, () => { if (room === candidate) { online = true; refresh(); } });
+            candidate.on(sdk.RoomEvent.Disconnected, () => {
+                if (room === candidate && !joining) reset("Connection lost. You can rejoin the call.");
+            });
             await candidate.connect(grant.serverUrl, grant.participantToken);
             if (room !== candidate) return;
-            setConnected(true);
-            status.textContent = "In call";
-        } catch {
-            if (candidate) await candidate.disconnect();
-            reset("Could not join the call. Try again.");
+            joining = undefined;
+            online = true;
+            refresh();
+        } catch (error) {
+            if (joining === attempt) reset(candidate ? "Could not connect to the call. Check your connection and retry." : error.message);
         }
     });
 
     async function toggle(button, kind) {
         const candidate = room;
-        if (!candidate) return;
-        button.disabled = true;
+        if (!candidate || !online) return;
+        button.dataset.busy = "true";
+        controls();
         try {
-            const participant = candidate.localParticipant;
-            if (kind === "mic") {
-                await participant.setMicrophoneEnabled(!participant.isMicrophoneEnabled);
-                if (room === candidate) button.textContent = participant.isMicrophoneEnabled ? "Mute" : "Unmute";
-            } else {
-                await participant.setCameraEnabled(!participant.isCameraEnabled);
-                if (room === candidate) button.textContent = participant.isCameraEnabled ? "Stop camera" : "Start camera";
-            }
+            const local = candidate.localParticipant;
+            if (kind === "mic") await local.setMicrophoneEnabled(!local.isMicrophoneEnabled);
+            else await local.setCameraEnabled(!local.isCameraEnabled);
+            if (room === candidate && online) renderRoom(candidate);
         } catch {
-            if (room === candidate) status.textContent = "Check your browser’s camera and microphone permissions.";
+            if (room === candidate) status.textContent = kind === "mic"
+                ? "Microphone unavailable. Check your browser permissions."
+                : "Camera unavailable. Check your browser permissions.";
         } finally {
-            if (room === candidate) button.disabled = false;
+            if (room === candidate) {
+                delete button.dataset.busy;
+                controls();
+            }
         }
     }
 
     mic.addEventListener("click", () => toggle(mic, "mic"));
     camera.addEventListener("click", () => toggle(camera, "camera"));
-    leave.addEventListener("click", () => room?.disconnect());
-    window.addEventListener("pagehide", () => room?.disconnect());
+    playAudio.addEventListener("click", async () => {
+        const candidate = room;
+        try {
+            await candidate?.startAudio();
+        } catch {
+            if (room === candidate) status.textContent = "The browser blocked audio. Try enabling it again.";
+        }
+    });
+    leave.addEventListener("click", () => { join.textContent = "Join call"; reset("You left the call."); });
+    window.addEventListener("pagehide", () => reset("You left the call."));
 })();

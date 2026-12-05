@@ -3,7 +3,11 @@ declare(strict_types=1);
 function action(): never {
     if (!hash_equals($_SESSION['csrf'],(string)($_POST['csrf']??''))) fail('This form expired. Reload and try again.');
     $op=field('action',30);
-    if ($op==='logout') { $_SESSION=[]; session_destroy(); jump(); }
+    if ($op==='logout') {
+        $token=field('token',2048,true);
+        if ($token!=='' && ($user=me())) query('DELETE FROM devices WHERE token_hash=? AND user_id=?',[hash('sha256',$token),$user['id']]);
+        $_SESSION=[]; session_destroy(); jump();
+    }
     if (in_array($op,['register','join','login','recover'],true)) {
         throttle($op);
         $email=emailField();
@@ -41,8 +45,8 @@ function action(): never {
         signedIn($id); $_SESSION['secret']='Save your private account recovery code: '.$code; jump();
     }
     $u=me(); allow((bool)$u);
-    if (in_array($op,['message','task','status','objective','meeting','device'],true)) {
-        register_shutdown_function('dispatchAfterResponse');
+    if (in_array($op,['task','edit_task','status','objective','meeting','device'],true)) {
+        register_shutdown_function('dispatchAfterResponse',(int)$u['org'],$op==='device'?(int)$u['id']:0);
     }
     if ($op==='password') {
         throttle('password');
@@ -103,10 +107,19 @@ function action(): never {
     if ($op==='message') {
         $recipient=number('recipient',0); validatePeer($u,$recipient);
         $nonce=field('nonce',32); if (!preg_match('/^[a-f0-9]{32}$/D',$nonce)) fail('Reload the conversation and try again.');
+        $body=field('body',4000);
         try {
-            query('INSERT INTO messages(org,author,recipient,nonce,body,created) VALUES(?,?,?,?,?,?)',[$u['org'],$u['id'],$recipient?:null,$nonce,field('body',4000),gmdate('Y-m-d H:i:s')]);
-            signalChat($u,$recipient);
-        } catch(PDOException $e) { if ($e->getCode()!=='23000'||!one('SELECT id FROM messages WHERE author=? AND nonce=?',[$u['id'],$nonce])) throw $e; }
+            txn(function() use($u,$recipient,$nonce,$body) {
+                // Commit message IDs in order within each workspace so incremental readers cannot skip a late commit.
+                one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$u['org']]);
+                query('INSERT INTO messages(org,author,recipient,nonce,body,created) VALUES(?,?,?,?,?,?)',[$u['org'],$u['id'],$recipient?:null,$nonce,$body,gmdate('Y-m-d H:i:s')]);
+            });
+            register_shutdown_function('dispatchAfterResponse',(int)$u['org'],$recipient,$u);
+        } catch(PDOException $e) {
+            $saved=$e->getCode()==='23000'?one('SELECT recipient,body FROM messages WHERE author=? AND nonce=?',[$u['id'],$nonce]):null;
+            if (!$saved) throw $e;
+            if ((int)$saved['recipient']!==$recipient || $saved['body']!==$body) fail('This send was already used for another message. Try again.');
+        }
         if (($_SERVER['HTTP_ACCEPT']??'')==='application/json') { header('Content-Type: application/json'); echo json_encode(['nonce'=>bin2hex(random_bytes(16))]); exit; }
         jump('chat',$recipient);
     }
@@ -114,8 +127,8 @@ function action(): never {
         $url=field('url',500,true);
         if ($url && (!filter_var($url,FILTER_VALIDATE_URL)||parse_url($url,PHP_URL_SCHEME)!=='https')) fail('Use an HTTPS meeting link.');
         $start=field('starts',16); $date=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$start);
-        if (!$date || $date->format('Y-m-d\TH:i')!==$start) fail('Enter a valid meeting time.');
-        query("INSERT INTO meetings(org,title,starts,url,agenda,minutes,host) VALUES(?,?,?,?,?,'',?)",[$u['org'],field('title'),$date->format('Y-m-d H:i:s'),$url,field('agenda',4000),$u['id']]); jump('meetings');
+        if (!$date || $date->format('Y-m-d\TH:i')!==$start || (int)substr($start,0,4)<1000) fail('Enter a valid meeting time.');
+        query("INSERT INTO meetings(org,title,starts,url,agenda,minutes,host) VALUES(?,?,?,?,?,'',?)",[$u['org'],field('title'),$date->format('Y-m-d H:i:s'),$url,field('agenda',4000,true),$u['id']]); jump('meetings');
     }
     if ($op==='minutes') {
         $m=one('SELECT * FROM meetings WHERE org=? AND id=?',[$u['org'],number('meeting')]); allow($m && manages($u,(int)$m['host']));

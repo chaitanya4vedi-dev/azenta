@@ -96,6 +96,7 @@ employee.request("/?p=platform", expected=422)
 nonce = uuid4().hex
 for _ in range(2):
     admin.post("/?p=chat", "message", nonce=nonce, recipient=member, body="Private renewal details")
+admin.post("/?p=chat", "message", expected=422, nonce=nonce, recipient=0, body="Different conversation")
 dm = employee.request("/?p=messages&id=" + str(leader))
 assert dm.count("Private renewal details") == 1
 assert "Private renewal details" not in employee.request("/?p=messages")
@@ -126,16 +127,39 @@ assert [row["body"] for row in new_messages] == ["Follow-up"]
 previous = json.loads(employee.request(direct_path + "&before=" + str(new_messages[0]["id"])))["messages"]
 assert [row["id"] for row in previous] == [first_message["id"]]
 outside.request(direct_path, expected=422)
+
+# A recipient who had an empty conversation must catch up from zero rather than get only the newest page.
+csrf = native(admin)["csrf"]
+for index in range(63):
+    admin.request("/", dict(action="message", csrf=csrf, nonce=uuid4().hex, recipient=0, body=f"Workspace message {index}"))
+delta_path = "/?p=api&view=chat&delta=1&after="
+first_batch = json.loads(employee.request(delta_path + "0"))
+assert first_batch["hasMore"] and len(first_batch["messages"]) == 60
+assert first_batch["messages"][0]["body"] == "Workspace message 0"
+assert "directory" not in first_batch
+last_batch = json.loads(employee.request(delta_path + str(first_batch["messages"][-1]["id"])))
+assert not last_batch["hasMore"]
+assert [row["body"] for row in last_batch["messages"]] == [f"Workspace message {i}" for i in range(60, 63)]
+outside.request(direct_path + "&delta=1&after=0", expected=422)
+Browser().request(delta_path + "0", expected=401)
+
 unread = json.loads(employee.request("/?p=api&view=inbox&unread=1"))
 assert unread["unread"] > 0 and all(row["read_at"] is None for row in unread["items"])
+feed_path = "/?p=native&user=" + str(member)
+first_alerts = json.loads(employee.request(feed_path))
+assert first_alerts["unread"] == unread["unread"] and len(first_alerts["events"]) == 50
+remaining_alerts = json.loads(employee.request(feed_path + "&after=" + str(first_alerts["events"][-1]["id"])))
+assert remaining_alerts["events"][-1]["id"] == first_alerts["latest"]
+assert json.loads(outside.request(feed_path))["events"] == []
 employee.post("/?p=activity", "read_all_alerts")
 assert json.loads(employee.request("/?p=api&view=inbox&unread=1"))["items"] == []
 native_inbox = json.loads(employee.request("/?p=api&view=inbox"))
 assert all(row["read_at"] is not None for row in native_inbox["items"])
 admin.post("/?p=meetings", "meeting", title="Renewal review", starts="2027-03-01T13:30",
-           url="https://example.org/meeting", agenda="Review remaining renewals")
+           url="https://example.org/meeting")
 assert "Renewal review" in employee.request("/?p=meetings")
 assert "Renewal review" not in outside.request("/?p=meetings")
+assert json.loads(employee.request(feed_path))["unread"] == 1
 meeting = re.search(r'name="meeting" value="(\d+)"', employee.request("/?p=meetings"))[1]
 outside.post("/", "conference_token", expected=422, meeting=meeting)
 employee.post("/", "conference_token", expected=422, meeting=meeting)
