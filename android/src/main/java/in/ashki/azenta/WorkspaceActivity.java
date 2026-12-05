@@ -48,9 +48,7 @@ public final class WorkspaceActivity extends Activity {
         getWindow().setStatusBarColor(FOREST);getWindow().setNavigationBarColor(WHITE);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         buildFrame();
         try{NativeAlerts.schedule(this);}catch(RuntimeException ex){android.util.Log.w("Azenta","Notification scheduler unavailable",ex);}
-        String destination=getIntent().getStringExtra("destination");
-        if(destination!=null&&destination.contains("p=objective")){currentView="objective";objectiveId=Uri.parse(destination).getQueryParameter("id")==null?0:Integer.parseInt(Uri.parse(destination).getQueryParameter("id"));}
-        else if(destination!=null&&destination.contains("p=chat"))currentView="chat";
+        currentView = destinationView(getIntent().getStringExtra("destination"));
         fetch(currentView,false);
     }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -181,7 +179,33 @@ public final class WorkspaceActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==41&&result==RESULT_OK&&data!=null&&data.getData()!=null&&uploadFields!=null){uploadUri=data.getData();sendUpload(uploadUri,uploadFields);}}
     private void inbox(JSONObject d){title("Your updates","Activity","Assignments, messages, and meeting alerts from your team.");addAction("Mark all as read",()->post(fields("read_all_alerts"),null));JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"You’re all caught up.");return;}for(int i=0;i<items.length();i++)alertRow(card(),items.optJSONObject(i));}
     private void alertRow(LinearLayout parent,JSONObject a){LinearLayout c=inlineCard(parent);LinearLayout r=row();View dot=new View(this);dot.setBackground(bg(a.isNull("read_at")?GREEN:0xffbfcac5,8));r.addView(dot,lp(8,8));TextView name=txt(a.optString("kind"),14,INK,true);LinearLayout.LayoutParams p=lp(0,-2);p.weight=1;p.leftMargin=dp(10);r.addView(name,p);c.addView(r);c.addView(txt(a.optString("created")+" UTC",11,MUTED,false));c.setOnClickListener(v->{Map<String,String>f=fields("read_alert");f.put("alert",a.optString("id"));post(f,()->openDestination(a.optString("destination")));});}
-    private void openDestination(String dest){if(dest.contains("p=objective")){Uri u=Uri.parse(dest);objectiveId=Integer.parseInt(u.getQueryParameter("id"));open("objective");}else if(dest.contains("p=chat")){open("chat");}else if(dest.contains("p=meetings")){open("meetings");}else open("home");}
+    private void openDestination(String destination) {
+        open(destinationView(destination));
+    }
+
+    private String destinationView(String destination) {
+        if (destination == null || !destination.startsWith("/?")) return "home";
+        Uri uri = Uri.parse(destination);
+        String page = uri.getQueryParameter("p");
+        int id = 0;
+        String rawId = uri.getQueryParameter("id");
+        if (rawId != null) {
+            try {
+                id = Math.max(0, Integer.parseInt(rawId));
+            } catch (NumberFormatException ignored) {
+                return "home";
+            }
+        }
+        if ("chat".equals(page)) {
+            chatPeer = id;
+            return "chat";
+        }
+        if ("objective".equals(page) && id > 0) {
+            objectiveId = id;
+            return "objective";
+        }
+        return "meetings".equals(page) ? "meetings" : "home";
+    }
     private void chat(JSONObject d){title("Team communication",chatPeer==0?"Workspace chat":d.optString("peerName"),chatPeer==0?"A shared conversation for your workspace.":"Private messages with your colleague.");LinearLayout selector=row();Spinner people=new Spinner(this);JSONArray directory=d.optJSONArray("directory");List<String> labels=new ArrayList<>();List<Integer> ids=new ArrayList<>();labels.add("Workspace");ids.add(0);for(int i=0;directory!=null&&i<directory.length();i++){JSONObject p=directory.optJSONObject(i);labels.add(p.optString("name"));ids.add(p.optInt("id"));}ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels);people.setAdapter(adapter);int selected=Math.max(0,ids.indexOf(chatPeer));people.setSelection(selected);selector.addView(people,new LinearLayout.LayoutParams(0,dp(48),1));people.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){boolean initial=true;public void onNothingSelected(AdapterView<?>p){}public void onItemSelected(AdapterView<?>p,View v,int pos,long id){if(initial){initial=false;return;}chatPeer=ids.get(pos);fetch("chat",false);}});body.addView(selector);LinearLayout messages=card();messages.setBackground(bg(0xffeaf2ee,3));JSONArray rows=d.optJSONArray("messages");for(int i=0;rows!=null&&i<rows.length();i++){JSONObject m=rows.optJSONObject(i);LinearLayout bubble=col();bubble.setPadding(dp(12),dp(9),dp(12),dp(9));bubble.setBackground(bg(m.optInt("author")==user().optInt("id")?0xffd5ebe0:WHITE,3));LinearLayout.LayoutParams bp=lp(-1,-2);bp.bottomMargin=dp(7);messages.addView(bubble,bp);bubble.addView(txt(m.optString("author_name"),11,GREEN,true));bubble.addView(txt(m.optString("body"),14,INK,false));bubble.addView(txt(m.optString("created"),10,MUTED,false));}if(rows==null||rows.length()==0)empty(messages,"Start the conversation with a clear update or question.");
         LinearLayout composer=card();chatInput=new EditText(this);chatInput.setHint("Write a message…");chatInput.setMinLines(2);chatInput.setMaxLines(5);chatInput.setTextSize(14);chatInput.setBackground(bg(WHITE,2));composer.addView(chatInput,lp(-1,-2));Button send=action("Send message",()->{String text=chatInput.getText().toString().trim();if(text.isEmpty())return;Map<String,String>f=fields("message");f.put("recipient",String.valueOf(chatPeer));f.put("nonce",UUID.randomUUID().toString().replace("-",""));f.put("body",text);post(f,()->fetch("chat",false));hideKeyboard(chatInput);});LinearLayout.LayoutParams sp=lp(-2,44);sp.topMargin=dp(7);composer.addView(send,sp);
     }
