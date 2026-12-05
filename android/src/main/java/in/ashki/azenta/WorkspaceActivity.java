@@ -926,15 +926,11 @@ public final class WorkspaceActivity extends Activity {
         pickDate.setAllCaps(false);
         pickDate.setText(date[0].format(dateLabel));
         pickDate.setContentDescription("Meeting date, " + pickDate.getText());
-        pickDate.setOnClickListener(view -> {
-            DatePickerDialog picker = new DatePickerDialog(this, (dialog, year, month, day) -> {
-                date[0] = LocalDate.of(year, month + 1, day);
-                pickDate.setText(date[0].format(dateLabel));
-                pickDate.setContentDescription("Meeting date, " + pickDate.getText());
-            }, date[0].getYear(), date[0].getMonthValue() - 1, date[0].getDayOfMonth());
-            picker.getDatePicker().setMinDate(System.currentTimeMillis());
-            picker.show();
-        });
+        pickDate.setOnClickListener(view -> new DatePickerDialog(this, (dialog, year, month, day) -> {
+            date[0] = LocalDate.of(year, month + 1, day);
+            pickDate.setText(date[0].format(dateLabel));
+            pickDate.setContentDescription("Meeting date, " + pickDate.getText());
+        }, date[0].getYear(), date[0].getMonthValue() - 1, date[0].getDayOfMonth()).show());
         pickers.addView(pickDate, new LinearLayout.LayoutParams(0, -2, 1));
         Button pickTime = new Button(this);
         pickTime.setAllCaps(false);
@@ -970,10 +966,6 @@ public final class WorkspaceActivity extends Activity {
                 return;
             }
             ZonedDateTime starts = selected.atZone(zone);
-            if (starts.toInstant().isBefore(Instant.now())) {
-                error.setText("Choose a start time in the future.");
-                return;
-            }
             Map<String, String> request = fields("meeting");
             request.put("title", name.getText().toString());
             request.put("starts", starts.withZoneSameInstant(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm", Locale.ROOT)));

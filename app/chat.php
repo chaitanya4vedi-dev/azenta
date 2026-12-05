@@ -12,7 +12,9 @@ function chatChannel(array $u,int $peer): string {
 function realtime(): array {
     $path=dirname(__DIR__).'/config.php'; $cfg=is_file($path)?require $path:[];
     $r=$cfg['realtime']??[];
-    foreach(['key','cluster','secret','app_id'] as $k) if (empty($r[$k]) || !preg_match('/^[a-zA-Z0-9_-]+$/D',$r[$k])) return [];
+    foreach(['key','cluster','secret','app_id'] as $k) {
+        if (!is_string($r[$k]??null) || !preg_match('/^[a-zA-Z0-9_-]+$/D',$r[$k])) return [];
+    }
     return $r;
 }
 function signalChat(array $u,int $peer): void {

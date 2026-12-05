@@ -66,7 +66,10 @@ function dispatchAfterResponse(int $org,int $user=0,?array $sender=null): void {
     session_write_close();
     if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
     elseif (function_exists('litespeed_finish_request')) litespeed_finish_request();
-    if ($sender) signalChat($sender,$user);
+    if ($sender) {
+        try { signalChat($sender,$user); }
+        catch (Throwable $error) { error_log('Azenta realtime signal unavailable: '.get_class($error)); }
+    }
     try { dispatchPendingPush($org,$user); }
     catch (Throwable $error) { error_log('Azenta push delivery deferred: '.get_class($error)); }
 }
