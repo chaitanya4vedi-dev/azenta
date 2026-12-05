@@ -54,6 +54,7 @@ function navShell(array $u,string $p): void {
     echo '</nav><div class="identity"><strong>'.h($u['name']).'</strong><small>'.h($u['role']).'</small>'; form('logout'); endform('Sign out'); echo '</div></aside><nav class="thumbnav" aria-label="Quick navigation">';
     foreach (['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','team'=>'People','activity'=>'Activity'] as $key=>$label) echo '<a '.(($p===$key||($key==='objectives'&&$p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$items[$key][1].'</span>'.$label.'</a>';
     echo '</nav><main class="content">';
+    androidDownload();
 }
 function goalList(array $goals): void {
     if (!$goals) { emptyBox('No objectives yet. Create one to set an owner, deadline and measurable target.'); return; }

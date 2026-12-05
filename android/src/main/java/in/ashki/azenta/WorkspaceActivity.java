@@ -30,7 +30,11 @@ public final class WorkspaceActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        NativeAlerts.schedule(this);
+        try {
+            NativeAlerts.schedule(this);
+        } catch (IllegalStateException | SecurityException e) {
+            android.util.Log.w("Azenta", "Background notification scheduling unavailable", e);
+        }
         if (Build.VERSION.SDK_INT >= 33 && !getPreferences(0).getBoolean("asked",false)) {
             getPreferences(0).edit().putBoolean("asked",true).apply();
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},9);
