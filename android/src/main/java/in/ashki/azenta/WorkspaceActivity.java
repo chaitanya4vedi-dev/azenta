@@ -49,7 +49,6 @@ public final class WorkspaceActivity extends Activity {
         }
         String dest=getIntent().getStringExtra("destination");
         load(state!=null?state.getString("page","/"):dest!=null&&dest.startsWith("/?p=")?dest:"/",null,null,false);
-        if(!getPackageName().endsWith(".debug")) Updates.check(this);
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;}

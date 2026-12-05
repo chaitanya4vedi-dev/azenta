@@ -1,6 +1,6 @@
 # Azenta
 
-Azenta is a PHP and MySQL work management application with a signed Android client. Both clients use the same HTTPS application, accounts, authorization checks, files and database. Manrope is bundled from a single licensed font source for web screens and native Android controls. The Android client parses server-rendered workspace forms and records, then constructs Android views for navigation, text, lists, progress, input and actions. It uses native HTTP, private session storage, document selection, notification channels and APK updates.
+Azenta is a PHP and MySQL work management application with a signed Android client. Both clients use the same HTTPS application, accounts, authorization checks, files and database. Manrope is bundled from a single licensed font source for web screens and native Android controls. The Android client parses server-rendered workspace forms and records, then constructs Android views for navigation, text, lists, progress, input and actions. It uses native HTTP, private session storage, document selection and notification channels.
 
 ## Visibility
 
@@ -46,11 +46,11 @@ Native notifications cover assigned objectives, tasks, workspace chat, direct me
 
 To enable Firebase, register the package `in.ashki.azenta`. Provide a Firebase Android resource XML with `google_app_id`, `google_api_key`, `gcm_defaultSenderId` and `project_id` from that project. Supply it as `android/firebase-config.xml` for a local build or as base64 in the repository secret `AZENTA_FIREBASE_XML_B64`. Use a restricted Android API key for the package and signing certificate. Enable the FCM HTTP v1 API, store the server service-account JSON outside the web root, and reference it in the private config. Schedule `php ~/azenta/current/bin/push.php` every minute. The worker sends a wake-up signal and retains pending delivery work on transient errors. Delivery latency depends on the scheduler, network and Android power management.
 
-## Android OTA releases
+## Android releases
 
 Use Java 17, Android SDK 35 and Gradle 8.9. `gradle -p android assembleDebug` builds a separate test package. Production builds use the long-lived Azenta signing key. Supply `AZENTA_KEYSTORE_B64` and `AZENTA_STORE_PASSWORD` as GitHub repository secrets. The keystore alias is `azenta`. Keep a recoverable private backup of the key and password. Never commit these files.
 
-The workflow increments the version code, publishes a signed APK and its SHA-256 manifest under `/android/`. On launch, the release client checks for a newer version, verifies the digest, package name, version code and signing certificate, and opens the Android installer. The device owner approves installation. Changes to server-rendered screens are available on the next navigation or reload. Release counters must always exceed every previously distributed code, including after moving the workflow to another repository.
+The workflow increments the version code, publishes a signed APK and its SHA-256 manifest under `/android/`. The Android client leaves installation and updates to the distribution channel. Use the signed Android App Bundle for Google Play testing and review. Changes to server-rendered screens are available on the next navigation or reload. Release counters must always exceed every previously distributed code, including after moving the workflow to another repository.
 
 ## Verification
 
