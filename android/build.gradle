@@ -4,6 +4,7 @@ plugins {
 android {
     namespace 'in.ashki.azenta'
     compileSdk 35
+    sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/typography/res'))
     signingConfigs {
         production {
             if (System.getenv('AZENTA_KEYSTORE')) {
@@ -32,6 +33,13 @@ android {
     }
 }
 
+
+def typeTask = tasks.register('prepareTypography', Copy) {
+    from '../public/fonts/Manrope.ttf'
+    into layout.buildDirectory.dir('generated/typography/res/font')
+    rename { 'manrope.ttf' }
+}
+tasks.named('preBuild').configure { dependsOn typeTask }
 
 if (file('firebase-config.xml').exists()) {
     dependencies { implementation 'com.google.firebase:firebase-messaging:24.1.2' }

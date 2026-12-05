@@ -1,0 +1,14 @@
+<resources>
+    <style name="AzentaTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">@font/manrope</item>
+        <item name="android:colorAccent">#14645c</item>
+        <item name="android:statusBarColor">#153833</item>
+        <item name="android:navigationBarColor">#153833</item>
+        <item name="android:alertDialogTheme">@style/AzentaDialog</item>
+        <item name="android:windowBackground">#edf2f0</item>
+    </style>
+    <style name="AzentaDialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:fontFamily">@font/manrope</item>
+        <item name="android:colorAccent">#14645c</item>
+    </style>
+</resources>
