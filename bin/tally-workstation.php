@@ -12,6 +12,10 @@ if (!extension_loaded('simplexml') || !extension_loaded('dom')) {
     fwrite(STDERR,"Enable the PHP SimpleXML and DOM extensions before running this connector.\n");
     exit(1);
 }
+if (!$preview && !in_array('https',stream_get_wrappers(),true)) {
+    fwrite(STDERR,"Enable the PHP OpenSSL extension for HTTPS synchronization.\n");
+    exit(1);
+}
 try {
     $config=require $configPath;
     if (!is_array($config) || !is_string($config['company']??null) || trim($config['company'])==='') {

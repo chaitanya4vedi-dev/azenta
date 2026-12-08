@@ -144,6 +144,8 @@ function tallyWorkstationCompanyIsLoaded(array $config): bool {
     foreach ($xml->xpath('//COMPANY')?:[] as $company) {
         $name=trim((string)$company['NAME']);
         if ($name==='' && isset($company->NAME)) $name=trim((string)$company->NAME);
+        if ($name==='') $name=trim((string)($company->xpath('./NAME.LIST/NAME')[0]??''));
+        if ($name==='') $name=trim((string)$company);
         if ($name===$expected) return true;
     }
     return false;
