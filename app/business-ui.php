@@ -362,7 +362,7 @@ function companySettingsPage(array $u): void {
     input('Legal company name','company_name');
     endform('Create company'); echo '</details>';
     panel('TallyPrime workstation connection');
-    echo '<p>Connect the computer where TallyPrime runs. Open the matching Tally company, enable its local HTTP interface, and keep the port private to that computer.</p>';
+    echo '<p>Run the connector on the Windows PC or hosted Windows server where TallyPrime is running. Open the matching company in TallyPrime and enable its local HTTP interface. The connector sends records to Azenta over HTTPS.</p>';
     echo '<dl><dt>Azenta workspace ID</dt><dd>'.(int)$u['org'].'</dd><dt>Azenta company ID</dt><dd>'.$company.'</dd><dt>Company</dt><dd>'.h($profile['name']).'</dd></dl>';
     $setup=$_SESSION['tally_setup']??null;
     if ($setup && (int)$setup['company']===$company) {
@@ -393,7 +393,7 @@ function businessImportsPage(array $u): void {
     businessRefreshMarker('imports',0,businessWorkspaceRevision((int)$u['org']));
     panel('Import from Tally, Odoo or Zoho Books');
     echo '<div class="import-guides"><details><summary>Export from TallyPrime</summary><ol><li>Open the correct Tally company.</li><li>Use <strong>Go To</strong> and open <strong>Bills Receivable</strong> or <strong>Bills Payable</strong>. Choose the bill-wise report with party, bill reference, due date and pending amount.</li><li>Use <strong>Alt+E → Current</strong> and export as Excel or XML. Import each report separately and select its direction below.</li><li>Export Ledger masters and Stock Items separately for contacts and product details. Import these first when possible.</li></ol><p><a href="/?p=companies&amp;company='.$company.'">Set up recurring Tally workstation sync</a></p></details><details><summary>Export from Odoo</summary><p>Open Accounting → Customers → Invoices or Vendors → Bills. Select the target company and export the identifier, partner, currency, invoice total, amount due and due date. Export Contacts and Products from their list views with the same source identifiers.</p></details><details><summary>Export from Zoho Books</summary><p>Open the right Zoho organisation. Use the export menu in Sales → Invoices, Purchases → Bills, Customers, Vendors or Items. Include the record ID, party, currency, total, balance and due date for invoices.</p></details></div>';
-    echo '<p>Upload an Excel (.xlsx), CSV, or Tally XML export to the selected company. Review the sample rows and column mapping before committing.</p><p><a href="/?p=import_template" download>Download the Excel-ready CSV template</a></p>';
+    echo '<p>Upload an Excel (.xlsx), CSV, or Tally XML export to the selected company. Review the sample rows and column mapping before committing.</p><p><a href="/?p=import_template" download>Download the Excel-ready CSV template</a> · <a href="/?p=companies&amp;company='.$company.'">Connect TallyPrime for recurring imports</a></p>';
     if (businessWritable($u)) {
         form('business_import',['company_id'=>$company],true);
         selectBox('Source system','source',BUSINESS_SOURCES);

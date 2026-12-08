@@ -29,6 +29,7 @@ import java.time.format.FormatStyle;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 public final class WorkspaceActivity extends Activity {
     private static final int INK=0xff152d33, MUTED=0xff425d63, GREEN=0xff09685d, FOREST=0xff102e34,
@@ -38,7 +39,7 @@ public final class WorkspaceActivity extends Activity {
     private boolean resumed;
     private Typeface manrope;
     private String currentView="home", authMode="login";
-    private int objectiveId, chatPeer, discussionTaskId;
+    private int objectiveId, chatPeer, discussionTaskId, meetingFocusId;
     private String discussionReturnView;
     private String taskFilter="Open";
     private boolean unreadOnly;
@@ -57,7 +58,7 @@ public final class WorkspaceActivity extends Activity {
     private boolean keyboardVisible;
     private ScrollView scroll;
     private TextView toolbarTitle;
-    private LinearLayout chatComposer, chatMessages;
+    private LinearLayout chatHeader, chatComposer, chatMessages;
     private Button earlierMessages;
     private final Map<Integer, String> chatDrafts = new HashMap<>();
     private final Map<Integer, PendingMessage> pendingMessages = new HashMap<>();
@@ -160,6 +161,11 @@ public final class WorkspaceActivity extends Activity {
         menuParams.setMarginStart(dp(8));
         toolbar.addView(WorkspaceIcon.toolbarButton(this, "menu", "More options", this::openMore), menuParams);
 
+        chatHeader = col();
+        chatHeader.setBackgroundColor(CANVAS);
+        chatHeader.setPadding(dp(18), dp(15), dp(18), 0);
+        chatHeader.setVisibility(View.GONE);
+        root.addView(chatHeader, lp(-1, -2));
         scroll = new ScrollView(this);
         scroll.setBackgroundColor(CANVAS);
         scroll.setFillViewport(true);
@@ -170,6 +176,8 @@ public final class WorkspaceActivity extends Activity {
         body.setPadding(dp(18), dp(20), dp(18), dp(26));
         scroll.addView(body);
         chatComposer = col();
+        chatComposer.setBackgroundColor(CANVAS);
+        chatComposer.setPadding(dp(10), 0, dp(10), 0);
         chatComposer.setVisibility(View.GONE);
         root.addView(chatComposer, lp(-1, -2));
         bottomRegion = new FrameLayout(this);
@@ -211,7 +219,7 @@ public final class WorkspaceActivity extends Activity {
         return new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(ripple), bg(fill, 6), bg(WHITE, 6));
     }
-    private TextView txt(String value,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);applyTypography(t, bold ? 700 : 450);t.setLineSpacing(dp(2),1f);return t;}
+    private TextView txt(String value,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);applyTypography(t, bold ? 700 : 500);t.setLineSpacing(dp(2),1f);return t;}
     private void applyTypography(TextView view, int weight) {
         view.setTypeface(manrope);
         if (!view.setFontVariationSettings("'wght' " + weight)) {
@@ -237,10 +245,29 @@ public final class WorkspaceActivity extends Activity {
         return button;
     }
     private void addAction(String text,Runnable callback){LinearLayout.LayoutParams p=lp(-2,-2);p.bottomMargin=dp(8);body.addView(action(text,callback),p);}
-    private void chipRow(String[] names,String selected,java.util.function.Consumer<String> choose){
-        HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);LinearLayout items=row();
-        for(String name:names){TextView c=txt(name,12,name.equals(selected)?WHITE:GREEN,true);c.setGravity(Gravity.CENTER);c.setPadding(dp(13),dp(9),dp(13),dp(9));c.setBackground(bg(name.equals(selected)?GREEN:PALE,10));c.setMinHeight(dp(44));LinearLayout.LayoutParams p=lp(-2,-2);p.rightMargin=dp(7);items.addView(c,p);c.setOnClickListener(v->choose.accept(name));}
-        rail.addView(items);LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(12);body.addView(rail,p);
+    private void drawFilters(LinearLayout panel, String[] names, String selected, Consumer<String> choose) {
+        panel.removeAllViews();
+        int width = getResources().getConfiguration().screenWidthDp - 36;
+        int minWidth = (int) Math.ceil(85 * Math.max(1f, getResources().getConfiguration().fontScale));
+        int columns = Math.min(4, Math.max(1, (width + 6) / (minWidth + 6)));
+        for (int start = 0; start < names.length; start += columns) {
+            LinearLayout line = row();
+            line.setGravity(Gravity.TOP);
+            panel.addView(line, lp(-1, -2));
+            for (int i = start; i < Math.min(start + columns, names.length); i++) {
+                String name = names[i];
+                boolean active = name.equals(selected);
+                Button filter = action(name, () -> choose.accept(name));
+                filter.setTextColor(active ? WHITE : GREEN);
+                filter.setBackground(pressable(active ? GREEN : PALE, 0x240b4d47));
+                filter.setPadding(dp(5), dp(8), dp(5), dp(8));
+                filter.setSelected(active);
+                LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
+                cell.setMarginStart(i == start ? 0 : dp(6));
+                cell.bottomMargin = dp(6);
+                line.addView(filter, cell);
+            }
+        }
     }
     private void updateNavigationVisibility() {
         boolean signedIn = currentData != null && currentData.has("user");
@@ -356,41 +383,118 @@ public final class WorkspaceActivity extends Activity {
         tile.setOnClickListener(view -> { dialog.dismiss(); onClick.run(); });
     }
 
+    private TextView selector(LinearLayout parent, String label, String value, String icon, Runnable onClick) {
+        TextView caption = txt(label, 13, GREEN, true);
+        parent.addView(caption, lp(-1, -2));
+        LinearLayout tile = row();
+        tile.setMinimumHeight(dp(52));
+        tile.setPadding(dp(12), dp(7), dp(12), dp(7));
+        tile.setBackground(outline(WHITE));
+        tile.addView(new WorkspaceIcon(this, icon, GREEN), lp(19, 19));
+        TextView title = txt(value, 15, INK, true);
+        title.setPaddingRelative(dp(10), 0, dp(8), 0);
+        tile.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        WorkspaceIcon chevron = new WorkspaceIcon(this, "next", GREEN);
+        chevron.setRotation(90);
+        tile.addView(chevron, lp(15, 15));
+        tile.setId(View.generateViewId());
+        caption.setLabelFor(tile.getId());
+        tile.setFocusable(true);
+        tile.setOnClickListener(view -> onClick.run());
+        LinearLayout.LayoutParams layout = lp(-1, -2);
+        layout.topMargin = dp(4);
+        layout.bottomMargin = dp(12);
+        parent.addView(tile, layout);
+        return title;
+    }
+
+    private void showChoices(String title, List<String> labels, List<String> descriptions, int active, IntConsumer choose) {
+        LinearLayout panel = col();
+        panel.setPadding(dp(18), dp(14), dp(18), dp(12));
+        panel.setBackgroundColor(CANVAS);
+        LinearLayout heading = row();
+        TextView name = txt(title, 21, INK, true);
+        ViewCompat.setAccessibilityHeading(name, true);
+        heading.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(panel).create();
+        Button close = action("Close", dialog::dismiss);
+        close.setBackground(pressable(PALE, 0x200b4d47));
+        close.setTextColor(GREEN);
+        heading.addView(close, lp(-2, -2));
+        panel.addView(heading, lp(-1, -2));
+        ScrollView scroller = new ScrollView(this);
+        LinearLayout items = col();
+        items.setPadding(0, dp(6), 0, 0);
+        scroller.addView(items);
+        panel.addView(scroller, new LinearLayout.LayoutParams(-1, -2, 1));
+        for (int i = 0; i < labels.size(); i++) {
+            int index = i;
+            boolean selected = i == active;
+            String subtitle = descriptions == null ? null : descriptions.get(i);
+            menuRow(items, dialog, labels.get(i), subtitle, selected ? "tasks" : "next", () -> choose.accept(index));
+            View option = items.getChildAt(i);
+            option.setSelected(selected);
+            if (selected) option.setBackground(pressable(PALE, 0x200b4d47));
+        }
+        dialog.show();
+        Window window = dialog.getWindow();
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.setGravity(Gravity.BOTTOM);
+        int optionHeight = descriptions == null ? 56 : 64;
+        window.setLayout(-1, Math.min(dp(68 + labels.size() * optionHeight),
+                (int) (getResources().getDisplayMetrics().heightPixels * .77f)));
+    }
+
     private void openWorkspaceSearch() {
         LinearLayout panel = col();
         panel.setPadding(dp(20), dp(20), dp(20), dp(14));
         panel.setBackgroundColor(CANVAS);
-        panel.addView(txt("Search workspace", 24, INK, true));
-        Spinner companies = new Spinner(this);
-        companies.setContentDescription("Search company");
-        panel.addView(companies, lp(-1, 48));
-        EditText query = formField(panel, "Search", "Product, SKU, supplier or invoice", "", InputType.TYPE_CLASS_TEXT, 100);
-        TextView state = txt("Enter a name or reference.", 13, MUTED, false);
-        panel.addView(state);
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(panel).create();
+        LinearLayout heading = row();
+        TextView searchTitle = txt("Search workspace", 22, INK, true);
+        ViewCompat.setAccessibilityHeading(searchTitle, true);
+        heading.addView(searchTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        Button close = action("Close", dialog::dismiss);
+        close.setBackground(pressable(PALE, 0x200b4d47));
+        close.setTextColor(GREEN);
+        heading.addView(close, lp(-2, -2));
+        panel.addView(heading, lp(-1, -2));
+        LinearLayout scope = col();
+        panel.addView(scope, lp(-1, -2));
+        EditText query = formField(panel, "Search", "Name, SKU, task or message", "", InputType.TYPE_CLASS_TEXT, 100);
+        TextView state = txt("Search work, chat and business records.", 13, MUTED, false);
+        state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        panel.addView(state, lp(-1, -2));
         LinearLayout results = col();
+        results.setPadding(0, dp(8), 0, 0);
         ScrollView list = new ScrollView(this);
         list.addView(results);
         panel.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(panel).create();
         dialog.show();
+        dialog.getWindow().setBackgroundDrawable(outline(CANVAS));
+        dialog.getWindow().setGravity(Gravity.TOP);
         dialog.getWindow().setLayout(-1, (int)(getResources().getDisplayMetrics().heightPixels * .82f));
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
 
-        List<Integer> companyIds = new ArrayList<>();
+        List<Integer> companyIds = new ArrayList<>(Collections.singletonList(-1));
+        List<String> companyNames = new ArrayList<>(Collections.singletonList("All companies"));
+        int[] selection = {0};
+        boolean[] loaded = {false};
         int[] sequence = {0};
         Runnable search = () -> {
             final int ticket = ++sequence[0];
             final String term = query.getText().toString().trim();
-            final int position = companies.getSelectedItemPosition();
-            final int company = position >= 0 && position < companyIds.size() ? companyIds.get(position) : 0;
+            final int company = companyIds.get(selection[0]);
+            final String searchScope = company < 0 ? "scope=all" : "company=" + company;
+            if (!term.isEmpty()) state.setText("Searching…");
             handler.postDelayed(() -> {
                 if (!dialog.isShowing() || ticket != sequence[0]) return;
                 io.execute(() -> {
                     JSONObject data = null;
                     HttpURLConnection connection = null;
                     try {
-                        connection = NativeAlerts.open("/?p=business_lookup&company=" + company + "&q=" + enc(term), cookie());
+                        connection = NativeAlerts.open("/?p=business_lookup&" + searchScope + "&q=" + enc(term), cookie());
                         if (connection.getResponseCode() == 200) data = new JSONObject(NativeAlerts.read(connection.getInputStream()));
                     } catch (IOException | JSONException ignored) {
                     } finally {
@@ -401,20 +505,22 @@ public final class WorkspaceActivity extends Activity {
                         if (!dialog.isShowing() || ticket != sequence[0]) return;
                         results.removeAllViews();
                         if (response == null) { state.setText("Search is unavailable. Try again."); return; }
-                        if (companyIds.isEmpty()) {
+                        if (!loaded[0]) {
+                            loaded[0] = true;
                             JSONArray options = response.optJSONArray("companies");
-                            List<String> names = new ArrayList<>();
                             for (int i = 0; options != null && i < options.length(); i++) {
                                 JSONObject option = options.optJSONObject(i);
                                 if (option == null) continue;
                                 companyIds.add(option.optInt("company"));
-                                names.add(option.optString("name"));
+                                companyNames.add(option.optString("name"));
                             }
-                            companies.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
+                            scope.setVisibility(companyIds.size() > 2 ? View.VISIBLE : View.GONE);
                         }
                         JSONArray items = response.optJSONArray("items");
                         int count = items == null ? 0 : items.length();
-                        state.setText(term.isEmpty() ? "Enter a name or reference." : count == 0 ? "No matching records." : count + " matching records");
+                        state.setText(term.isEmpty() ? "Search work, chat and business records."
+                                : count == 0 ? "No matches. Try a name, reference, or shorter phrase."
+                                : count + (count == 1 ? " result" : " results"));
                         for (int i = 0; i < count; i++) {
                             JSONObject item = items.optJSONObject(i);
                             if (item == null) continue;
@@ -426,14 +532,20 @@ public final class WorkspaceActivity extends Activity {
                 });
             }, 250);
         };
+        TextView[] selectedCompany = new TextView[1];
+        selectedCompany[0] = selector(scope, "Company scope", "All companies", "home", () -> {
+            if (!loaded[0]) return;
+            showChoices("Search companies", companyNames, null, selection[0], index -> {
+                selection[0] = index;
+                selectedCompany[0].setText(companyNames.get(index));
+                search.run();
+            });
+        });
+        scope.setVisibility(View.GONE);
         query.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
             public void onTextChanged(CharSequence value, int start, int before, int count) { search.run(); }
             public void afterTextChanged(android.text.Editable value) {}
-        });
-        companies.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onNothingSelected(AdapterView<?> parent) {}
-            public void onItemSelected(AdapterView<?> parent, View view, int index, long id) { search.run(); }
         });
         search.run();
     }
@@ -441,7 +553,10 @@ public final class WorkspaceActivity extends Activity {
     private void open(String view) {
         if ("chat".equals(currentView) || "chat".equals(view)) {
             chatGeneration++;
-            chatComposer.setVisibility(View.GONE);
+            if (!"chat".equals(view)) {
+                chatComposer.setVisibility(View.GONE);
+                chatHeader.setVisibility(View.GONE);
+            }
         }
         currentView = view;
         updateNavigationVisibility();
@@ -453,9 +568,11 @@ public final class WorkspaceActivity extends Activity {
             case "objective" -> "&id=" + objectiveId;
             case "chat" -> "&peer=" + chatPeer;
             case "task_discussion" -> "&id=" + discussionTaskId;
+            case "meetings" -> "&id=" + meetingFocusId;
             case "inbox" -> (unreadOnly ? "&unread=1" : "") + "&category=" + enc(inboxCategory);
             default -> "";
         };
+        meetingFocusId = 0;
         io.execute(()->{try{HttpURLConnection c=NativeAlerts.open(query,cookie());int status=c.getResponseCode();captureSession(c);String payload=NativeAlerts.read(status>=400?c.getErrorStream():c.getInputStream());c.disconnect();JSONObject d=new JSONObject(payload);
             runOnUiThread(()->{if(ticket!=requestId||isFinishing())return;if(status==401){currentData=d;showLogin(false);drawBottom();}else if(status!=200){toast("Azenta could not load this screen. Use Refresh in the menu to retry.");}else{currentView=view;currentData=d;drawBottom();render(view,d);askForNotifications();NativeAlerts.refreshAsync(this);if(view.equals("chat"))scheduleChatPoll();}});
         }catch(Exception e){runOnUiThread(()->{if(ticket==requestId){if(currentData==null)showLogin(true);else toast("Connection problem. Pull down to retry.");}});}});
@@ -524,6 +641,7 @@ public final class WorkspaceActivity extends Activity {
     private EditText edit(String hint,int type){EditText e=new EditText(this);e.setHint(hint);e.setTextSize(15);e.setTextColor(INK);e.setHintTextColor(MUTED);applyTypography(e, 500);e.setPadding(dp(14),dp(11),dp(14),dp(11));e.setMinHeight(dp(50));e.setBackground(outline(WHITE));e.setInputType(type);applyTypography(e, 500);LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(10);body.addView(e,p);return e;}
     private void showLogin(boolean offline){
         chatComposer.setVisibility(View.GONE);
+        chatHeader.setVisibility(View.GONE);
         chatDrafts.clear();
         pendingMessages.clear();
         if(currentData==null){currentData=new JSONObject();try{currentData.put("csrf","");}catch(JSONException ignored){}}drawBottom();toolbarTitle.setText("Azenta workspace");body.removeAllViews();
@@ -586,7 +704,7 @@ public final class WorkspaceActivity extends Activity {
         scroll.scrollTo(0,0);
     }
     private String authTitle(){return switch(authMode){case "register"->"Create a workspace";case "join"->"Accept invitation";case "recover"->"Recover account";default->"Sign in";};}
-    private void render(String view,JSONObject d){chatComposer.setVisibility(View.GONE);body.removeAllViews();switch(view){case "home"->home(d);case "objectives"->objectives(d);case "objective"->objective(d);case "tasks"->tasks(d);case "task_discussion"->taskDiscussion(d);case "chat"->chat(d);case "inbox"->inbox(d);case "meetings"->meetings(d);case "team"->team(d);case "account"->account(d);default->home(d);}if (!view.equals("chat")) scroll.scrollTo(0,0);}
+    private void render(String view,JSONObject d){chatComposer.setVisibility(View.GONE);chatHeader.setVisibility(View.GONE);body.removeAllViews();switch(view){case "home"->home(d);case "objectives"->objectives(d);case "objective"->objective(d);case "tasks"->tasks(d);case "task_discussion"->taskDiscussion(d);case "chat"->chat(d);case "inbox"->inbox(d);case "meetings"->meetings(d);case "team"->team(d);case "account"->account(d);default->home(d);}if (!view.equals("chat")) scroll.scrollTo(0,0);}
     private JSONObject user(){return currentData==null?new JSONObject():currentData.optJSONObject("user");}
     private void home(JSONObject data) {
         JSONObject person = data.optJSONObject("user");
@@ -817,7 +935,67 @@ public final class WorkspaceActivity extends Activity {
         panel.addView(input, lp(-1, -2));
         return input;
     }
-    private void tasks(JSONObject d){title("My work","Tasks","Search, filter, update status, and open the objective behind each task.");EditText search=new EditText(this);search.setSingleLine();search.setHint("Search tasks and objectives");search.setTextSize(14);search.setBackground(bg(WHITE,2));body.addView(search,lp(-1,48));String[] filters={"Open","Today","Overdue","Urgent","Blocked","Done","All"};LinearLayout list=col();Runnable draw=()->{list.removeAllViews();JSONArray items=d.optJSONArray("items");String term=search.getText().toString().toLowerCase(Locale.ROOT);for(int i=0;items!=null&&i<items.length();i++){JSONObject t=items.optJSONObject(i);String status=t.optString("status"),due=t.optString("due");LocalDate day;try{day=LocalDate.parse(due);}catch(Exception e){day=LocalDate.MAX;}LocalDate today=LocalDate.parse(d.optString("today",LocalDate.now().toString()));boolean show=switch(taskFilter){case "Open"->!status.equals("Done")&&t.optInt("owner")==user().optInt("id");case "Today"->day.equals(today);case "Overdue"->day.isBefore(today)&&!status.equals("Done");case "Urgent"->"Urgent".equals(t.optString("priority"))&&!status.equals("Done");case "Blocked"->status.equals("Blocked");case "Done"->status.equals("Done");default->true;};if(!show||!(t.optString("title")+" "+t.optString("objective_title")+" "+t.optString("owner_name")+" "+t.optString("instructions")).toLowerCase(Locale.ROOT).contains(term))continue;taskCard(list,t);}if(list.getChildCount()==0){LinearLayout c=inlineCard(list);empty(c,"Nothing matches this filter. Try another status or search term.");}};chipRow(filters,taskFilter,x->{taskFilter=x;fetch("tasks",false);});body.addView(list);search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){draw.run();}public void afterTextChanged(android.text.Editable e){}});draw.run();}
+    private void tasks(JSONObject data) {
+        title("My work", "Tasks", "Filter your work or find a task by name.");
+        EditText search = formField(body, "Search tasks", "Task, objective or teammate", "",
+                InputType.TYPE_CLASS_TEXT, 100);
+        LinearLayout filters = col();
+        body.addView(filters, lp(-1, -2));
+        LinearLayout list = col();
+        LinearLayout.LayoutParams listLayout = lp(-1, -2);
+        listLayout.topMargin = dp(8);
+        body.addView(list, listLayout);
+        JSONArray items = data.optJSONArray("items");
+        LocalDate today = LocalDate.parse(data.optString("today", LocalDate.now().toString()));
+        int member = user().optInt("id");
+        Runnable drawTasks = () -> {
+            list.removeAllViews();
+            String term = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            for (int i = 0; items != null && i < items.length(); i++) {
+                JSONObject task = items.optJSONObject(i);
+                String status = task.optString("status");
+                String due = task.optString("due");
+                boolean open = !"Done".equals(status);
+                boolean matchesFilter = switch (taskFilter) {
+                    case "Open" -> open && task.optInt("owner") == member;
+                    case "Today" -> today.toString().equals(due);
+                    case "Overdue" -> open && !due.isEmpty() && due.compareTo(today.toString()) < 0;
+                    case "Urgent" -> open && "Urgent".equals(task.optString("priority"));
+                    case "Blocked" -> "Blocked".equals(status);
+                    case "Done" -> !open;
+                    default -> true;
+                };
+                String searchable = task.optString("title") + " " + task.optString("objective_title")
+                        + " " + task.optString("owner_name") + " " + task.optString("instructions");
+                if (matchesFilter && searchable.toLowerCase(Locale.ROOT).contains(term)) taskCard(list, task);
+            }
+            if (list.getChildCount() == 0) {
+                empty(inlineCard(list), "Nothing matches this filter. Try another status or search term.");
+            }
+        };
+        String[] names = {"Open", "Today", "Overdue", "Urgent", "Blocked", "Done", "All"};
+        Consumer<String> choose = name -> {
+            taskFilter = name;
+            for (int i = 0; i < filters.getChildCount(); i++) {
+                LinearLayout line = (LinearLayout) filters.getChildAt(i);
+                for (int j = 0; j < line.getChildCount(); j++) {
+                    Button filter = (Button) line.getChildAt(j);
+                    boolean active = name.contentEquals(filter.getText());
+                    filter.setSelected(active);
+                    filter.setTextColor(active ? WHITE : GREEN);
+                    filter.setBackground(pressable(active ? GREEN : PALE, 0x240b4d47));
+                }
+            }
+            drawTasks.run();
+        };
+        drawFilters(filters, names, taskFilter, choose);
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            public void onTextChanged(CharSequence text, int start, int before, int count) { drawTasks.run(); }
+            public void afterTextChanged(android.text.Editable text) {}
+        });
+        drawTasks.run();
+    }
     private void addDiscussionButton(LinearLayout parent, JSONObject task) {
         LinearLayout.LayoutParams layout = lp(-1, 48);
         layout.topMargin = dp(8);
@@ -938,7 +1116,9 @@ public final class WorkspaceActivity extends Activity {
     private void inbox(JSONObject data) {
         int unread = data.optInt("unread");
         title("Inbox", "Activity", unread + " unread");
-        chipRow(new String[]{"All", "Unread"}, unreadOnly ? "Unread" : "All", filter -> {
+        LinearLayout filters = col();
+        body.addView(filters, lp(-1, -2));
+        drawFilters(filters, new String[]{"All", "Unread"}, unreadOnly ? "Unread" : "All", filter -> {
             unreadOnly = "Unread".equals(filter);
             fetch("inbox", false);
         });
@@ -947,13 +1127,16 @@ public final class WorkspaceActivity extends Activity {
             Map<String,String> options = new LinkedHashMap<>();
             options.put("", "All categories");
             categories.keys().forEachRemaining(key -> options.put(key, categories.optString(key)));
-            addAction(options.getOrDefault(inboxCategory, "All categories"), () ->
-                    new AlertDialog.Builder(this).setTitle("Notification category")
-                            .setItems(options.values().toArray(new String[0]), (dialog, index) -> {
-                                inboxCategory = new ArrayList<>(options.keySet()).get(index);
-                                fetch("inbox", false);
-                            }).show());
+            List<String> keys = new ArrayList<>(options.keySet());
+            selector(body, "Notification category", options.getOrDefault(inboxCategory, "All categories"), "inbox", () ->
+                    showChoices("Notification category", new ArrayList<>(options.values()), null, keys.indexOf(inboxCategory), index -> {
+                        if (!inboxCategory.equals(keys.get(index))) {
+                            inboxCategory = keys.get(index);
+                            fetch("inbox", false);
+                        }
+                    }));
         }
+        addInlineAction(body, "Notification preferences", () -> openBusiness("/?p=notifications"));
         if (unread > 0) addAction("Mark all as read", () -> post(fields("read_all_alerts"), null));
         JSONArray items = data.optJSONArray("items");
         if (items == null || items.length() == 0) {
@@ -1029,8 +1212,12 @@ public final class WorkspaceActivity extends Activity {
             discussionReturnView = "tasks";
             return "task_discussion";
         }
+        if ("meetings".equals(page)) {
+            meetingFocusId = id;
+            return "meetings";
+        }
         return switch (page == null ? "" : page) {
-            case "meetings", "team" -> page;
+            case "team" -> page;
             default -> "home";
         };
     }
@@ -1041,36 +1228,31 @@ public final class WorkspaceActivity extends Activity {
         firstMessage = 0;
         lastMessage = 0;
         int peer = chatPeer;
-        title(peer == 0 ? "Chat" : "Direct message",
-                peer == 0 ? "Workspace chat" : data.optString("peerName"), "");
+        chatHeader.removeAllViews();
+        chatHeader.setVisibility(View.VISIBLE);
         List<String> labels = new ArrayList<>();
+        List<String> descriptions = new ArrayList<>();
         List<Integer> ids = new ArrayList<>();
         labels.add("Workspace chat");
+        descriptions.add("Everyone in this workspace");
         ids.add(0);
         JSONArray directory = data.optJSONArray("directory");
         for (int i = 0; directory != null && i < directory.length(); i++) {
             JSONObject person = directory.optJSONObject(i);
             if (person == null) continue;
             labels.add(person.optString("name"));
+            descriptions.add("Direct message · " + person.optString("role"));
             ids.add(person.optInt("id"));
         }
-        Spinner people = new Spinner(this);
-        people.setContentDescription("Choose conversation");
-        people.setBackground(outline(WHITE));
-        people.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
-        people.setSelection(Math.max(0, ids.indexOf(peer)));
-        people.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+        selector(chatHeader, peer == 0 ? "Conversation" : "Direct message",
+                peer == 0 ? "Workspace chat" : data.optString("peerName"), "chat", () ->
+                showChoices("Switch conversation", labels, descriptions, ids.indexOf(peer), position -> {
                 int selected = ids.get(position);
                 if (selected != chatPeer) {
                     chatPeer = selected;
                     open("chat");
                 }
-            }
-        });
-        body.addView(people, lp(-1, 48));
-        spacer(10);
+            }));
         earlierMessages = action("Load earlier messages", () -> fetchChatPage(true));
         body.addView(earlierMessages, lp(-1, -2));
         earlierMessages.setVisibility(data.optBoolean("hasMore") ? View.VISIBLE : View.GONE);
@@ -1084,21 +1266,22 @@ public final class WorkspaceActivity extends Activity {
 
     private void buildComposer(int peer, boolean readOnly) {
         chatComposer.removeAllViews();
-        chatComposer.setBackground(outline(WHITE));
-        chatComposer.setPadding(dp(12), dp(8), dp(12), dp(8));
         chatComposer.setVisibility(View.VISIBLE);
+        LinearLayout controls = row();
+        controls.setBackground(outline(WHITE));
+        controls.setPadding(dp(8), dp(7), dp(8), dp(7));
+        chatComposer.addView(controls, lp(-1, -2));
         if (readOnly) {
-            chatComposer.addView(txt("Your workspace is read-only.", 13, MUTED, false));
+            controls.addView(txt("Your workspace is read-only.", 13, MUTED, false));
             return;
         }
-        LinearLayout controls = row();
         EditText input = new EditText(this);
         input.setHint("Write a message");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setMinHeight(dp(48));
         input.setMaxLines(4);
         input.setTextSize(15);
-        applyTypography(input, 500);
+        applyTypography(input, 550);
         input.setTextColor(INK);
         input.setHintTextColor(MUTED);
         input.setPadding(dp(12), dp(6), dp(12), dp(6));
@@ -1155,9 +1338,8 @@ public final class WorkspaceActivity extends Activity {
         send.setTag("send");
         input.setTag("message");
         LinearLayout.LayoutParams sendLayout = lp(-2, -2);
-        sendLayout.leftMargin = dp(8);
+        sendLayout.setMarginStart(dp(8));
         controls.addView(send, sendLayout);
-        chatComposer.addView(controls, lp(-1, -2));
     }
 
     private void appendMessages(JSONArray messages, boolean earlier) {
@@ -1262,6 +1444,12 @@ public final class WorkspaceActivity extends Activity {
             if (meeting == null) continue;
             LinearLayout panel = card();
             panel.addView(txt(meeting.optString("title"), 18, INK, true));
+            if (meeting.optInt("id") == data.optInt("focus")) {
+                panel.setBackground(outline(PALE));
+                panel.post(() -> {
+                    if ("meetings".equals(currentView) && currentData == data) scroll.smoothScrollTo(0, panel.getTop());
+                });
+            }
             String starts = displayIndiaTime(meeting.optString("starts"));
             panel.addView(txt(starts + " · " + meeting.optString("host_name"), 13, MUTED, false));
             if (!meeting.optString("agenda").isEmpty()) panel.addView(txt(meeting.optString("agenda"), 14, INK, false));

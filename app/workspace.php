@@ -13,7 +13,7 @@ function workspacePage(array $u,string $p): void {
             $meetings=rows('SELECT m.*,u.name FROM meetings m JOIN users u ON u.id=m.host WHERE m.org=? ORDER BY starts DESC',[$u['org']]);
             $nativeCalling=$u['expires']>=indiaToday()&&conferenceConfig()!==null&&is_readable(dirname(__DIR__).'/public/conference-sdk.js');
             if (!$meetings) emptyBox('No meetings scheduled.');
-            foreach($meetings as $m) { panel($m['title']); echo '<small>'.h(indiaTime($m['starts'])).' IST · '.h($m['name']).'</small><h3>Agenda</h3><p>'.nl2br(h($m['agenda'])).'</p>';
+            foreach($meetings as $m) { echo '<section class="panel" id="meeting-'.(int)$m['id'].'"><h2>'.h($m['title']).'</h2><small>'.h(indiaTime($m['starts'])).' IST · '.h($m['name']).'</small><h3>Agenda</h3><p>'.nl2br(h($m['agenda'])).'</p>';
                 if ($nativeCalling) echo '<p><a href="/?p=conference&amp;id='.(int)$m['id'].'">Join Azenta call</a></p>';
                 if ($m['url']) echo '<a href="'.h($m['url']).'" target="_blank" rel="noopener noreferrer">Open meeting link</a>';
                 attendees($u,(int)$m['id']);

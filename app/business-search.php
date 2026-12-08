@@ -21,7 +21,7 @@ function businessSearchMatches(array $terms,array $columns): string {
     return ' AND '.implode(' AND ',array_fill(0,count($terms),"LOCATE($needle, CONCAT_WS(' ',$fields))>0"));
 }
 
-function businessCatalogSearch(array $u,int $company,array $kinds,string $query,int $limit=20): array {
+function businessCatalogSearch(array $u,?int $company,array $kinds,string $query,int $limit=20): array {
     $kinds=array_values(array_intersect(array_keys(CATALOG_TYPES),$kinds));
     if (!$kinds) return [];
     $terms=businessSearchTerms($query);
@@ -29,44 +29,101 @@ function businessCatalogSearch(array $u,int $company,array $kinds,string $query,
     $sku="COALESCE(JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.sku')),'')";
     $matches=businessSearchMatches($terms,['name','external_id','details','attributes','phone','email']);
     $limit=max(1,min($limit,100));
-    return rows("SELECT id,name,kind,source,$sku AS sku FROM business_catalog
-        WHERE org=? AND company=? AND kind IN ($marks)$matches
+    $scope=$company===null?'':' AND company=?';
+    $args=$company===null?[$u['org']]:[$u['org'],$company];
+    return rows("SELECT id,company,name,kind,source,external_id,$sku AS sku FROM business_catalog
+        WHERE org=?$scope AND kind IN ($marks)$matches
         ORDER BY CASE WHEN $sku<>'' AND $sku=? THEN 0 WHEN external_id=? THEN 0 WHEN name=? THEN 1
             WHEN LOCATE(?,name)=1 THEN 2 ELSE 3 END,name,id LIMIT $limit",
-        [$u['org'],$company,...$kinds,...$terms,$query,$query,$query,$query]);
+        [...$args,...$kinds,...$terms,$query,$query,$query,$query]);
 }
 
-function businessSearchResults(array $u,int $company,string $query): array {
+function businessSearchResults(array $u,?int $company,string $query): array {
     $terms=businessSearchTerms($query);
     if (!$terms) return [];
     $results=[];
+    $profiles=array_column(companyProfiles((int)$u['org']),'name','company');
+    $add=function(string $title,string $type,string $detail,string $path,array $references=[]) use(&$results,$query): void {
+        $rank=3;
+        foreach ([$title,...$references] as $value) {
+            if ($value==='' || $value===null) continue;
+            if (strcasecmp($value,$query)===0) { $rank=0; break; }
+            if (stripos($value,$query)===0) $rank=min($rank,1);
+            elseif (stripos($value,$query)!==false) $rank=min($rank,2);
+        }
+        $results[]=['title'=>$title,'type'=>$type,'detail'=>$detail,'path'=>$path,'rank'=>$rank];
+    };
     if (businessLead($u)) {
         foreach (businessCatalogSearch($u,$company,array_keys(CATALOG_TYPES),$query,24) as $row) {
-            $results[]=['title'=>$row['name'],'type'=>CATALOG_TYPES[$row['kind']],
-                'detail'=>trim(implode(' · ',array_filter([$row['sku'],BUSINESS_SOURCES[$row['source']]]))),
-                'path'=>'/?p=catalog_item&id='.(int)$row['id']];
+            $add($row['name'],CATALOG_TYPES[$row['kind']],implode(' · ',array_filter([
+                $row['sku'],BUSINESS_SOURCES[$row['source']],$profiles[$row['company']]??''])),
+                '/?p=catalog_item&id='.(int)$row['id'],[$row['sku'],$row['external_id']]);
         }
     }
     [$scope,$args]=businessScope($u);
+    $companyFilter=$company===null?'':' AND j.company=?';
+    $companyArgs=$company===null?[]:[$company];
     $matches=businessSearchMatches($terms,['j.title','j.external_id','j.details','party.name','product.name']);
-    foreach (rows("SELECT j.id,j.kind,j.title,j.state,party.name AS party FROM business_jobs j
+    foreach (rows("SELECT j.id,j.company,j.kind,j.title,j.external_id,j.state,party.name AS party FROM business_jobs j
         LEFT JOIN business_catalog party ON party.id=j.party LEFT JOIN business_catalog product ON product.id=j.product
-        WHERE j.org=? AND j.company=?$scope$matches ORDER BY j.id DESC LIMIT 15",[$u['org'],$company,...$args,...$terms]) as $row) {
+        WHERE j.org=?$companyFilter$scope$matches
+        ORDER BY CASE WHEN j.external_id=? OR j.title=? THEN 0 WHEN LOCATE(?,j.title)=1 THEN 1 ELSE 2 END,j.id DESC LIMIT 20",
+        [$u['org'],...$companyArgs,...$args,...$terms,$query,$query,$query]) as $row) {
         $page=$row['kind']==='bill'?'bill':'quote';
-        $results[]=['title'=>$row['title'],'type'=>$page==='bill'?'Invoice':'Pricing request',
-            'detail'=>implode(' · ',array_filter([$row['party'],$row['state']])),'path'=>'/?p='.$page.'&id='.(int)$row['id']];
+        $add($row['title'],$page==='bill'?'Invoice':'Pricing request',implode(' · ',array_filter([
+            $row['party'],$row['state'],$profiles[$row['company']]??''])),
+            '/?p='.$page.'&id='.(int)$row['id'],[$row['external_id']]);
     }
-    foreach(companyProfiles((int)$u['org']) as $profile) {
-        if (!businessSearchAllWords($terms,$profile['name'])) continue;
+    foreach($profiles as $id=>$name) {
+        if (!businessSearchAllWords($terms,$name)) continue;
         $path=$u['role']==='Admin'?'companies':'bills';
-        $results[]=['title'=>$profile['name'],'type'=>'Company','detail'=>'Workspace company','path'=>'/?p='.$path.'&company='.(int)$profile['company']];
+        $add($name,'Company','Workspace company','/?p='.$path.'&company='.(int)$id);
     }
-    foreach(people($u) as $person) {
+    $members=people($u);
+    foreach($members as $person) {
         if (!$person['enabled'] || !businessSearchAllWords($terms,$person['name'].' '.$person['role'].' '.$person['email'])) continue;
-        $results[]=['title'=>$person['name'],'type'=>'Teammate','detail'=>$person['role'],'path'=>'/?p=team'];
-        if (count($results)>=45) break;
+        $add($person['name'],'Teammate',$person['role'],'/?p=team',[$person['email']]);
     }
-    return $results;
+    workspaceSearchWork($u,$members,$query,$terms,$add);
+    usort($results,fn($left,$right)=>$left['rank']<=>$right['rank']);
+    return array_map(function(array $item): array {
+        unset($item['rank']); return $item;
+    },array_slice($results,0,60));
+}
+
+function workspaceSearchWork(array $u,array $members,string $query,array $terms,callable $add): void {
+    $visible=visibleObjectiveScope($members);
+    $work=[
+        ['Objective', 'objective', 'objectives o JOIN users owner ON owner.id=o.owner',
+            'o.id', 'o.title', 'owner.name', ['o.title','o.unit','owner.name']],
+        ['Task', 'task_discussion', 'tasks t JOIN objectives o ON o.id=t.objective JOIN users owner ON owner.id=t.owner',
+            't.id', 't.title', 'o.title', ['t.title','t.instructions','o.title','owner.name']],
+        ['Document', 'objective', 'documents d JOIN objectives o ON o.id=d.objective',
+            'o.id', 'd.title', 'o.title', ['d.title']],
+    ];
+    foreach($work as [$type,$page,$tables,$id,$title,$detail,$fields]) {
+        $matches=businessSearchMatches($terms,$fields);
+        foreach(rows("SELECT $id AS id,$title AS title,$detail AS detail FROM $tables WHERE o.org=? AND $visible$matches
+            ORDER BY CASE WHEN $title=? THEN 0 WHEN LOCATE(?,$title)=1 THEN 1 ELSE 2 END,id DESC LIMIT 16",
+            [$u['org'],...$terms,$query,$query]) as $row) {
+            $add($row['title'],$type,$row['detail'],'/?p='.$page.'&id='.(int)$row['id']);
+        }
+    }
+    $matches=businessSearchMatches($terms,['m.title','m.agenda','m.minutes','host.name']);
+    foreach(rows("SELECT m.id,m.title,m.starts FROM meetings m JOIN users host ON host.id=m.host WHERE m.org=?$matches
+        ORDER BY CASE WHEN m.title=? THEN 0 WHEN LOCATE(?,m.title)=1 THEN 1 ELSE 2 END,m.starts DESC LIMIT 16",
+        [$u['org'],...$terms,$query,$query]) as $row) {
+        $id=(int)$row['id'];
+        $add($row['title'],'Meeting',indiaTime($row['starts']).' IST','/?p=meetings&id='.$id.'#meeting-'.$id);
+    }
+    $matches=businessSearchMatches($terms,['m.body','author.name']);
+    foreach(rows("SELECT m.author,m.recipient,m.body,author.name FROM messages m JOIN users author ON author.id=m.author
+        WHERE m.org=? AND (m.recipient IS NULL OR m.recipient=? OR m.author=?)$matches ORDER BY m.id DESC LIMIT 12",
+        [$u['org'],$u['id'],$u['id'],...$terms]) as $row) {
+        $peer=$row['recipient']===null?0:(int)((int)$row['author']===(int)$u['id']?$row['recipient']:$row['author']);
+        $excerpt=implode('',array_slice(preg_split('//u',trim(preg_replace('/\s+/u',' ',$row['body'])),-1,PREG_SPLIT_NO_EMPTY),0,110));
+        $add($excerpt,$peer?'Direct message':'Workspace chat',$row['name'],'/?p=chat'.($peer?'&id='.$peer:''));
+    }
 }
 
 function businessSearchAllWords(array $terms,string $value): bool {
@@ -76,15 +133,17 @@ function businessSearchAllWords(array $terms,string $value): bool {
 
 function businessSearchApi(array $u): never {
     $query=businessSearchQuery($_GET['q']??'');
-    $company=requestedCompany($u,$_GET['company']??0);
     if (($_GET['mode']??'')==='picker') {
+        $company=requestedCompany($u,$_GET['company']??0);
         $kinds=explode(',',(string)($_GET['kinds']??''));
         if (!businessLead($u)) {
             $job=businessJob($u,(int)($_GET['job']??0),'quote');
             allow((int)$job['company']===$company && $kinds===['vendor']);
         }
         $items=businessCatalogSearch($u,$company,$kinds,$query,30);
+        $items=array_map(fn($item)=>array_diff_key($item,['company'=>true,'external_id'=>true]),$items);
     } else {
+        $company=($_GET['scope']??'')==='all'?null:requestedCompany($u,$_GET['company']??0);
         $items=businessSearchResults($u,$company,$query);
     }
     header('Content-Type: application/json; charset=utf-8');
@@ -94,10 +153,10 @@ function businessSearchApi(array $u): never {
 
 function businessSearchPage(array $u): void {
     $query=businessSearchQuery($_GET['q']??'');
-    $company=requestedCompany($u,$_GET['company']??0);
-    intro('Business workspace','Search workspace','Find a product, SKU, customer, supplier, company, teammate or assigned record.');
+    $company=($_GET['company']??'all')==='all'?null:requestedCompany($u,$_GET['company']);
+    intro('Workspace','Search workspace','Find work, messages, meetings, teammates and business records.');
     echo '<form class="panel" method="get"><input type="hidden" name="p" value="business_search">';
-    selectBox('Search company','company',array_column(companyProfiles((int)$u['org']),'name','company'),$company);
+    selectBox('Company scope','company',['all'=>'All companies']+array_column(companyProfiles((int)$u['org']),'name','company'),$company??'all');
     input('Search','q','search',true,$query);
     endform('Search');
     if (!businessSearchTerms($query)) return;

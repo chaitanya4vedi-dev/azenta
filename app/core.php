@@ -76,9 +76,14 @@ function people(array $u): array {
     return array_values(array_filter($all,fn($p)=>isset($ids[(int)$p['id']])));
 }
 function manages(array $u,int $id): bool { return in_array($id,array_map('intval',array_column(people($u),'id')),true); }
+function visibleObjectiveScope(array $members): string {
+    if (!$members) return '1=0';
+    $ids=implode(',',array_map('intval',array_column($members,'id')));
+    return "(o.owner IN ($ids) OR EXISTS(SELECT 1 FROM tasks assigned WHERE assigned.objective=o.id AND assigned.owner IN ($ids)))";
+}
 function goals(array $u): array {
-    $ids=implode(',',array_map('intval',array_column(people($u),'id')));
-    return rows("SELECT o.*,u.name AS owner_name,COALESCE((SELECT amount FROM updates WHERE objective=o.id ORDER BY id DESC LIMIT 1),0) AS achieved,(SELECT COUNT(*) FROM tasks WHERE objective=o.id) AS task_count FROM objectives o JOIN users u ON u.id=o.owner WHERE o.org=? AND (o.owner IN ($ids) OR EXISTS(SELECT 1 FROM tasks t WHERE t.objective=o.id AND t.owner IN ($ids))) ORDER BY o.due,o.id",[$u['org']]);
+    $scope=visibleObjectiveScope(people($u));
+    return rows("SELECT o.*,u.name AS owner_name,COALESCE((SELECT amount FROM updates WHERE objective=o.id ORDER BY id DESC LIMIT 1),0) AS achieved,(SELECT COUNT(*) FROM tasks WHERE objective=o.id) AS task_count FROM objectives o JOIN users u ON u.id=o.owner WHERE o.org=? AND $scope ORDER BY o.due,o.id",[$u['org']]);
 }
 function goal(array $u,int $id): array { foreach(goals($u) as $g) if ((int)$g['id']===$id) return $g; fail('Objective unavailable.'); }
 function folder(): string { $cfg=is_file(dirname(__DIR__).'/config.php') ? require dirname(__DIR__).'/config.php' : []; return $cfg['storage'] ?? (getenv('AZENTA_STORAGE') ?: '/var/lib/azenta'); }

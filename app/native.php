@@ -59,8 +59,8 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         echo json_encode($base+chatBatch($u,$peer,$after,$before,$after>0)+['peer'=>$peer,'peerName'=>$person['name']??'Workspace','directory'=>$directory,'readOnly'=>$u['expires']<indiaToday()],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='meetings') {
-        $items=rows('SELECT m.id,m.title,m.starts,m.url,m.agenda,m.minutes,u.name AS host_name,a.response FROM meetings m JOIN users u ON u.id=m.host LEFT JOIN attendance a ON a.meeting=m.id AND a.member_id=? WHERE m.org=? ORDER BY m.starts DESC LIMIT 100',[$u['id'],$u['org']]);
-        echo json_encode($base+['items'=>$items,'readOnly'=>$u['expires']<indiaToday(),'nativeCalling'=>$u['expires']>=indiaToday()&&conferenceConfig()!==null],JSON_THROW_ON_ERROR);exit;
+        $items=rows('SELECT m.id,m.title,m.starts,m.url,m.agenda,m.minutes,u.name AS host_name,a.response FROM meetings m JOIN users u ON u.id=m.host LEFT JOIN attendance a ON a.meeting=m.id AND a.member_id=? WHERE m.org=? ORDER BY (m.id=?) DESC,m.starts DESC LIMIT 100',[$u['id'],$u['org'],$id]);
+        echo json_encode($base+['items'=>$items,'focus'=>$id,'readOnly'=>$u['expires']<indiaToday(),'nativeCalling'=>$u['expires']>=indiaToday()&&conferenceConfig()!==null],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='team') {echo json_encode($base+['items'=>people($u)],JSON_THROW_ON_ERROR);exit;}
     if ($view==='account') {

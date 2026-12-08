@@ -110,6 +110,7 @@ obj = admin.post("/", "objective", title="Close six renewals", owner=leader,
 goal = re.search(r'name="objective" value="(\d+)"', obj)[1]
 path = "/?p=objective&id=" + goal
 employee.request(path, expected=422)
+assert not json.loads(employee.request("/?p=business_lookup&scope=all&q=Close+six+renewals"))["items"]
 admin.post(path, "task", objective=goal, owner=member, title="Send proposals", due="2027-03-06")
 task_page = employee.request(path)
 assert "Who can see this objective?" in task_page
@@ -135,7 +136,16 @@ assert dm.count("Private renewal details") == 1
 assert "Private renewal details" not in employee.request("/?p=messages")
 outside.request("/?p=messages&id=" + str(leader), expected=422)
 events = json.loads(employee.request("/?p=native&user=" + str(member)))["events"]
-assert any(row["kind"] == "New chat message" and row["category"] == "chat" and row["detail"] == "Alpha · Direct message" for row in events)
+assert sum(row["kind"] == "New chat message" and row["category"] == "chat"
+           and row["detail"] == "Alpha · Direct message" and row["destination"] == "/?p=chat&id=" + str(leader)
+           and row["device_enabled"] == 1 for row in events) == 1
+private_search = "/?p=business_lookup&scope=all&q=Private+renewal+details"
+assert any(row["type"] == "Direct message" and row["path"] == "/?p=chat&id=" + str(leader)
+           for row in json.loads(employee.request(private_search))["items"])
+assert not json.loads(outside.request(private_search))["items"]
+work_search = json.loads(employee.request("/?p=business_lookup&scope=all&q=renewal"))["items"]
+assert any(row["type"] == "Task" and row["path"] == "/?p=task_discussion&id=" + task for row in work_search)
+assert any(row["type"] == "Objective" and row["path"] == path for row in work_search)
 assert any(row["kind"] == "Task assigned" for row in events)
 native_tasks = json.loads(employee.request("/?p=api&view=tasks"))
 assert any(row["id"] == int(task) and row["owner"] == member for row in native_tasks["items"])
@@ -183,6 +193,12 @@ first_alerts = json.loads(employee.request(feed_path))
 assert first_alerts["unread"] == unread["unread"] and len(first_alerts["events"]) == 50
 remaining_alerts = json.loads(employee.request(feed_path + "&after=" + str(first_alerts["events"][-1]["id"])))
 assert remaining_alerts["events"][-1]["id"] == first_alerts["latest"]
+chat_alerts = first_alerts["events"] + remaining_alerts["events"]
+assert sum(row["category"] == "chat" and row["detail"] == "Alpha · Workspace chat"
+           and row["destination"] == "/?p=chat" and row["device_enabled"] == 1 for row in chat_alerts) == 63
+workspace_search = "/?p=business_lookup&scope=all&q=Workspace+message+62"
+assert any(row["type"] == "Workspace chat" for row in json.loads(employee.request(workspace_search))["items"])
+assert not json.loads(outside.request(workspace_search))["items"]
 assert json.loads(outside.request(feed_path))["events"] == []
 employee.post("/?p=activity", "read_all_alerts")
 assert json.loads(employee.request("/?p=api&view=inbox&unread=1"))["items"] == []
@@ -194,11 +210,16 @@ assert "Renewal review" in employee.request("/?p=meetings")
 assert "Renewal review" not in outside.request("/?p=meetings")
 assert json.loads(employee.request(feed_path))["unread"] == 1
 meeting = re.search(r'name="meeting" value="(\d+)"', employee.request("/?p=meetings"))[1]
+meeting_results = json.loads(employee.request("/?p=business_lookup&scope=all&q=Renewal+review"))["items"]
+meeting_path = next(row["path"] for row in meeting_results if row["type"] == "Meeting")
+assert 'id="meeting-' + meeting + '"' in employee.request(meeting_path.split("#")[0])
+assert json.loads(employee.request("/?p=api&view=meetings&id=" + meeting))["items"][0]["id"] == int(meeting)
 outside.post("/", "conference_token", expected=422, meeting=meeting)
 employee.post("/", "conference_token", expected=422, meeting=meeting)
 employee.post("/?p=meetings", "rsvp", meeting=meeting, response="Going")
 assert "Member · Going" in admin.request("/?p=meetings")
 uploaded = employee.upload(path, goal, "brief.txt", "Version one")
+assert any(row["type"] == "Document" for row in json.loads(employee.request("/?p=business_lookup&scope=all&q=Renewal+brief"))["items"])
 version = re.search(r'p=file&amp;id=(\d+)', uploaded)[1]
 document = re.search(r'name="document" value="([1-9]\d*)"', uploaded)[1]
 assert employee.request("/?p=file&id=" + version) == "Version one"
@@ -372,6 +393,11 @@ preview = admin.accounting_upload("tally", "combined", "other-company.csv", seco
 admin.post("/?p=imports&company=" + company, "business_import_commit", expected=422,
            company_id=0, kind="combined", preview=re.search(r'name="preview" value="([^"]+)"', preview)[1])
 admin.commit_accounting(preview, "combined", company=company)
+company_search = "/?p=business_lookup&q=Second-company+invoice&"
+assert not json.loads(admin.request(company_search + "company=0"))["items"]
+assert any(row["title"] == "Second-company invoice" and "Agile Innotech Fixture" in row["detail"]
+           for row in json.loads(admin.request(company_search + "scope=all"))["items"])
+assert not json.loads(outside.request(company_search + "scope=all"))["items"]
 first_list = admin.request("/?p=bills")
 second_list = admin.request("/?p=bills&company=" + company)
 assert not re.search(r'p=bill&amp;id=\d+">Second-company invoice', first_list) and "Invoice INV-44" in first_list
