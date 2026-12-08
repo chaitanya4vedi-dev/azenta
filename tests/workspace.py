@@ -422,16 +422,26 @@ assert "Lowest for this configuration" in comparison and "64 GB / 1 TB" in compa
 assert any(item["kind"] == "Vendor price discrepancy"
            for item in json.loads(employee.request("/?p=api&view=inbox&category=quotations"))["items"])
 outside.request(quote_path, expected=422)
-admin.post("/?p=quotes", "business_brand", company="Orbit Supply", address="Ahmedabad", tax_id="GST-EXAMPLE", font="serif")
+admin.post("/?p=quotes", "business_brand", company="Orbit Supply", address="Ahmedabad", tax_id="GST-EXAMPLE", profile_email="sales@example.org")
+admin.post("/?p=employee_profile", "employee_profile", name="Alpha", designation="Sales manager")
 approve_form = admin.request(quote_path)
 offer_id = re.search(r'<option value="(\d+)">North Vendor · INR 9,200.00', approve_form)[1]
 quote = admin.post(quote_path, "business_issue", kind="quote", job=quote_id, customer=customer_id,
                    offer=offer_id, quantity=2, markup="10", tax_rate="18", valid_until="2099-01-01",
-                   terms="Freight included", line_name_1="Setup", line_price_1="250", line_qty_1=1)
+                   terms="Freight included", line_name_19="Setup", line_price_19="250", line_qty_19=1)
 document_id = re.search(r'p=quote_document&amp;id=(\d+)', quote)[1]
+pdf_path = "/?p=quote_pdf&id=" + document_id
+with employee.http.open(BASE + pdf_path) as response:
+    assert response.headers.get_content_type() == "application/pdf"
+    assert re.search(r'attachment;.*AZ-[0-9]+\.pdf', response.headers["Content-Disposition"], re.I)
+    generated_pdf = response.read()
+    assert generated_pdf.startswith(b"%PDF-") and len(generated_pdf) > 1000
+Browser().request(pdf_path, expected=401)
+outside.request(pdf_path, expected=422)
 document_path = "/?p=quote_document&id=" + document_id
 document = employee.request(document_path)
 assert "Orbit Supply" in document and "24,178.20" in document and "Freight included" in document
+assert "Sales manager" in document and "Setup" in document
 assert "North Vendor" not in document and "9,200.00" not in document
 outside.request(document_path, expected=422)
 issued = employee.post(document_path, "quote_share_create", quotation=document_id)
@@ -445,9 +455,15 @@ assert "mailto:billing@example.org?subject=" in issued and "https://wa.me/919000
 with customer.http.open(BASE + recipient_path) as response:
     assert response.headers['X-Robots-Tag'] == 'noindex, nofollow, noarchive'
     assert response.headers['Referrer-Policy'] == 'no-referrer'
+shared_pdf_path = "/?p=quote_shared_pdf&key=" + key
+with customer.http.open(BASE + shared_pdf_path) as response:
+    assert response.headers.get_content_type() == "application/pdf"
+    assert response.headers['X-Robots-Tag'] == 'noindex, nofollow, noarchive'
+    assert response.read().startswith(b"%PDF-")
 outside.post("/", "quote_share_revoke", expected=422, quotation=document_id)
 admin.post(document_path, "quote_share_revoke", quotation=document_id)
 customer.request(recipient_path, expected=404)
+customer.request(shared_pdf_path, expected=404)
 print("Passed: accounting preview and XLSX, Tally XML, stable invoice refresh, collection promises, workspace isolation, quotation comparison and totals, and private grievance replies.")
 
 
@@ -457,7 +473,7 @@ company = re.search(r'name="company_id" value="(\d+)"', company_page)[1]
 assert int(company) > 0
 assert "Companies" in company_page and "Agile Innotech Fixture" in company_page
 admin.post("/?p=companies&company=" + company, "business_brand", company_id=company, return_page="companies",
-           company="Agile Innotech Fixture", address="Bengaluru", tax_id="29AAACA0000A1Z5", font="sans")
+           company="Agile Innotech Fixture", address="Bengaluru", tax_id="29AAACA0000A1Z5", profile_email="sales@example.org")
 second_csv = csv.replace("Invoice INV-44", "Second-company invoice").replace("40000,32000", "80000,75000")
 preview = admin.accounting_upload("tally", "combined", "other-company.csv", second_csv.encode(), company=company)
 admin.post("/?p=imports&company=" + company, "business_import_commit", expected=422,
@@ -491,11 +507,13 @@ quote_fields = dict(kind="quote", job=new_job, customer=second_customer, offer=0
 employee.post(new_path, "business_issue", expected=422, **quote_fields)
 team_lead.post(new_path, "business_assign", kind="quote", job=new_job, can_issue=1, **{"assignees[]": member})
 assert json.loads(employee.request(f"/?p=business_lookup&mode=picker&company={company}&kinds=customer,contact&job={new_job}&q=Orbit"))["items"]
+employee.post("/?p=employee_profile", "employee_profile", name="Member", designation="Sales associate")
 new_doc = employee.post(new_path, "business_issue", **quote_fields)
 new_doc_id = re.search(r'p=quote_document&amp;id=(\d+)', new_doc)[1]
 new_snapshot = employee.request("/?p=quote_document&id=" + new_doc_id)
 assert "Agile Innotech Fixture" in new_snapshot and "29AAACA0000A1Z5" in new_snapshot
 assert "CGST (9%)" in new_snapshot and "SGST (9%)" in new_snapshot and "1,180.00" in new_snapshot
+assert "Sales associate" in new_snapshot
 assert "Orbit Supply" in employee.request(document_path)
 
 # A bill-wise Tally export can group invoice rows under a party name.

@@ -1,14 +1,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp"
-    android:height="48dp"
-    android:viewportWidth="100"
-    android:viewportHeight="100">
-    <path android:fillColor="@color/azenta_canvas"
-        android:pathData="M23,0 H77 C90,0 100,10 100,23 V77 C100,90 90,100 77,100 H23 C10,100 0,90 0,77 V23 C0,10 10,0 23,0 Z" />
-    <group android:scaleX=".78" android:scaleY=".78" android:translateX="11" android:translateY="11">
-        <path android:fillColor="@color/azenta_brand_ink"
-            android:pathData="M27,87 C20,91 10,83 7,75 C1,62 9,51 21,40 C36,26 58,14 72,11 C83,8 92,12 94,21 C97,32 90,45 84,53 L74,64 C82,66 92,66 94,73 C97,81 88,89 77,89 C65,91 50,87 44,83 C39,80 43,74 49,69 C56,63 64,59 69,54 C75,48 75,42 69,40 C52,46 33,60 30,77 C29,82 30,85 27,87 Z" />
-        <path android:fillColor="@color/azenta_brand_fold"
-            android:pathData="M69,40 C76,37 84,35 88,37 C94,39 88,48 84,53 L74,64 C68,63 69,58 72,51 C74,45 74,42 69,40 Z" />
-    </group>
+    android:width="80dp" android:height="80dp" android:viewportWidth="80" android:viewportHeight="80">
+    <path android:fillColor="#112C3B" android:pathData="M19,0H61A19,19 0,0 1,80 19V61A19,19 0,0 1,61 80H19A19,19 0,0 1,0 61V19A19,19 0,0 1,19 0Z"/>
+    <path android:strokeColor="#68E1C7" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M31,49H49"/>
+    <path android:strokeColor="#FFFAF1" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M20,60L40,20 60,60"/>
 </vector>

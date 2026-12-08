@@ -11,3 +11,5 @@
 /android/firebase-config.xml
 /android/google-services.json
 /android/*.keystore
+
+/vendor/

@@ -1,6 +1,7 @@
 package in.ashki.azenta;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -8,6 +9,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.print.PrintAttributes;
 import android.print.PrintManager;
 import android.text.TextUtils;
 import android.view.View;
@@ -19,25 +21,38 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public final class BusinessActivity extends Activity {
     private static final int PICK_FILE = 701;
+    private static final int SAVE_QUOTATION = 702;
     private static final Set<String> PAGES = new HashSet<>(Arrays.asList(
             "business", "bills", "bill", "quotes", "quote", "quote_document", "quote_logo", "team",
             "catalog", "catalog_item", "imports", "import_template", "companies", "activity", "privacy",
-            "privacy_cases", "privacy_case", "privacy_queue", "notifications", "operations", "platform"));
+            "privacy_cases", "privacy_case", "privacy_queue", "notifications", "operations", "platform", "employee_profile"));
     private static final Set<String> NATIVE_DESTINATIONS = new HashSet<>(Arrays.asList(
             "chat", "objective", "task_discussion", "meetings", "app_update"));
     private WebView web;
-    private View print;
+    private View quoteActions;
+    private long quotationId;
+    private final ExecutorService pdfWorker = Executors.newSingleThreadExecutor();
+    private Future<?> pdfDownload;
+    private AlertDialog pdfProgress;
+    private File pendingPdf;
     private ValueCallback<Uri[]> upload;
 
     static boolean supports(String path) {
@@ -53,6 +68,7 @@ public final class BusinessActivity extends Activity {
         if (!supports(path)) { finish(); return; }
         String cookie = getSharedPreferences("session", 0).getString("cookie", null);
         if (cookie == null && !"/?p=privacy".equals(path)) { finish(); return; }
+        if (saved != null) pendingPdf = QuotationExport.restore(this, saved.getString("pendingQuotation"));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -83,12 +99,9 @@ public final class BusinessActivity extends Activity {
         title.setCompoundDrawablesRelative(mark, null, null, null);
         title.setCompoundDrawablePadding(dp(6));
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        print = WorkspaceIcon.toolbarButton(this, "print", "Print or save PDF", () -> {
-            PrintManager manager = getSystemService(PrintManager.class);
-            manager.print("Azenta quotation", web.createPrintDocumentAdapter("Azenta quotation"), null);
-        });
-        print.setVisibility(View.GONE);
-        bar.addView(print, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        quoteActions = WorkspaceIcon.toolbarButton(this, "print", "Quotation PDF options", this::showQuotationActions);
+        quoteActions.setVisibility(View.GONE);
+        bar.addView(quoteActions, new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(bar);
 
         web = new WebView(this);
@@ -117,6 +130,12 @@ public final class BusinessActivity extends Activity {
                 }
                 if (!sameOrigin(target) || !"/".equals(target.getPath())) return true;
                 String page = target.getQueryParameter("p");
+                if ("quote_pdf".equals(page)) {
+                    if (userNavigation && quoteId(target) == quotationId) {
+                        exportQuotation("1".equals(target.getQueryParameter("share")));
+                    }
+                    return true;
+                }
                 if ("quote_share_android".equals(page)) {
                     if (userNavigation && cookie != null) shareQuotation(target.getQueryParameter("key"));
                     return true;
@@ -157,10 +176,18 @@ public final class BusinessActivity extends Activity {
                 return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
             }
 
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                cancelPdfDownload();
+                quotationId = 0;
+                quoteActions.setVisibility(View.GONE);
+            }
+
             @Override public void onPageFinished(WebView view, String url) {
+                if (!url.equals(view.getUrl())) return;
                 Uri page = Uri.parse(url);
-                boolean quote = sameOrigin(page) && "quote_document".equals(page.getQueryParameter("p"));
-                print.setVisibility(quote ? View.VISIBLE : View.GONE);
+                quotationId = sameOrigin(page) && "/".equals(page.getPath()) && "quote_document".equals(page.getQueryParameter("p"))
+                        ? quoteId(page) : 0;
+                quoteActions.setVisibility(quotationId > 0 ? View.VISIBLE : View.GONE);
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -182,7 +209,9 @@ public final class BusinessActivity extends Activity {
         setContentView(root);
         String session = cookie != null ? cookie : "azenta=; Max-Age=0";
         cookies.setCookie(NativeAlerts.ORIGIN, session + "; Path=/; Secure; HttpOnly; SameSite=Lax", accepted -> {
-            if (!isFinishing() && !isDestroyed()) web.loadUrl(NativeAlerts.ORIGIN + path);
+            if (!isFinishing() && !isDestroyed() && (saved == null || web.restoreState(saved) == null)) {
+                web.loadUrl(NativeAlerts.ORIGIN + path);
+            }
         });
     }
 
@@ -195,6 +224,103 @@ public final class BusinessActivity extends Activity {
 
     private static boolean isStandardHttpsAuthority(Uri url) {
         return url.getUserInfo() == null && (url.getPort() == -1 || url.getPort() == 443);
+    }
+
+    private static long quoteId(Uri page) {
+        try { return Math.max(0, Long.parseLong(page.getQueryParameter("id"))); }
+        catch (NumberFormatException invalid) { return 0; }
+    }
+
+    private void showQuotationActions() {
+        if (quotationId <= 0) return;
+        PopupMenu menu = new PopupMenu(this, quoteActions);
+        menu.getMenu().add("Share PDF").setOnMenuItemClickListener(item -> { exportQuotation(true); return true; });
+        menu.getMenu().add("Save PDF").setOnMenuItemClickListener(item -> { exportQuotation(false); return true; });
+        menu.getMenu().add("Print").setOnMenuItemClickListener(item -> {
+            PrintManager manager = getSystemService(PrintManager.class);
+            if (manager != null) {
+                PrintAttributes a4 = new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build();
+                manager.print("Azenta quotation", web.createPrintDocumentAdapter("Azenta quotation"), a4);
+            }
+            return true;
+        });
+        menu.show();
+    }
+
+    private void exportQuotation(boolean share) {
+        if (quotationId <= 0 || pdfDownload != null || pendingPdf != null) return;
+        String session = getSharedPreferences("session", 0).getString("cookie", null);
+        if (session == null) { toast("Sign in to export this quotation."); return; }
+        long id = quotationId;
+        ProgressBar spinner = new ProgressBar(this);
+        LinearLayout view = new LinearLayout(this);
+        view.setGravity(android.view.Gravity.CENTER);
+        view.setPadding(0, dp(16), 0, dp(16));
+        view.addView(spinner, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        AlertDialog progress = new AlertDialog.Builder(this)
+                .setTitle("Preparing quotation PDF")
+                .setView(view)
+                .setNegativeButton("Cancel", (dialog, which) -> cancelPdfDownload())
+                .setOnCancelListener(dialog -> cancelPdfDownload())
+                .show();
+        progress.setCanceledOnTouchOutside(false);
+        pdfProgress = progress;
+        pdfDownload = pdfWorker.submit(() -> {
+            try {
+                File pdf = QuotationExport.download(this, id, session);
+                runOnUiThread(() -> finishPdfDownload(progress, pdf, share, session));
+            } catch (IOException | RuntimeException failure) {
+                runOnUiThread(() -> {
+                    if (pdfProgress != progress) return;
+                    cancelPdfDownload();
+                    toast("Could not prepare the PDF. Check your connection and quotation access.");
+                });
+            }
+        });
+    }
+
+    private void finishPdfDownload(AlertDialog progress, File pdf, boolean share, String session) {
+        if (pdfProgress != progress || isFinishing() || isDestroyed()) {
+            QuotationExport.discard(pdf);
+            return;
+        }
+        pdfDownload = null;
+        pdfProgress = null;
+        progress.dismiss();
+        if (!session.equals(getSharedPreferences("session", 0).getString("cookie", null))) {
+            QuotationExport.discard(pdf);
+            toast("Sign in again to export this quotation.");
+            return;
+        }
+        try {
+            if (share) {
+                startActivity(QuotationExport.share(this, pdf));
+            } else {
+                pendingPdf = pdf;
+                Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("application/pdf")
+                        .putExtra(Intent.EXTRA_TITLE, pdf.getName());
+                startActivityForResult(picker, SAVE_QUOTATION);
+            }
+        } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException unavailable) {
+            pendingPdf = null;
+            QuotationExport.discard(pdf);
+            toast(share ? "No app can share this PDF." : "No document picker can save this PDF.");
+        }
+    }
+
+    private void cancelPdfDownload() {
+        if (pdfProgress == null) return;
+        AlertDialog progress = pdfProgress;
+        pdfProgress = null;
+        if (pdfDownload != null) pdfDownload.cancel(true);
+        pdfDownload = null;
+        progress.dismiss();
+    }
+
+    private void toast(String message) {
+        if (!isFinishing() && !isDestroyed()) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
     private void shareQuotation(String key) {
@@ -211,6 +337,31 @@ public final class BusinessActivity extends Activity {
             upload.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
             upload = null;
         }
+        if (requestCode == SAVE_QUOTATION && pendingPdf != null) {
+            File pdf = pendingPdf;
+            pendingPdf = null;
+            Uri destination = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (destination == null) { QuotationExport.discard(pdf); return; }
+            pdfWorker.execute(() -> {
+                String message;
+                try {
+                    QuotationExport.save(this, pdf, destination);
+                    message = "Quotation PDF saved.";
+                } catch (IOException | RuntimeException failure) {
+                    message = "Could not save the quotation PDF.";
+                } finally {
+                    QuotationExport.discard(pdf);
+                }
+                String result = message;
+                runOnUiThread(() -> toast(result));
+            });
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (web != null) web.saveState(state);
+        if (pendingPdf != null) state.putString("pendingQuotation", pendingPdf.getPath());
     }
 
     @Override public void onBackPressed() {
@@ -219,6 +370,9 @@ public final class BusinessActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        cancelPdfDownload();
+        pdfWorker.shutdown();
+        if (pendingPdf != null && !isChangingConfigurations()) QuotationExport.discard(pendingPdf);
         if (upload != null) upload.onReceiveValue(null);
         if (web != null) web.destroy();
         super.onDestroy();

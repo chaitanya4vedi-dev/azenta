@@ -1,32 +1,56 @@
 <?php
 declare(strict_types=1);
 
+const QUOTE_MAX_LINES=20;
+
+function quoteBrandImage(string $field,string $label): array {
+    $file=$_FILES[$field]??[];
+    if (($file['error']??UPLOAD_ERR_NO_FILE)===UPLOAD_ERR_NO_FILE) return [null,null];
+    if (($file['error']??null)!==UPLOAD_ERR_OK || !is_string($file['tmp_name']??null)
+        || !is_uploaded_file($file['tmp_name']) || $file['size']>1024*1024) {
+        fail('Choose a PNG or JPEG '.$label.' up to 1 MB.');
+    }
+    $image=@getimagesize($file['tmp_name']);
+    if (!$image || $image[0]>2400 || $image[1]>2400 || !in_array($image['mime'],['image/png','image/jpeg'],true)) {
+        fail('Choose a PNG or JPEG '.$label.' up to 2400 pixels wide and tall.');
+    }
+    $bytes=file_get_contents($file['tmp_name']);
+    if ($bytes===false) fail('The '.$label.' could not be read. Try uploading it again.');
+    return [$bytes,$image['mime']];
+}
+
 function saveBusinessBrand(array $u,int $companyId): void {
     allow($u['role']==='Admin');
-    $company=field('company');
-    $address=field('address',3000,true);
-    $tax=field('tax_id',80,true);
-    $font=choice('font',array_keys(QUOTE_FONTS));
     $org=(int)$u['org'];
-    $upload=$_FILES['logo']??[];
-    $error=$upload['error']??UPLOAD_ERR_NO_FILE;
-    $logo=null; $mime=null;
-    if ($error!==UPLOAD_ERR_NO_FILE) {
-        if ($error!==UPLOAD_ERR_OK || $upload['size']>1024*1024) fail('Choose a PNG or JPEG logo up to 1 MB.');
-        $image=@getimagesize($upload['tmp_name']);
-        if (!$image || $image[0]>2400 || $image[1]>2400 || !in_array($image['mime'],['image/png','image/jpeg'],true)) fail('Choose a PNG or JPEG up to 2400 pixels wide and tall.');
-        $logo=file_get_contents($upload['tmp_name']);
-        $mime=$image['mime'];
+    $name=field('company');
+    $address=field('address',3000);
+    $tax=field('tax_id',80,true);
+    $email=profileEmail('profile_email');
+    $phone=profilePhone('profile_phone');
+    if ($email==='' && $phone==='') fail('Enter a company email address or business phone number to complete the profile.');
+    $website=field('website',250,true);
+    if ($website!=='' && (!filter_var($website,FILTER_VALIDATE_URL) || !in_array(strtolower((string)parse_url($website,PHP_URL_SCHEME)),['http','https'],true))) {
+        fail('Enter a company website beginning with https:// or http://.');
     }
-    $clear=field('clear_logo',1,true)==='1';
-    txn(function() use($org,$companyId,$company,$address,$tax,$font,$logo,$mime,$clear) {
-        one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$org]);
-        if (one('SELECT company FROM business_companies WHERE org=? AND name=? AND company<>?',[$org,$company,$companyId])) fail('That company name is in use.');
+    $registration=field('registration',80,true);
+    $signatory=field('signatory',120,true);
+    [$logo,$logoMime]=quoteBrandImage('logo','company logo');
+    [$stamp,$stampMime]=quoteBrandImage('stamp','company stamp');
+    $clearLogo=field('clear_logo',1,true)==='1';
+    $clearStamp=field('clear_stamp',1,true)==='1';
+    txn(function() use($u,$org,$companyId,$name,$address,$tax,$email,$phone,$website,$registration,$signatory,$logo,$logoMime,$stamp,$stampMime,$clearLogo,$clearStamp) {
+        $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
+        $member=one('SELECT role,enabled FROM users WHERE org=? AND id=?',[$org,$u['id']]);
+        allow($workspace && businessWritable($workspace) && $member && $member['enabled'] && $member['role']==='Admin');
+        if (one('SELECT company FROM business_companies WHERE org=? AND name=? AND company<>?',[$org,$name,$companyId])) fail('That company name is in use.');
         if (one('SELECT company FROM business_companies WHERE org=? AND company=?',[$org,$companyId])) {
-            query('UPDATE business_companies SET name=?,address=?,tax_id=?,font=? WHERE org=? AND company=?',[$company,$address,$tax,$font,$org,$companyId]);
-            if ($clear || $logo!==null) query('UPDATE business_companies SET logo=?,logo_mime=? WHERE org=? AND company=?',[$logo,$mime,$org,$companyId]);
+            query("UPDATE business_companies SET name=?,address=?,tax_id=?,font='sans',profile_email=?,profile_phone=?,website=?,registration=?,signatory=? WHERE org=? AND company=?",
+                [$name,$address,$tax,$email,$phone,$website,$registration,$signatory,$org,$companyId]);
+            if ($clearLogo || $logo!==null) query('UPDATE business_companies SET logo=?,logo_mime=? WHERE org=? AND company=?',[$logo,$logoMime,$org,$companyId]);
+            if ($clearStamp || $stamp!==null) query('UPDATE business_companies SET stamp=?,stamp_mime=? WHERE org=? AND company=?',[$stamp,$stampMime,$org,$companyId]);
         } else {
-            query('INSERT INTO business_companies(org,company,name,address,tax_id,font,logo,logo_mime) VALUES(?,?,?,?,?,?,?,?)',[$org,$companyId,$company,$address,$tax,$font,$logo,$mime]);
+            query('INSERT INTO business_companies(org,company,name,address,tax_id,profile_email,profile_phone,website,registration,signatory,logo,logo_mime,stamp,stamp_mime) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                [$org,$companyId,$name,$address,$tax,$email,$phone,$website,$registration,$signatory,$logo,$logoMime,$stamp,$stampMime]);
         }
         advanceBusinessWorkspace($org);
     });
@@ -52,14 +76,21 @@ function saveBusinessOffer(array $job,int $actor): void {
         [hash('sha256','vendor-offer|'.$job['org'].'|'.$jobId.'|'.$vendor['id'].'|'.$hash)]);
 }
 
-function quoteLine(string $name,string $specs,int $unit,int $quantity): array {
+function quoteLine(string $name,string $specs,int $unit,int $quantity,string $hsn,string $unitLabel): array {
     if ($quantity>10000) fail('Use a quantity of 10,000 or less per line.');
-    return ['name'=>$name,'specs'=>$specs,'unit'=>$unit,'quantity'=>$quantity,'amount'=>$unit*$quantity];
+    if ($hsn!=='' && !preg_match('/^[0-9]{4,8}$/D',$hsn)) fail('Enter a 4–8 digit HSN or SAC code.');
+    return ['name'=>$name,'specs'=>$specs,'unit'=>$unit,'quantity'=>$quantity,'amount'=>$unit*$quantity,'hsn'=>$hsn,'unit_label'=>$unitLabel?:'Nos'];
 }
 
 function issueBusinessQuote(array $u,array $job): void {
     $id=(int)$job['id'];
     $org=(int)$u['org'];
+    $brand=businessCompany($org,(int)$job['company'],true);
+    if (!companyProfileReady($brand)) fail('Ask a workspace administrator to complete this company profile before issuing quotations.');
+    $issuer=employeeProfile($u);
+    if (!$issuer) fail('Complete your employee profile under Account before issuing a quotation.');
+    $includeStamp=field('include_stamp',1,true)==='1';
+    if ($includeStamp && !$brand['stamp']) fail('A company administrator needs to upload a stamp first.');
     $offerId=number('offer',0);
     $offer=$offerId?one('SELECT * FROM business_offers WHERE id=? AND job=? AND valid_until>=DATE(UTC_TIMESTAMP() + INTERVAL 330 MINUTE)',[$offerId,$id]):null;
     if ($offerId && !$offer) fail('Choose a current offer from this pricing request.');
@@ -74,37 +105,44 @@ function issueBusinessQuote(array $u,array $job): void {
     $cost=(int)($offer['unit_amount']??0);
     $unit=$custom!==''?businessMoney($custom):intdiv($cost*(10000+$markup)+5000,10000);
     $specs=field('customer_specs',1500,true)?:($offer['specs']??$product['details']);
-    $lines=[quoteLine($product['name'],$specs,$unit,number('quantity'))];
-    for ($index=1;$index<=3;$index++) {
-        $label=field('line_name_'.$index,180,true);
+    $lines=[quoteLine($product['name'],$specs,$unit,number('quantity'),field('hsn',8,true),field('unit_label',24,true))];
+    $lineNames=preg_grep('/^line_name_[1-9][0-9]*$/D',array_keys($_POST));
+    natsort($lineNames);
+    foreach ($lineNames as $key) {
+        $index=(int)substr($key,strlen('line_name_'));
+        if ($index>=QUOTE_MAX_LINES) fail('A quotation can contain up to '.QUOTE_MAX_LINES.' line items.');
+        $label=field($key,180,true);
         if ($label==='') continue;
-        $lines[]=quoteLine($label,field('line_specs_'.$index,500,true),businessMoney(field('line_price_'.$index)),number('line_qty_'.$index));
+        $lines[]=quoteLine($label,field('line_specs_'.$index,500,true),businessMoney(field('line_price_'.$index)),number('line_qty_'.$index),field('line_hsn_'.$index,8,true),field('line_unit_'.$index,24,true));
     }
     $subtotal=array_sum(array_column($lines,'amount'));
     // Split quotient and remainder to keep fixed-point calculations within the integer range.
     $taxAmount=intdiv($subtotal,10000)*$tax+intdiv(($subtotal%10000)*$tax+5000,10000);
-    $brand=businessCompany($org,(int)$job['company'],true);
     $valid=day('valid_until');
     if ($valid<indiaToday()) fail('Enter a quotation expiry date on or after today.');
     $snapshot=[
-        'company'=>$brand['name'],'address'=>$brand['address']??'','tax_id'=>$brand['tax_id']??'','font'=>$brand['font']??'sans',
+        'company'=>$brand['name'],'address'=>$brand['address']??'','tax_id'=>$brand['tax_id']??'','font'=>'sans',
+        'company_email'=>$brand['profile_email'],'company_phone'=>$brand['profile_phone'],
+        'company_website'=>$brand['website'],'company_registration'=>$brand['registration'],
+        'prepared_by'=>$issuer,'signatory'=>$brand['signatory'],
         'customer'=>$customer['name'],'customer_address'=>field('customer_address',3000,true),
         'customer_email'=>$customer['email'],'customer_phone'=>$customer['phone'],'currency'=>$job['currency'],'valid_until'=>$valid,
         'lines'=>$lines,'subtotal'=>$subtotal,'tax_rate'=>$tax,'tax'=>$taxAmount,'total'=>$subtotal+$taxAmount,
-        'terms'=>field('terms',5000,true),
+        'terms'=>field('terms',5000,true),'buyer_reference'=>field('buyer_reference',120,true),
+        'payment_terms'=>field('payment_terms',600,true),'delivery_terms'=>field('delivery_terms',600,true),
         'tax_mode'=>isset($_POST['tax_mode'])?choice('tax_mode',['GST','IGST','CGST_SGST']):'GST',
         'place_of_supply'=>field('place_of_supply',100,true),
         'customer_tax_id'=>field('customer_tax_id',80,true),
     ];
-    query('INSERT INTO business_quotes(job,author,snapshot,logo,logo_mime,created) VALUES(?,?,?,?,?,UTC_TIMESTAMP())',
-        [$id,$u['id'],json_encode($snapshot,JSON_THROW_ON_ERROR),$brand['logo']??null,$brand['logo_mime']??null]);
+    query('INSERT INTO business_quotes(job,author,snapshot,logo,logo_mime,stamp,stamp_mime,created) VALUES(?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+        [$id,$u['id'],json_encode($snapshot,JSON_THROW_ON_ERROR),$brand['logo']??null,$brand['logo_mime']??null,$includeStamp?$brand['stamp']:null,$includeStamp?$brand['stamp_mime']:null]);
     $quote=(int)db()->lastInsertId();
     query("UPDATE business_jobs SET state='Quoted',party=? WHERE id=?",[$customer['id'],$id]);
     businessEvent($job,(int)$u['id'],'Quotation issued','Quotation AZ-'.str_pad((string)$quote,6,'0',STR_PAD_LEFT).($offer?' · Vendor offer #'.$offerId:''));
 }
 
 function businessQuoteRecord(array $u,int $id,bool $lock=false): array {
-    $quote=one('SELECT q.* FROM business_quotes q JOIN business_jobs j ON j.id=q.job WHERE q.id=? AND j.org=?',[$id,$u['org']]);
+    $quote=one('SELECT q.*,u.name AS issuer_name FROM business_quotes q JOIN business_jobs j ON j.id=q.job LEFT JOIN users u ON u.id=q.author WHERE q.id=? AND j.org=?',[$id,$u['org']]);
     if (!$quote) fail('Quotation unavailable.');
     businessJob($u,(int)$quote['job'],'quote',$lock);
     return $quote;
@@ -128,7 +166,7 @@ function quoteShareUrl(string $token): string {
 
 function quoteShareRecord(mixed $key): ?array {
     if (!is_string($key) || !preg_match('/\A[0-9a-f]{64}\z/',$key)) return null;
-    return one('SELECT q.* FROM business_quote_shares s JOIN business_quotes q ON q.id=s.quotation WHERE s.token_hash=? AND s.expires>UTC_TIMESTAMP()',
+    return one('SELECT q.*,u.name AS issuer_name FROM business_quote_shares s JOIN business_quotes q ON q.id=s.quotation LEFT JOIN users u ON u.id=q.author WHERE s.token_hash=? AND s.expires>UTC_TIMESTAMP()',
         [hash('sha256',$key)]);
 }
 
@@ -218,47 +256,4 @@ function quoteShareControls(array $u,int $id,array $quote): void {
     if (!$live && $quote['valid_until']<indiaToday()) echo '<p>Issue a current quotation to create a new link.</p>';
     elseif (!$live && !businessWritable($u)) echo '<p>Link creation is available with an active workspace license.</p>';
     echo '</section>';
-}
-
-function businessQuoteDocument(array $row,?array $u,?string $shareKey=null): void {
-    $id=(int)$row['id'];
-    $quote=json_decode($row['snapshot'],true,512,JSON_THROW_ON_ERROR);
-    $reference=quoteReference($id);
-    $font=isset(QUOTE_FONTS[$quote['font']])?$quote['font']:'sans';
-    $embedded=androidBusinessView();
-    echo '<main class="quote-document quote-'.h($font).($embedded?' embedded':'').'"><nav class="quote-actions" aria-label="Quotation actions">';
-    if ($u) echo '<a href="/?p=quote&amp;id='.(int)$row['job'].'">Back to pricing request</a><a href="#share-quotation">Share quotation</a>';
-    if (!$embedded) echo '<button type="button" data-print>Print or save PDF</button>';
-    echo '</nav><article class="quote-paper"><header class="quote-head"><div>';
-    $logo=$shareKey===null?'/?p=quote_logo&id='.$id:'/?p=quote_shared_logo&key='.$shareKey;
-    if ($row['logo']) echo '<img class="quote-logo" alt="" src="'.h($logo).'">';
-    echo '<h2>'.h($quote['company']).'</h2><p>'.nl2br(h($quote['address'])).'</p>';
-    if ($quote['tax_id']) echo '<p>Tax registration '.h($quote['tax_id']).'</p>';
-    echo '</div><div><h1>Quotation</h1><strong>'.h($reference).'</strong><p>Issued '.h(indiaTime($row['created'],'j M Y')).'<br>Valid through '.h(indiaDate($quote['valid_until'])).'</p></div></header>';
-    echo '<section class="quote-customer"><h3>Prepared for</h3><strong>'.h($quote['customer']).'</strong><p>'.nl2br(h($quote['customer_address'])).'<br>'.h($quote['customer_email']).'</p>';
-    if (!empty($quote['customer_tax_id'])) echo '<p>Customer GSTIN '.h($quote['customer_tax_id']).'</p>';
-    if (!empty($quote['place_of_supply'])) echo '<p>Place of supply '.h($quote['place_of_supply']).'</p>';
-    echo '</section>';
-    echo '<div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Item / configuration</th><th scope="col">Qty</th><th scope="col">Unit price</th><th scope="col">Amount</th></tr></thead><tbody>';
-    foreach ($quote['lines'] as $line) {
-        echo '<tr><td><strong>'.h($line['name']).'</strong><small>'.nl2br(h($line['specs'])).'</small></td><td>'.(int)$line['quantity'].'</td><td>'.h(businessAmount($line['unit'])).'</td><td>'.h(businessAmount($line['amount'])).'</td></tr>';
-    }
-    echo '</tbody></table></div><dl class="quote-totals"><dt>Taxable value</dt><dd>'.h(businessAmount($quote['subtotal'])).'</dd>';
-    $mode=$quote['tax_mode']??'Tax';
-    if ($mode==='CGST_SGST') {
-        $split=intdiv($quote['tax'],2);
-        $rate=rtrim(rtrim(number_format($quote['tax_rate']/200,3,'.',''),'0'),'.');
-        echo '<dt>CGST ('.h($rate).'%)</dt><dd>'.h(businessAmount($split)).'</dd><dt>SGST ('.h($rate).'%)</dt><dd>'.h(businessAmount($quote['tax']-$split)).'</dd>';
-    } else {
-        echo '<dt>'.h($mode).' ('.h(businessAmount($quote['tax_rate'])).'%)</dt><dd>'.h(businessAmount($quote['tax'])).'</dd>';
-    }
-    echo '<dt>Total '.h($quote['currency']).'</dt><dd>'.h(businessAmount($quote['total'])).'</dd></dl>';
-    if ($quote['terms']) echo '<section class="quote-terms"><h3>Commercial terms</h3><p>'.nl2br(h($quote['terms'])).'</p></section>';
-    echo '</article>';
-    if ($u) {
-        echo '<div id="share-quotation">';
-        quoteShareControls($u,$id,$quote);
-        echo '</div>';
-    }
-    echo '</main>';
 }

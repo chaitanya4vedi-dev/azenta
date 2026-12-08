@@ -2,6 +2,11 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') exit(1);
 require dirname(__DIR__).'/app/core.php';
+if (is_file(dirname(__DIR__).'/vendor/autoload.php')) {
+    foreach (['dom','gd','iconv'] as $extension) {
+        if (!extension_loaded($extension)) throw new RuntimeException('Quotation PDFs require PHP '.$extension.' before this release can activate.');
+    }
+}
 if ((int)query("SELECT GET_LOCK('azenta_schema',30)")->fetchColumn()!==1) throw new RuntimeException('Another migration is running.');
 try {
     query('CREATE TABLE IF NOT EXISTS migrations (name VARCHAR(100) PRIMARY KEY, checksum CHAR(64) NOT NULL)');

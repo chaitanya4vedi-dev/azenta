@@ -85,16 +85,28 @@ function action(): never {
     }
     if ($op==='license') {
         allow((bool)$u['platform']);
-        txn(function(){
-            $id=number('org'); $lic=one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$id]); allow((bool)$lic);
-            $seats=number('seats'); if ($seats<(int)one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$id])['n']) fail('Seat count must cover current members.');
-            query('UPDATE organizations SET plan=?,expires=?,seats=? WHERE id=?',[choice('plan',['Trial','Licensed']),day('expires'),$seats,$id]);
+        $licensedOrg=txn(function(): ?int {
+            $id=number('org');
+            $lic=one('SELECT id,owner_id,plan,expires FROM organizations WHERE id=? FOR UPDATE',[$id]);
+            allow((bool)$lic);
+            $seats=number('seats');
+            if ($seats<(int)one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$id])['n']) fail('Seat count must cover current members.');
+            $plan=choice('plan',['Trial','Licensed']);
+            $expiry=day('expires');
+            query('UPDATE organizations SET plan=?,expires=?,seats=? WHERE id=?',[$plan,$expiry,$seats,$id]);
+            if ($plan!=='Licensed' || $expiry<indiaToday() || ($lic['plan']==='Licensed' && $lic['expires']>=indiaToday())) return null;
+            $adminIds=array_column(rows("SELECT id FROM users WHERE org=? AND enabled=1 AND (role='Admin' OR id=?)",[$id,$lic['owner_id']]),'id');
+            addAlerts($adminIds,'work','Workspace license activated','/?p=companies',
+                'Complete the company profile, add a logo or stamp, and invite your quotation team.');
+            return $id;
         });
+        if ($licensedOrg!==null) register_shutdown_function('dispatchAfterResponse',$licensedOrg);
         notice('Workspace license updated.'); jump('platform');
     }
     if (in_array($op,['privacy_ack','privacy_open','privacy_reply'],true)) privacyAction($u,$op);
     if ($op==='notification_test') sendTestNotification($u);
     if ($op==='notification_settings') saveNotificationSettings($u);
+    if ($op==='employee_profile') saveEmployeeProfile($u);
     if (in_array($op,['quote_share_create','quote_share_revoke'],true)) quoteShareAction($u,$op);
     if ($op==='resolve_incident') {
         allow((bool)$u['platform']);

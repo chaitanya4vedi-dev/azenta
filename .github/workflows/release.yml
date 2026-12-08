@@ -34,7 +34,9 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: pdo_mysql, zip, simplexml, dom
+          extensions: pdo_mysql, zip, simplexml, dom, gd, iconv
+      - name: Install quotation dependencies
+        run: composer install --no-dev --prefer-dist --no-interaction
       - name: Validate PHP and exercise workspace flows
         run: |
           find app bin public -name '*.php' -exec php -l {} \;
@@ -131,6 +133,12 @@ jobs:
         run: |
           zip -q bin/azenta-tally-workstation.zip README.md bin/Test-AzentaTally.ps1 bin/tally-workstation.php \
             app/core.php app/business.php app/companies.php app/imports.php app/connectors.php app/tally-ingress.php
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: dom, gd, iconv
+      - name: Package quotation dependencies
+        run: composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader
       - name: Activate verified release on MilesWeb
         env:
           DEPLOY_KEY: ${{ secrets.AZENTA_SSH_KEY }}
@@ -173,7 +181,7 @@ jobs:
           fi
           trap 'rm -f "$RUNNER_TEMP/azenta-firebase-service-account.json" "$RUNNER_TEMP/azenta-conference.json" "$RUNNER_TEMP/azenta-release-dispatch.hash"' EXIT
           release="r-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          tar czf - app bin public database -C "$RUNNER_TEMP" "${private_files[@]}" | ssh -o BatchMode=yes "$remote" "$release"
+          tar czf - app bin public database vendor -C "$RUNNER_TEMP" "${private_files[@]}" | ssh -o BatchMode=yes "$remote" "$release"
           curl --fail --retry 3 https://azenta.ashki.in/?p=health
           curl --fail-with-body --retry 4 --retry-all-errors --retry-delay 3 --max-time 40 \
             -H 'Accept: application/json' -H "X-Azenta-Release-Key: $RELEASE_DISPATCH_KEY" \

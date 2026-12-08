@@ -4,7 +4,6 @@ declare(strict_types=1);
 const BUSINESS_SOURCES=['tally'=>'Tally','odoo'=>'Odoo','zoho'=>'Zoho Books','manual'=>'Manual'];
 const CATALOG_TYPES=['customer'=>'Customer','vendor'=>'Vendor','product'=>'Product','contact'=>'Contact'];
 const BUSINESS_CURRENCIES=['INR','USD','EUR','GBP','AED','SGD','CAD','AUD'];
-const QUOTE_FONTS=['sans'=>'Manrope','serif'=>'Serif','mono'=>'Monospace'];
 
 function businessLead(array $u): bool {
     return $u['role']!=='Employee';
@@ -171,7 +170,7 @@ function businessAction(array $u,string $op): never {
         }
         companyJump('imports',$company);
     }
-    if ($op==='business_brand') { saveBusinessBrand($u,$company); notice('Quotation branding saved.'); companyJump(($_POST['return_page']??'')==='companies'?'companies':'quotes',$company); }
+    if ($op==='business_brand') { saveBusinessBrand($u,$company); notice('Company profile saved.'); companyJump(($_POST['return_page']??'')==='companies'?'companies':'quotes',$company); }
     $kind=choice('kind',['bill','quote']);
     $page=$kind==='bill'?'bill':'quote';
     $id=txn(function() use($u,$op,$kind,$org,$actor,$company) {

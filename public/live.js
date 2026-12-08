@@ -145,6 +145,39 @@ document.querySelectorAll('[data-print]').forEach((button) => {
   button.addEventListener('click', () => window.print());
 });
 
+for (const picker of document.querySelectorAll('[data-quote-line-picker]')) {
+  const fallback = picker.querySelector('[data-quote-line-fallback]');
+  const list = picker.querySelector('[data-quote-line-list]');
+  const lines = [...list.querySelectorAll('[data-quote-line]')];
+  const add = picker.querySelector('[data-quote-add-line]');
+  const status = picker.querySelector('[data-quote-line-status]');
+
+  function updateAddButton() {
+    add.disabled = lines.every(line => !line.hidden);
+    status.textContent = add.disabled ? 'All ' + (lines.length + 1) + ' lines added.' : '';
+  }
+
+  for (const line of lines) {
+    const fields = [...line.querySelectorAll('input, textarea')];
+    line.hidden = !fields.some(field => field.value);
+    for (const field of fields) field.disabled = line.hidden;
+  }
+  fallback.replaceWith(list);
+  add.hidden = false;
+  updateAddButton();
+
+  add.addEventListener('click', () => {
+    const line = lines.find(item => item.hidden);
+    if (!line) return;
+    line.hidden = false;
+    line.open = true;
+    const fields = line.querySelectorAll('input, textarea');
+    for (const field of fields) field.disabled = false;
+    fields[0].focus();
+    updateAddButton();
+  });
+}
+
 for (const group of document.querySelectorAll('[data-copy-value]')) {
   const button = group.querySelector('button');
   const value = group.querySelector('input');
