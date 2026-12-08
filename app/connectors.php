@@ -157,7 +157,7 @@ function tallyBusinessRows(array $config): Generator {
     $variables='<STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>'.$company.'</SVCURRENTCOMPANY></STATICVARIABLES>';
     $masters=[
         'Ledgers'=>['Ledger','combined',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN']],
-        'Stock Items'=>['Stock Item','product',['Name','GUID','Parent','Description','BaseUnits','GSTHSNCode','OpeningBalance']],
+        'Stock Items'=>['Stock Item','product',['Name','GUID','Parent','Category','PartNo','Description','BaseUnits','AdditionalUnits','GSTHSNCode','OpeningBalance','ClosingBalance']],
     ];
     foreach ($masters as $report=>[$type,$kind,$fields]) {
         $id=$type==='Ledger'?'AzentaLedgerImport':'AzentaStockImport';
@@ -166,10 +166,26 @@ function tallyBusinessRows(array $config): Generator {
             '<TDL><TDLMESSAGE><COLLECTION NAME="'.$id.'"><TYPE>'.$type.'</TYPE>'.$methods.'</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>';
         yield from tallyExportRows(tallyResponse($config,$report,$request),$kind,$currency);
     }
+    if (isset($config['voucher_from']) || isset($config['voucher_to'])) {
+        $from=tallyVoucherDate($config['voucher_from']??null);
+        $to=tallyVoucherDate($config['voucher_to']??null);
+        if ($to<$from || $from->diff($to)->days>366) throw new RuntimeException('Choose an invoice history period of up to 366 days.');
+        $dates='<SVFROMDATE TYPE="Date">'.$from->format('d-M-Y').'</SVFROMDATE><SVTODATE TYPE="Date">'.$to->format('d-M-Y').'</SVTODATE>';
+        $parameters=str_replace('</STATICVARIABLES>',$dates.'</STATICVARIABLES>',$variables);
+        $request='<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Data</TYPE><ID>DayBook</ID></HEADER>'
+            .'<BODY><DESC>'.$parameters.'</DESC></BODY></ENVELOPE>';
+        yield from tallyVoucherRows(tallyResponse($config,'Day Book',$request),$currency);
+    }
     foreach (['Bills Receivable'=>'customer','Bills Payable'=>'vendor'] as $report=>$type) {
         $request='<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>'.$report.'</REPORTNAME>'.$variables.'</REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>';
         yield from tallyExportRows(tallyResponse($config,$report,$request),'bill',$currency,$type);
     }
+}
+
+function tallyVoucherDate(mixed $value): DateTimeImmutable {
+    $date=is_string($value)?DateTimeImmutable::createFromFormat('!Y-m-d',$value):false;
+    if (!$date || $date->format('Y-m-d')!==$value) throw new RuntimeException('Use YYYY-MM-DD for the Tally invoice history dates.');
+    return $date;
 }
 
 function tallyResponse(array $config,string $report,string $request): SimpleXMLElement {

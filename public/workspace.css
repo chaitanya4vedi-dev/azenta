@@ -385,3 +385,4 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
   }
   .shell .business-list-table .business-status { white-space:normal; }
 }
+.catalog-picker{display:grid;gap:7px}.catalog-picker [hidden]{display:none}.catalog-picker small:empty{display:none}.catalog-picker input[type=search]{background:#edf5f2}

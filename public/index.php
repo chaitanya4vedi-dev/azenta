@@ -9,6 +9,7 @@ require dirname(__DIR__).'/app/import-preview.php';
 require dirname(__DIR__).'/app/tally-ingress.php';
 require dirname(__DIR__).'/app/quotes.php';
 require dirname(__DIR__).'/app/business-ui.php';
+require dirname(__DIR__).'/app/business-search.php';
 require dirname(__DIR__).'/app/privacy.php';
 require dirname(__DIR__).'/app/native.php';
 require dirname(__DIR__).'/app/push.php';
@@ -26,6 +27,10 @@ try {
     if ($_SERVER['REQUEST_METHOD']==='POST') action();
     if ($p==='health') { query('SELECT id,category FROM alerts LIMIT 1'); query('SELECT id FROM business_jobs LIMIT 1'); header('Content-Type: application/json'); echo '{"ok":true}'; exit; }
     $u=me();
+    if ($p==='business_lookup') {
+        if (!$u) { http_response_code(401); header('Content-Type: application/json'); echo '{}'; exit; }
+        businessSearchApi($u);
+    }
     if ($p==='tally_workstation') {
         if (!$u || $u['role']!=='Admin') { http_response_code(403); exit; }
         $bundle=dirname(__DIR__).'/bin/azenta-tally-workstation.zip';
@@ -71,6 +76,7 @@ try {
             if ($u['expires']<indiaToday()) echo '<p class="notice">License expired. Workspace records are read-only.</p>';
             if ($p==='home'||$p==='objectives') overview($u,$p==='home');
             elseif ($p==='objective') objectivePage($u,$id);
+            elseif ($p==='business_search') businessSearchPage($u);
             elseif ($p==='task_discussion') taskDiscussionPage($u,$id);
             elseif ($p==='conference') conferencePage($u,$id);
             elseif ($p==='bills'||$p==='quotes') businessList($u,$p==='bills'?'bill':'quote');
@@ -100,7 +106,7 @@ try {
             error_log('Azenta incident storage unavailable: '.get_class($loggingError));
         }
     }
-    if (($_SERVER['HTTP_ACCEPT']??'')==='application/json' || in_array($p,['api','native','business_revision','tally_sync'],true)) {
+    if (($_SERVER['HTTP_ACCEPT']??'')==='application/json' || in_array($p,['api','native','business_revision','tally_sync','business_lookup'],true)) {
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['error'=>$expected?$e->getMessage():'The service could not complete this request. Try again.']);
         exit;

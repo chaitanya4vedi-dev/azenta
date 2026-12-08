@@ -63,6 +63,10 @@ final class WorkspaceIcon extends View {
             }
             case "back" -> line(canvas, 14, 5, 7, 12, 14, 19);
             case "next" -> line(canvas, 9, 5, 16, 12, 9, 19);
+            case "search" -> {
+                canvas.drawCircle(10, 10, 6, paint);
+                line(canvas, 14.5f, 14.5f, 21, 21);
+            }
             case "menu" -> {
                 canvas.drawCircle(12, 5, .8f, paint);
                 canvas.drawCircle(12, 12, .8f, paint);

@@ -186,3 +186,64 @@ if (businessFeed) {
   setInterval(refreshBusinessRecord, 5000);
   document.addEventListener('visibilitychange', refreshBusinessRecord);
 }
+(() => {
+  const pickers = new WeakMap();
+  function setup() {
+    for (const picker of document.querySelectorAll('[data-catalog-picker]')) {
+      if (pickers.has(picker)) continue;
+      const label = picker.querySelector('[data-catalog-query]');
+      const input = label.querySelector('input');
+      const select = picker.querySelector('select');
+      const status = picker.querySelector('[data-catalog-status]');
+      const original = [...select.options].map(option => [option.text, option.value]);
+      let timer, request;
+      label.hidden = false;
+      pickers.set(picker, true);
+      input.addEventListener('input', () => {
+        clearTimeout(timer);
+        request?.abort();
+        const q = input.value.trim();
+        const selected = select.selectedOptions[0];
+        if (!q) {
+          select.replaceChildren(...original.map(([text, value]) => new Option(text, value)));
+          if (selected && ![...select.options].some(option => option.value === selected.value)) select.add(selected);
+          if (selected) select.value = selected.value;
+          status.textContent = '';
+          return;
+        }
+        timer = setTimeout(async () => {
+          const controller = new AbortController();
+          request = controller;
+          try {
+            const params = new URLSearchParams({p: 'business_lookup', mode: 'picker', q,
+              company: picker.dataset.company, kinds: picker.dataset.kinds, job: picker.dataset.job});
+            const response = await fetch('/?' + params, {signal: controller.signal});
+            if (!response.ok) throw new Error('Search failed');
+            const {items} = await response.json();
+            if (controller.signal.aborted || input.value.trim() !== q) return;
+            const current = select.selectedOptions[0];
+            const placeholder = new Option('Choose a matching record', '', true, true);
+            placeholder.disabled = true;
+            select.replaceChildren(placeholder);
+            if (original.some(([, value]) => value === '0')) select.add(new Option('None', '0'));
+            for (const item of items) {
+              select.add(new Option([item.name, item.sku, item.source].filter(Boolean).join(' · '), item.id));
+            }
+            if (current?.value && ![...select.options].some(option => option.value === current.value)) {
+              select.add(new Option(current.text, current.value));
+            }
+            if (current?.value) select.value = current.value;
+            status.textContent = items.length ? items.length + ' matches. Choose a record below.' : 'No matches.';
+          } catch (error) {
+            if (error.name !== 'AbortError') status.textContent = 'Could not search. Try again.';
+          }
+        }, 250);
+      });
+    }
+  }
+  setup();
+  new MutationObserver(records => {
+    if (records.some(record => [...record.addedNodes].some(node => node.nodeType === 1 &&
+      (node.matches('[data-catalog-picker]') || node.querySelector('[data-catalog-picker]'))))) setup();
+  }).observe(document.body, {childList: true, subtree: true});
+})();

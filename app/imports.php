@@ -167,8 +167,13 @@ function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?st
     if (in_array($kind,['combined','product'],true)) {
         foreach ($xml->xpath('//STOCKITEM') as $node) {
             $name=(string)($node['NAME']?:$node->NAME);
+            $partNumber=tallyTag($node,['PARTNO','PARTNUMBER','SKU']);
+            if ($partNumber==='') $partNumber=trim((string)($node->xpath('./PARTNO.LIST/PARTNO')[0]??''));
             $records[]=['kind'=>'product','external_id'=>(string)$node->GUID?:$name,'name'=>$name,'details'=>(string)$node->DESCRIPTION,
-                'group'=>(string)$node->PARENT,'unit'=>(string)$node->BASEUNITS,'hsn'=>(string)$node->GSTHSNCODE,'opening_balance'=>(string)$node->OPENINGBALANCE];
+                'sku'=>$partNumber,'group'=>(string)$node->PARENT,'category'=>(string)$node->CATEGORY,
+                'unit'=>(string)$node->BASEUNITS,'additional_units'=>(string)$node->ADDITIONALUNITS,
+                'hsn'=>(string)$node->GSTHSNCODE,'opening_balance'=>(string)$node->OPENINGBALANCE,
+                'closing_balance'=>(string)$node->CLOSINGBALANCE];
         }
     }
     if (in_array($kind,['combined','bill'],true)) {

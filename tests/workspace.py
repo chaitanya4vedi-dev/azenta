@@ -251,6 +251,11 @@ bills = admin.request("/?p=bills")
 bill = re.search(r'p=bill&amp;id=(\d+)">Invoice INV-44', bills)[1]
 bill_path = "/?p=bill&id=" + bill
 assert "32,000.00" in bills and "Overdue" in bills
+assert any(item["type"] == "Product" and item["title"] == "Lenovo Workstation"
+           for item in json.loads(admin.request("/?p=business_lookup&q=workstation+lenovo"))["items"])
+assert not json.loads(outside.request("/?p=business_lookup&q=Lenovo"))["items"]
+assert not json.loads(employee.request("/?p=business_lookup&q=INV-44"))["items"]
+employee.request("/?p=business_lookup&mode=picker&kinds=vendor&q=North", expected=422)
 employee.request(bill_path, expected=422)
 outside.request(bill_path, expected=422)
 admin.post(bill_path, "business_assign", kind="bill", job=bill,
@@ -279,13 +284,15 @@ subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
 assert admin.request(bill_path).split('data-refresh-section="history"')[-1].count("Invoice overdue") == 1
 
 xml = b"""<ENVELOPE><LEDGER NAME="Tally XML customer"><GUID>l-400</GUID><PARENT>Sundry Debtors</PARENT>
-<LEDGERMOBILE>+919000000126</LEDGERMOBILE></LEDGER><STOCKITEM NAME="Tally XML item"><GUID>p-400</GUID></STOCKITEM>
+<LEDGERMOBILE>+919000000126</LEDGERMOBILE></LEDGER><STOCKITEM NAME="Tally XML item"><GUID>p-400</GUID><PARTNO>SKU-407-Q</PARTNO></STOCKITEM>
 <BILLFIXED><BILLNAME>XML invoice</BILLNAME><BILLPARTY>Tally XML customer</BILLPARTY><BILLDATE>20261205</BILLDATE><BILLDUE>20261230</BILLDUE></BILLFIXED><BILLCL>1250.00 Dr</BILLCL></ENVELOPE>"""
 preview = admin.accounting_upload("tally", "auto", "tally.xml", xml)
 assert "3 records recognized" in preview
 assert "3 source records processed" in admin.commit_accounting(preview, "combined")
 assert "XML invoice" in admin.request("/?p=bills")
 assert "Tally XML item" in admin.request("/?p=catalog")
+sku_lookup = json.loads(admin.request("/?p=business_lookup&mode=picker&kinds=product&q=sku-407-q"))["items"]
+assert sku_lookup and sku_lookup[0]["sku"] == "SKU-407-Q"
 voucher = b"""<ENVELOPE><VOUCHER VCHTYPE="Sales"><DATE>20261205</DATE><VOUCHERNUMBER>XML invoice</VOUCHERNUMBER>
 <PARTYLEDGERNAME>Tally XML customer</PARTYLEDGERNAME><NARRATION>Workstation sale</NARRATION>
 <ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Tally XML item</STOCKITEMNAME><BILLEDQTY>1 No</BILLEDQTY><AMOUNT>5000</AMOUNT></ALLINVENTORYENTRIES.LIST>

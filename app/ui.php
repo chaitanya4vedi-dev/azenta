@@ -30,7 +30,8 @@ function androidDownload(bool $force=false): void {
     if (!is_readable(dirname(__DIR__).'/public'.$path)) return;
     $review=($release['delivery']??null)==='review';
     echo '<div class="app-download"><a href="'.h($path).'" download>Download Azenta for Android</a>';
-    if ($review) echo '<small>Install review in progress. If Play Protect blocks installation, use Azenta in your browser.</small>';
+    echo '<small>Signed Android release '.h($release['versionName']??$version).'.</small>';
+    if ($review) echo '<small>If Google Play Protect blocks this download at install time, use Azenta in your browser. Automatic updates are paused.</small>';
     echo '</div>';
 }
 function authPage(string $page): void {
@@ -65,6 +66,7 @@ function navShell(array $u,string $p): void {
     brand();
     echo '<p class="workspace">'.h($u['workspace']).'</p>';
     $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'activity'=>['Activity','◉'],'bills'=>['Outstanding bills','▧'],'quotes'=>['Quotations','▥'],'privacy_cases'=>['Privacy & grievances','◇'],'account'=>['Account & license','◇']];
+    $items=['business_search'=>['Search','⌕']]+$items;
     if ($u['platform']) $items['platform']=['Platform admin','⚙'];
     $quick=['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','bills'=>'Business','activity'=>'Activity'];
     $active=match($p) {
@@ -75,7 +77,7 @@ function navShell(array $u,string $p): void {
         'notifications'=>'account',
         default=>$p,
     };
-    $mobileActive=in_array($p,['bill','quotes','quote','catalog','catalog_item','imports','companies'],true)?'bills':$active;
+    $mobileActive=in_array($p,['bill','quotes','quote','catalog','catalog_item','imports','companies','business_search'],true)?'bills':$active;
     $links='';
     foreach ($items as $key=>[$label,$symbol]) {
         $links.='<a '.($key===$active?'aria-current="page" ':'').'href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';

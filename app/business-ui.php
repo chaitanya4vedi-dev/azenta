@@ -6,7 +6,7 @@ function businessNav(array $u,string $page,int $company): void {
     $profiles=companyProfiles((int)$u['org']);
     echo '<section class="business-bar"><nav class="business-nav" aria-label="Business workspace">';
     $tools=[];
-    foreach (['bills'=>'Outstanding bills','quotes'=>'Quotations','catalog'=>'Catalog','imports'=>'Accounting imports','companies'=>'Companies'] as $key=>$label) {
+    foreach (['bills'=>'Outstanding bills','quotes'=>'Quotations','business_search'=>'Search','catalog'=>'Catalog','imports'=>'Accounting imports','companies'=>'Companies'] as $key=>$label) {
         if (($key==='catalog' && !businessLead($u)) || (in_array($key,['imports','companies'],true) && $u['role']!=='Admin')) continue;
         $link=' href="/?p='.$key.'&amp;company='.$company.'"'.($page===$key?' aria-current="page"':'').'>'.h($label).'</a>';
         if (in_array($key,['catalog','imports','companies'],true)) {
@@ -36,6 +36,14 @@ function catalogOptions(array $u,int $company,array $types,bool $blank=false): a
         $options[$row['id']]=$row['name'].' · '.CATALOG_TYPES[$row['kind']].' · '.BUSINESS_SOURCES[$row['source']];
     }
     return $options;
+}
+
+function businessCatalogPicker(array $u,int $company,string $label,string $name,array $types,bool $blank=false,mixed $selected=null,int $job=0): void {
+    $options=catalogOptions($u,$company,$types,$blank);
+    echo '<div class="catalog-picker" data-catalog-picker data-company="'.$company.'" data-kinds="'.h(implode(',',$types)).'" data-job="'.$job.'">';
+    echo '<label hidden data-catalog-query>'.h('Find '.$label).'<input type="search" autocomplete="off" placeholder="Type a name or SKU"></label>';
+    selectBox($label,$name,$options,$selected);
+    echo '<small role="status" data-catalog-status></small></div>';
 }
 
 function businessAssignmentFields(array $u,array $selected=[]): void {
@@ -82,8 +90,8 @@ function businessList(array $u,string $kind): void {
         drawer($bill?'Add invoice':'New pricing request'); form('business_create',['kind'=>$kind,'company_id'=>$company]);
         input($bill?'Invoice title':'Request title','title');
         if ($bill) input('Invoice reference','reference','text',false);
-        selectBox($bill?'Customer or vendor':'Customer (optional)','party',catalogOptions($u,$company,$bill?['customer','vendor','contact']:['customer','contact'],true));
-        if (!$bill) selectBox('Product','product',catalogOptions($u,$company,['product']));
+        businessCatalogPicker($u,$company,$bill?'customer or vendor':'customer (optional)','party',$bill?['customer','vendor','contact']:['customer','contact'],true);
+        if (!$bill) businessCatalogPicker($u,$company,'product','product',['product']);
         selectBox('Currency','currency',choices(BUSINESS_CURRENCIES),'INR');
         if ($bill) { input('Original invoice amount','amount'); input('Due date','due','date'); }
         area($bill?'Invoice notes':'Required configuration','details','',false);
@@ -261,13 +269,13 @@ function businessQuoteOffers(array $u,array $job): void {
     echo '</section></div>';
     if (businessWritable($u)) {
         drawer('Record vendor offer'); form('business_offer',['job'=>$id,'kind'=>'quote']);
-        selectBox('Vendor','vendor',catalogOptions($u,$company,['vendor']));
+        businessCatalogPicker($u,$company,'vendor','vendor',['vendor'],false,null,$id);
         input('Vendor specifications','specs'); input('Comparison key (optional shared SKU or configuration code)','configuration_key','text',false); input('Unit price ('.$job['currency'].')','unit_amount');
         input('Offer valid through','valid_until','date'); input('Stock and lead time','lead','text',false);
         area('Terms, warranty or call notes','details','',false); endform('Record offer'); echo '</details>';
         if (businessLead($u)) {
             drawer('Issue customer quotation'); form('business_issue',['job'=>$id,'kind'=>'quote','offer_revision'=>$offers?max(array_column($offers,'id')):0]);
-            selectBox('Customer','customer',catalogOptions($u,$company,['customer','contact']),$job['party']);
+            businessCatalogPicker($u,$company,'customer','customer',['customer','contact'],false,$job['party']);
             area('Customer billing address','customer_address','',false);
             selectBox('Pricing basis','offer',[0=>'Set selling price manually']+$active);
             input('Selling price override ('.$job['currency'].')','selling_price','text',false);
