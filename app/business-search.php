@@ -10,8 +10,15 @@ function businessSearchTerms(string $query): array {
     return array_slice(array_values(array_unique(preg_split('/[^\pL\pN]+/u',$query,-1,PREG_SPLIT_NO_EMPTY)?:[])),0,8);
 }
 
-function businessSearchMatches(array $terms,string $expression): string {
-    return $terms?' AND '.implode(' AND ',array_fill(0,count($terms),"LOCATE(LOWER(?),LOWER($expression))>0")):'';
+function businessSearchText(string $expression): string {
+    return "CONVERT($expression USING utf8mb4) COLLATE utf8mb4_unicode_ci";
+}
+
+function businessSearchMatches(array $terms,array $columns): string {
+    if (!$terms) return '';
+    $fields=implode(',',array_map('businessSearchText',$columns));
+    $needle=businessSearchText('?');
+    return ' AND '.implode(' AND ',array_fill(0,count($terms),"LOCATE($needle, CONCAT_WS(' ',$fields))>0"));
 }
 
 function businessCatalogSearch(array $u,int $company,array $kinds,string $query,int $limit=20): array {
@@ -20,7 +27,7 @@ function businessCatalogSearch(array $u,int $company,array $kinds,string $query,
     $terms=businessSearchTerms($query);
     $marks=implode(',',array_fill(0,count($kinds),'?'));
     $sku="COALESCE(JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.sku')),'')";
-    $matches=businessSearchMatches($terms,"CONCAT_WS(' ',name,external_id,details,CAST(attributes AS CHAR),phone,email)");
+    $matches=businessSearchMatches($terms,['name','external_id','details','attributes','phone','email']);
     $limit=max(1,min($limit,100));
     return rows("SELECT id,name,kind,source,$sku AS sku FROM business_catalog
         WHERE org=? AND company=? AND kind IN ($marks)$matches
@@ -41,7 +48,7 @@ function businessSearchResults(array $u,int $company,string $query): array {
         }
     }
     [$scope,$args]=businessScope($u);
-    $matches=businessSearchMatches($terms,"CONCAT_WS(' ',j.title,j.external_id,j.details,party.name,product.name)");
+    $matches=businessSearchMatches($terms,['j.title','j.external_id','j.details','party.name','product.name']);
     foreach (rows("SELECT j.id,j.kind,j.title,j.state,party.name AS party FROM business_jobs j
         LEFT JOIN business_catalog party ON party.id=j.party LEFT JOIN business_catalog product ON product.id=j.product
         WHERE j.org=? AND j.company=?$scope$matches ORDER BY j.id DESC LIMIT 15",[$u['org'],$company,...$args,...$terms]) as $row) {
