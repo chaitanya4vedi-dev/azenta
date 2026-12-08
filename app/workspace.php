@@ -6,20 +6,8 @@ function workspacePage(array $u,string $p): void {
         case 'chat':
             chatPage($u); break;
         case 'meetings':
-            intro('Communication','Meetings','Workspace-wide agenda, meeting links and minutes. All times are in India Standard Time.');
-            if ($u['expires']>=indiaToday()) {
-                drawer('Schedule meeting'); form('meeting',['timezone'=>'Asia/Kolkata']); input('Meeting title','title'); input('Start time (IST)','starts','datetime-local'); input('Meeting link','url','url',false); area('Agenda (optional)','agenda','',false); endform('Schedule meeting'); echo '</details>';
-            }
-            $meetings=rows('SELECT m.*,u.name FROM meetings m JOIN users u ON u.id=m.host WHERE m.org=? ORDER BY starts DESC',[$u['org']]);
-            $nativeCalling=$u['expires']>=indiaToday()&&conferenceConfig()!==null&&is_readable(dirname(__DIR__).'/public/conference-sdk.js');
-            if (!$meetings) emptyBox('No meetings scheduled.');
-            foreach($meetings as $m) { echo '<section class="panel" id="meeting-'.(int)$m['id'].'"><h2>'.h($m['title']).'</h2><small>'.h(indiaTime($m['starts'])).' IST · '.h($m['name']).'</small><h3>Agenda</h3><p>'.nl2br(h($m['agenda'])).'</p>';
-                if ($nativeCalling) echo '<p><a href="/?p=conference&amp;id='.(int)$m['id'].'">Join Azenta call</a></p>';
-                if ($m['url']) echo '<a href="'.h($m['url']).'" target="_blank" rel="noopener noreferrer">Open meeting link</a>';
-                attendees($u,(int)$m['id']);
-                if ($m['minutes']) echo '<h3>Minutes</h3><p>'.nl2br(h($m['minutes'])).'</p>';
-                if (manages($u,(int)$m['host'])) { drawer('Edit minutes'); form('minutes',['meeting'=>$m['id']]); area('Meeting minutes','minutes',$m['minutes']); endform('Save minutes'); echo '</details>'; }
-                echo '</section>'; } break;
+            meetingsPage($u);
+            break;
         case 'team':
             intro('Organization','People','Your reporting line and workspace roles.');
             if ($u['role']==='Admin') { drawer('Invite a colleague'); form('invite'); input('Work email','email','email'); selectBox('Role','role',choices(ROLES)); selectBox('Reports to','manager',ownerOptions($u),$u['id']); endform('Create invitation'); echo '</details>'; }
@@ -57,5 +45,64 @@ function workspacePage(array $u,string $p): void {
             } break;
         default: fail('Page unavailable.');
     }
+}
+
+function meetingsPage(array $u): void {
+    $writable=$u['expires']>=indiaToday();
+    $calling=$writable && conferenceConfig()!==null && is_readable(dirname(__DIR__).'/public/conference-sdk.js');
+    intro('Team calendar','Meetings','Plan the agenda, respond to invitations and join calls. Times are shown in IST.');
+    if ($writable) {
+        drawer('Schedule meeting');
+        form('meeting',['timezone'=>'Asia/Kolkata']);
+        input('Meeting title','title');
+        echo '<div class="meeting-schedule-fields">';
+        input('Start time (IST)','starts','datetime-local');
+        selectBox('Duration','duration',[15=>'15 minutes',30=>'30 minutes',45=>'45 minutes',60=>'1 hour',90=>'1 hour 30 minutes',120=>'2 hours'],60);
+        echo '</div>';
+        area('Agenda (optional)','agenda','',false);
+        input('External meeting link (optional)','url','url',false);
+        endform('Schedule meeting');
+        echo '</details>';
+    }
+    $rows=rows('SELECT m.*,u.name,(TIMESTAMPADD(MINUTE,m.duration_minutes,m.starts)<=UTC_TIMESTAMP()) AS past
+        FROM meetings m JOIN users u ON u.id=m.host WHERE m.org=? ORDER BY m.starts,m.id',[$u['org']]);
+    $past=[]; $upcoming=[];
+    foreach ($rows as $meeting) {
+        if ($meeting['past']) $past[]=$meeting;
+        else $upcoming[]=$meeting;
+    }
+    echo '<section class="meeting-group"><h2>Upcoming</h2>';
+    if (!$upcoming) emptyBox('No upcoming meetings.');
+    foreach ($upcoming as $meeting) meetingCard($u,$meeting,$writable,$calling);
+    echo '</section>';
+    if ($past) {
+        $focus=(int)($_GET['id']??0);
+        $showPast=in_array($focus,array_map('intval',array_column($past,'id')),true);
+        echo '<details class="drawer meeting-history"'.($showPast?' open':'').'><summary>Past meetings · '.count($past).'</summary><div>';
+        foreach (array_reverse($past) as $meeting) meetingCard($u,$meeting,$writable,$calling);
+        echo '</div></details>';
+    }
+}
+
+function meetingCard(array $u,array $meeting,bool $writable,bool $calling): void {
+    $id=(int)$meeting['id'];
+    $past=(bool)$meeting['past'];
+    echo '<section class="panel meeting-card" id="meeting-'.$id.'"><h3>'.h($meeting['title']).'</h3><p class="meeting-meta">'.
+        h(indiaTime($meeting['starts'])).' IST · '.(int)$meeting['duration_minutes'].' min · '.h($meeting['name']).'</p>';
+    if ($meeting['agenda']!=='') echo '<p>'.nl2br(h($meeting['agenda'])).'</p>';
+    echo '<div class="meeting-actions">';
+    if (!$past && $calling) echo '<a class="meeting-link primary" href="/?p=conference&amp;id='.$id.'">Join Azenta call</a>';
+    if (!$past && $meeting['url']!=='') echo '<a class="meeting-link" href="'.h($meeting['url']).'" target="_blank" rel="noopener noreferrer">Open meeting link</a>';
+    echo '<a class="meeting-link" href="/?p=meeting_calendar&amp;id='.$id.'" download>Add to calendar</a></div>';
+    attendees($u,$id,$writable && !$past);
+    if ($meeting['minutes']!=='') echo '<h4>Minutes</h4><p>'.nl2br(h($meeting['minutes'])).'</p>';
+    if ($writable && manages($u,(int)$meeting['host'])) {
+        drawer('Edit minutes');
+        form('minutes',['meeting'=>$id]);
+        area('Meeting minutes','minutes',$meeting['minutes']);
+        endform('Save minutes');
+        echo '</details>';
+    }
+    echo '</section>';
 }
 

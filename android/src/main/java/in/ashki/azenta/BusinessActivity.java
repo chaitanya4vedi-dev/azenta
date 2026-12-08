@@ -137,7 +137,13 @@ public final class BusinessActivity extends Activity {
             }
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                if (sameOrigin(request.getUrl())) return null;
+                Uri target = request.getUrl();
+                if (sameOrigin(target)) {
+                    if ("/fonts/Manrope.ttf".equals(target.getPath()) && "GET".equals(request.getMethod())) {
+                        return new WebResourceResponse("font/ttf", null, getResources().openRawResource(R.font.manrope));
+                    }
+                    return null;
+                }
                 return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
             }
 

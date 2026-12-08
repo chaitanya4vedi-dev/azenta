@@ -42,23 +42,26 @@ function notificationPage(array $u): void {
         if ($devices[0]['last_push_at']) echo '<p>Last accepted by Firebase '.h(indiaTime($devices[0]['last_push_at'])).' IST. Check the Android notification tray to confirm receipt.</p>';
         $retry=count(array_filter($devices,fn($device)=>$device['last_push_code']!==null && (int)$device['last_push_code']!==200));
         if ($retry) echo '<p class="business-warning">Push delivery is awaiting retry for '.($retry===1?'1 device':$retry.' devices').'.</p>';
-        foreach (['updates'=>'Send Android release test','chat'=>'Send chat channel test'] as $category=>$label) {
+        echo '<div class="delivery-actions">';
+        foreach (['updates'=>'Send Android release test','chat'=>'Send chat channel test','meetings'=>'Send meeting channel test'] as $category=>$label) {
             if (!(bool)($settings[$category]??true)) {
                 echo '<p>Enable '.h(ALERT_CATEGORIES[$category]).' notifications and save your settings to test this channel.</p>';
                 continue;
             }
             form('notification_test',['category'=>$category]); endform($label);
         }
+        echo '</div>';
     }
     if ($devices) {
-        echo '<div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Android build</th><th scope="col">Release channel</th><th scope="col">Last check-in (IST)</th><th scope="col">Release alert posted (IST)</th></tr></thead><tbody>';
+        echo '<h3>Device check-ins</h3><ul class="delivery-devices">';
         foreach ($devices as $device) {
             $channel=$device['release_channel']===null?'Awaiting device report':((int)$device['release_channel']?'Enabled':'Blocked on device');
-            echo '<tr><td>'.h($device['app_version']?(string)$device['app_version']:'Unknown').'</td><td>'.h($channel).'</td><td>'.
-                h($device['seen_at']?indiaTime($device['seen_at']):'—').'</td><td>'.
-                h($device['last_release_post_at']?indiaTime($device['last_release_post_at']):'—').'</td></tr>';
+            echo '<li><dl><div><dt>Android build</dt><dd>'.h($device['app_version']?(string)$device['app_version']:'Unknown').'</dd></div>'.
+                '<div><dt>Release channel</dt><dd>'.h($channel).'</dd></div>'.
+                '<div><dt>Last check-in (IST)</dt><dd>'.h($device['seen_at']?indiaTime($device['seen_at']):'—').'</dd></div>'.
+                '<div><dt>Release alert posted (IST)</dt><dd>'.h($device['last_release_post_at']?indiaTime($device['last_release_post_at']):'—').'</dd></div></dl></li>';
         }
-        echo '</tbody></table></div>';
+        echo '</ul>';
     }
     echo '<p>Workspace chat alerts go to other members. Direct chat alerts go to the recipient.</p></section>';
 }
@@ -78,7 +81,7 @@ function sendTestNotification(array $u): never {
     throttle('notification-test-'.$u['id']);
     if (!pushCredential()) fail('The server push relay is unavailable. Contact your Azenta administrator.');
     $user=(int)$u['id'];
-    $category=isset($_POST['category'])?choice('category',['chat','updates']):'chat';
+    $category=isset($_POST['category'])?choice('category',['chat','updates','meetings']):'chat';
     txn(function() use($user,$category) {
         one('SELECT id FROM users WHERE id=? FOR UPDATE',[$user]);
         $last=one("SELECT id FROM alerts WHERE user_id=? AND kind='Push delivery test' AND category=? AND created>=UTC_TIMESTAMP()-INTERVAL 1 MINUTE LIMIT 1",[$user,$category]);
@@ -86,7 +89,11 @@ function sendTestNotification(array $u): never {
         if (!one('SELECT token_hash FROM devices WHERE user_id=? LIMIT 1',[$user])) fail('Open your signed-in Android app and enable notifications before sending a test.');
         $allowed=one('SELECT device_enabled FROM notification_preferences WHERE user_id=? AND category=?',[$user,$category]);
         if ($allowed && !(int)$allowed['device_enabled']) fail('Enable '.ALERT_CATEGORIES[$category].' notifications before sending the test.');
-        $detail=$category==='updates'?'This is a test of the Android releases channel.':'This is a test of the chat notification channel.';
+        $detail=match($category) {
+            'updates'=>'This is a test of the Android releases channel.',
+            'meetings'=>'This is a test of the meeting notification channel.',
+            default=>'This is a test of the chat notification channel.',
+        };
         addAlerts([$user],$category,'Push delivery test','/?p=notifications',$detail);
     });
     register_shutdown_function('dispatchAfterResponse',(int)$u['org'],(int)$u['id']);

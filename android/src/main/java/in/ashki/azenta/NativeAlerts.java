@@ -276,12 +276,13 @@ public final class NativeAlerts extends JobService {
                 .setData(Uri.parse("azenta://alert/" + id))
                 .putExtra("destination", destination);
         PendingIntent intent = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        String detail = (chat || "updates".equals(category)) && message != null && !message.isEmpty() ? message
+        String detail = (chat || meeting || "updates".equals(category)) && message != null && !message.isEmpty() ? message
                 : chat ? "A new message is waiting in your workspace."
                 : meeting ? "A meeting update is ready to review." : "Open Azenta to view the update.";
         Notification notification = new Notification.Builder(ctx, channel)
                 .setSmallIcon(R.drawable.notification_mark).setColor(ctx.getColor(R.color.azenta_brand_ink))
                 .setContentTitle(kind).setContentText(detail)
+                .setStyle(new Notification.BigTextStyle().bigText(detail))
                 .setCategory(chat ? Notification.CATEGORY_MESSAGE : meeting ? Notification.CATEGORY_EVENT : Notification.CATEGORY_STATUS)
                 .setContentIntent(intent).setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build();

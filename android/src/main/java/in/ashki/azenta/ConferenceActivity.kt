@@ -2,6 +2,7 @@ package `in`.ashki.azenta
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -53,7 +54,12 @@ class ConferenceActivity : Activity() {
     private lateinit var videos: LinearLayout
     private lateinit var microphone: Button
     private lateinit var camera: Button
-    private lateinit var retry: Button
+    private lateinit var joinButton: Button
+    private lateinit var leaveButton: Button
+    private lateinit var audioOutput: Button
+    private lateinit var lobby: TextView
+    private lateinit var participants: ScrollView
+    private lateinit var media: LinearLayout
     private lateinit var manrope: Typeface
 
     private class Tile(val root: LinearLayout, val stage: FrameLayout, val placeholder: TextView, val caption: TextView) {
@@ -72,15 +78,14 @@ class ConferenceActivity : Activity() {
         manrope = resources.getFont(R.font.manrope)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         buildScreen(intent.getStringExtra("title").orEmpty())
-        join()
     }
 
     private fun join() {
         if (room != null) return
-        retry.visibility = View.GONE
         status.text = "Joining call…"
         val candidate = LiveKit.create(applicationContext)
         room = candidate
+        updateControls()
         roomEvents = scope.launch {
             candidate.events.collect { event ->
                 if (room !== candidate) return@collect
@@ -99,7 +104,8 @@ class ConferenceActivity : Activity() {
                     is RoomEvent.ParticipantConnected, is RoomEvent.ParticipantDisconnected,
                     is RoomEvent.ParticipantNameChanged, is RoomEvent.TrackSubscribed,
                     is RoomEvent.TrackUnsubscribed, is RoomEvent.TrackPublished,
-                    is RoomEvent.TrackUnpublished, is RoomEvent.TrackMuted, is RoomEvent.TrackUnmuted -> {
+                    is RoomEvent.TrackUnpublished, is RoomEvent.TrackMuted, is RoomEvent.TrackUnmuted,
+                    is RoomEvent.ActiveSpeakersChanged -> {
                         if (connected) updateParticipants(candidate)
                     }
                     else -> Unit
@@ -150,24 +156,39 @@ class ConferenceActivity : Activity() {
             compoundDrawablePadding = dp(8)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(header)
-        status = text("", 14).apply {
+        status = text("Ready to join", 16, true).apply {
             setTextColor(0xffb9dcd0.toInt())
             setPadding(0, dp(5), 0, dp(13))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         root.addView(status)
+        lobby = text("Your microphone and camera are off. You can turn either on after joining. Keep this screen open during the call.", 15).apply {
+            background = GradientDrawable().apply {
+                setColor(0xff19433f.toInt())
+                cornerRadius = dp(13).toFloat()
+            }
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        root.addView(lobby, LinearLayout.LayoutParams(-1, -2))
         videos = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(ScrollView(this).apply { addView(videos) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        participants = ScrollView(this).apply {
+            addView(videos)
+            isFillViewport = false
+        }
+        root.addView(participants, LinearLayout.LayoutParams(-1, 0, 1f))
 
         microphone = control("Unmute") { requestMedia(Manifest.permission.RECORD_AUDIO, 1) }
         camera = control("Turn camera on") { requestMedia(Manifest.permission.CAMERA, 2) }
-        val media = LinearLayout(this)
+        media = LinearLayout(this)
         media.addView(microphone, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
         media.addView(camera, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(media)
-        retry = control("Retry connection") { join() }.apply { visibility = View.GONE }
-        root.addView(retry)
-        root.addView(control("Leave call", 0xff963b3d.toInt()) { finish() })
+        audioOutput = control("Audio output", 0xff19433f.toInt()) { chooseAudioOutput() }
+        root.addView(audioOutput)
+        joinButton = control("Join call") { join() }
+        root.addView(joinButton)
+        leaveButton = control("Leave call", 0xff963b3d.toInt()) { finish() }
+        root.addView(leaveButton)
         updateControls()
         setContentView(root)
         ViewCompat.requestApplyInsets(root)
@@ -201,6 +222,29 @@ class ConferenceActivity : Activity() {
         camera.isEnabled = connected && !cameraBusy
         microphone.alpha = if (microphone.isEnabled) 1f else .55f
         camera.alpha = if (camera.isEnabled) 1f else .55f
+        lobby.visibility = if (room == null) View.VISIBLE else View.GONE
+        joinButton.visibility = if (room == null) View.VISIBLE else View.GONE
+        media.visibility = if (joined) View.VISIBLE else View.GONE
+        audioOutput.visibility = if (joined && room?.audioSwitchHandler != null) View.VISIBLE else View.GONE
+        audioOutput.isEnabled = connected
+        leaveButton.visibility = if (room != null) View.VISIBLE else View.GONE
+        leaveButton.text = if (joined) "Leave call" else "Cancel joining"
+    }
+
+    private fun chooseAudioOutput() {
+        val handler = room?.audioSwitchHandler ?: return
+        val devices = handler.availableAudioDevices
+        if (devices.isEmpty()) {
+            status.text = "Android is managing audio output."
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Audio output")
+            .setSingleChoiceItems(devices.map { it.name }.toTypedArray(), devices.indexOf(handler.selectedAudioDevice)) { dialog, index ->
+                runCatching { handler.selectDevice(devices[index]) }.onFailure {
+                    status.text = "This audio output is unavailable."
+                }
+                dialog.dismiss()
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun requestMedia(permission: String, request: Int) {
@@ -271,25 +315,35 @@ class ConferenceActivity : Activity() {
                 }
             }
             tile.placeholder.text = if (participant.isCameraEnabled) "Connecting video…" else "Camera off"
+            tile.stage.visibility = if (track != null || participant.isCameraEnabled) View.VISIBLE else View.GONE
             tile.placeholder.visibility = if (track == null) View.VISIBLE else View.GONE
-            val microphone = if (participant.isMicrophoneEnabled) "Mic on" else "Muted"
+            val microphone = when {
+                !participant.isMicrophoneEnabled -> "Muted"
+                candidate.activeSpeakers.contains(participant) -> "Speaking"
+                else -> "Mic on"
+            }
             tile.caption.text = "$name · $microphone"
         }
         updateControls()
-        status.text = if (participants.size == 1) "In call · Waiting for others"
+        val description = if (participants.size == 1) "In call · Waiting for others"
             else "In call · ${participants.size} participants"
+        if (status.text.toString() != description) status.text = description
     }
 
     private fun createTile(): Tile {
         val tile = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xff193d36.toInt())
+            background = GradientDrawable().apply {
+                setColor(0xff19433f.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+            clipToOutline = true
         }
         val stage = FrameLayout(this)
         val placeholder = text("Camera off", 15).apply { gravity = Gravity.CENTER }
         stage.addView(placeholder, FrameLayout.LayoutParams(-1, -1))
         tile.addView(stage, LinearLayout.LayoutParams(-1, dp(170)))
-        val caption = text("", 14, true).apply { setPadding(dp(12), dp(9), dp(12), dp(9)) }
+        val caption = text("", 14, true).apply { setPadding(dp(14), dp(12), dp(14), dp(12)) }
         tile.addView(caption)
         videos.addView(tile, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         return Tile(tile, stage, placeholder, caption)
@@ -308,7 +362,7 @@ class ConferenceActivity : Activity() {
         closeRoom()
         updateControls()
         status.text = message
-        retry.visibility = View.VISIBLE
+        joinButton.text = "Retry connection"
     }
 
     private fun closeRoom() {

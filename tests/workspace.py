@@ -205,15 +205,24 @@ assert json.loads(employee.request("/?p=api&view=inbox&unread=1"))["items"] == [
 native_inbox = json.loads(employee.request("/?p=api&view=inbox"))
 assert all(row["read_at"] is not None for row in native_inbox["items"])
 admin.post("/?p=meetings", "meeting", title="Renewal review", starts="2027-03-01T13:30",
-           url="https://example.org/meeting")
+           duration="45", url="https://example.org/meeting")
 assert "Renewal review" in employee.request("/?p=meetings")
 assert "Renewal review" not in outside.request("/?p=meetings")
 assert json.loads(employee.request(feed_path))["unread"] == 1
 meeting = re.search(r'name="meeting" value="(\d+)"', employee.request("/?p=meetings"))[1]
+calendar_path = "/?p=meeting_calendar&id=" + meeting
+calendar = employee.request(calendar_path).replace("\r\n ", "")
+assert "DTSTART:20270301T133000Z" in calendar and "DTEND:20270301T141500Z" in calendar
+outside.request(calendar_path, expected=404)
+event = next(row for row in json.loads(employee.request("/?p=api&view=inbox&unread=1"))["items"]
+             if row["category"] == "meetings")
+assert event["destination"] == "/?p=meetings&id=" + meeting + "#meeting-" + meeting
+assert "Renewal review" in event["detail"] and event["detail"].endswith(" IST")
 meeting_results = json.loads(employee.request("/?p=business_lookup&scope=all&q=Renewal+review"))["items"]
 meeting_path = next(row["path"] for row in meeting_results if row["type"] == "Meeting")
 assert 'id="meeting-' + meeting + '"' in employee.request(meeting_path.split("#")[0])
-assert json.loads(employee.request("/?p=api&view=meetings&id=" + meeting))["items"][0]["id"] == int(meeting)
+focused_meeting = json.loads(employee.request("/?p=api&view=meetings&id=" + meeting))["items"][0]
+assert focused_meeting["id"] == int(meeting) and focused_meeting["duration_minutes"] == 45
 outside.post("/", "conference_token", expected=422, meeting=meeting)
 employee.post("/", "conference_token", expected=422, meeting=meeting)
 employee.post("/?p=meetings", "rsvp", meeting=meeting, response="Going")

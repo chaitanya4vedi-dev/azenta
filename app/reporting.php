@@ -27,14 +27,45 @@ function rsvp(array $u): never {
     $id=number('meeting'); allow((bool)one('SELECT id FROM meetings WHERE id=? AND org=?',[$id,$u['org']]));
     $response=choice('response',['Going','Tentative','Declined']);
     query('INSERT INTO attendance(meeting,member_id,response) VALUES(?,?,?) ON DUPLICATE KEY UPDATE response=VALUES(response)',[$id,$u['id'],$response]);
-    notice('Meeting response saved.'); jump('meetings');
+    notice('Meeting response saved.');
+    header('Location: /?p=meetings&id='.$id.'#meeting-'.$id,true,303); exit;
 }
-function attendees(array $u,int $id): void {
+function attendees(array $u,int $id,bool $canRespond=true): void {
     $people=rows('SELECT a.member_id,a.response,u.name FROM attendance a JOIN users u ON u.id=a.member_id WHERE meeting=? AND u.org=? ORDER BY u.name',[$id,$u['org']]);
     $byId=array_column($people,'response','member_id');
     drawer('Attendance'.($people?' · '.count($people).' responses':''));
     foreach($people as $p) echo '<p class="explain">'.h($p['name']).' · '.h($p['response']).'</p>';
-    form('rsvp',['meeting'=>$id]); selectBox('Your response','response',choices(['Going','Tentative','Declined']),$byId[$u['id']]??'Going'); endform('Save response'); echo '</details>';
+    if ($canRespond) {
+        form('rsvp',['meeting'=>$id]);
+        selectBox('Your response','response',[''=>'Choose a response']+choices(['Going','Tentative','Declined']),$byId[$u['id']]??'');
+        endform('Save response');
+    }
+    echo '</details>';
+}
+
+function meetingCalendar(array $u,int $id): never {
+    $meeting=one('SELECT title,starts,duration_minutes,agenda,url FROM meetings WHERE id=? AND org=?',[$id,$u['org']]);
+    if (!$meeting) { http_response_code(404); exit; }
+    $start=new DateTimeImmutable($meeting['starts'],new DateTimeZone('UTC'));
+    $stamp='Ymd\THis\Z';
+    $escape=static fn(string $value): string=>str_replace(
+        ["\\","\r\n","\r","\n",",",";"],["\\\\","\\n","\\n","\\n","\\,","\\;"],$value);
+    $lines=[
+        'BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Azenta//Workspace meetings//EN','BEGIN:VEVENT',
+        'UID:meeting-'.$id.'@azenta.ashki.in','DTSTAMP:'.gmdate($stamp),'DTSTART:'.$start->format($stamp),
+        'DTEND:'.$start->modify('+'.(int)$meeting['duration_minutes'].' minutes')->format($stamp),
+        'SUMMARY:'.$escape($meeting['title']),
+        'DESCRIPTION:'.$escape(trim($meeting['agenda']."\n".$meeting['url'])),
+        'END:VEVENT','END:VCALENDAR',
+    ];
+    header('Content-Type: text/calendar; charset=utf-8');
+    header('Content-Disposition: attachment; filename="azenta-meeting-'.$id.'.ics"');
+    foreach ($lines as $line) {
+        // A line can be folded at any code point as clients remove the continuation space.
+        preg_match_all('/.{1,18}/us',$line,$segments);
+        echo implode("\r\n ",$segments[0])."\r\n";
+    }
+    exit;
 }
 function updateTask(array $u,int $objective,bool $lead): void {
     txn(function()use($u,$objective,$lead){

@@ -70,6 +70,7 @@
                 }
             }
             tile.placeholder.hidden = Boolean(track);
+            tile.figure.classList.toggle("call-voice-only", !track && !participant.isCameraEnabled);
             tile.placeholder.textContent = participant.isCameraEnabled ? "Connecting video…" : "Camera off";
             const name = participant === local ? "You" : participant.name || "Participant";
             tile.caption.textContent = name + (participant.isMicrophoneEnabled ? " · Mic on" : " · Muted");
@@ -118,6 +119,9 @@
         if (joining || room) return;
         const attempt = new AbortController();
         joining = attempt;
+        const timeout = window.setTimeout(() => {
+            if (joining === attempt) reset("The connection timed out. Try again.");
+        }, 25000);
         controls();
         status.textContent = "Joining call…";
         join.textContent = "Retry connection";
@@ -164,6 +168,8 @@
             refresh();
         } catch (error) {
             if (joining === attempt) reset(candidate ? "Could not connect to the call. Check your connection and retry." : error.message);
+        } finally {
+            window.clearTimeout(timeout);
         }
     });
 

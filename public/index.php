@@ -29,6 +29,10 @@ try {
     if ($_SERVER['REQUEST_METHOD']==='POST') action();
     if ($p==='health') { query('SELECT id,category FROM alerts LIMIT 1'); query('SELECT id FROM business_jobs LIMIT 1'); header('Content-Type: application/json'); echo '{"ok":true}'; exit; }
     $u=me();
+    if ($p==='meeting_calendar') {
+        if (!$u) { http_response_code(401); exit; }
+        meetingCalendar($u,$id);
+    }
     if ($p==='business_lookup') {
         if (!$u) { http_response_code(401); header('Content-Type: application/json'); echo '{}'; exit; }
         businessSearchApi($u);

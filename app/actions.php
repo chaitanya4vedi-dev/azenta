@@ -140,7 +140,13 @@ function action(): never {
         if ($url && (!filter_var($url,FILTER_VALIDATE_URL)||parse_url($url,PHP_URL_SCHEME)!=='https')) fail('Use an HTTPS meeting link.');
         $timezone=isset($_POST['timezone'])?choice('timezone',['Asia/Kolkata','UTC']):'UTC';
         $start=localInputTime(field('starts',16),$timezone);
-        query("INSERT INTO meetings(org,title,starts,url,agenda,minutes,host) VALUES(?,?,?,?,?,'',?)",[$u['org'],field('title'),$start,$url,field('agenda',4000,true),$u['id']]); jump('meetings');
+        $duration=isset($_POST['duration'])?number('duration',5):60;
+        if ($duration>480) fail('Meeting duration must be between 5 and 480 minutes.');
+        query("INSERT INTO meetings(org,title,starts,duration_minutes,url,agenda,minutes,host) VALUES(?,?,?,?,?,?,'',?)",
+            [$u['org'],field('title'),$start,$duration,$url,field('agenda',4000,true),$u['id']]);
+        $id=(int)db()->lastInsertId();
+        notice('Meeting scheduled.');
+        header('Location: /?p=meetings&id='.$id.'#meeting-'.$id,true,303); exit;
     }
     if ($op==='minutes') {
         $m=one('SELECT * FROM meetings WHERE org=? AND id=?',[$u['org'],number('meeting')]); allow($m && manages($u,(int)$m['host']));

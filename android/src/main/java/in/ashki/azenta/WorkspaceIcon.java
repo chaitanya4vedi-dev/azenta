@@ -25,7 +25,11 @@ final class WorkspaceIcon extends View {
     }
 
     static FrameLayout toolbarButton(Context context, String symbol, String label, Runnable action) {
-        FrameLayout button = new FrameLayout(context);
+        FrameLayout button = new FrameLayout(context) {
+            @Override public CharSequence getAccessibilityClassName() {
+                return android.widget.Button.class.getName();
+            }
+        };
         button.setContentDescription(label);
         button.setFocusable(true);
         button.setBackgroundResource(R.drawable.toolbar_button);
@@ -61,16 +65,26 @@ final class WorkspaceIcon extends View {
                 line(canvas, 3, 15, 7, 5, 17, 5, 21, 15, 21, 20, 3, 20, 3, 15,
                         9, 15, 10, 17, 14, 17, 15, 15, 21, 15);
             }
-            case "back" -> line(canvas, 14, 5, 7, 12, 14, 19);
+            case "back" -> {
+                if (getLayoutDirection() == LAYOUT_DIRECTION_RTL) { canvas.translate(24, 0); canvas.scale(-1, 1); }
+                line(canvas, 11, 5, 4, 12, 11, 19);
+                line(canvas, 4, 12, 20, 12);
+            }
             case "next" -> line(canvas, 9, 5, 16, 12, 9, 19);
             case "search" -> {
                 canvas.drawCircle(10, 10, 6, paint);
                 line(canvas, 14.5f, 14.5f, 21, 21);
             }
             case "menu" -> {
-                canvas.drawCircle(12, 5, .8f, paint);
-                canvas.drawCircle(12, 12, .8f, paint);
-                canvas.drawCircle(12, 19, .8f, paint);
+                line(canvas, 4, 6, 20, 6);
+                line(canvas, 4, 12, 20, 12);
+                line(canvas, 4, 18, 20, 18);
+            }
+            case "calendar" -> {
+                canvas.drawRoundRect(4, 5, 20, 21, 2, 2, paint);
+                line(canvas, 8, 3, 8, 8);
+                line(canvas, 16, 3, 16, 8);
+                line(canvas, 4, 10, 20, 10);
             }
         }
         canvas.restore();
