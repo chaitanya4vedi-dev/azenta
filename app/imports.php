@@ -297,6 +297,7 @@ function importBusinessRows(int $org,?int $actor,string $source,array $records,b
         foreach ($catalog as $row) importCatalogRecord($org,$source,$row);
         foreach ($bills as $row) importBillRecord($org,$source,$row,$actor);
         query('INSERT INTO business_imports(org,author,source,row_count,created) VALUES(?,?,?,?,UTC_TIMESTAMP())',[$org,$actor,$source,count($records)]);
+        if ($records) advanceBusinessWorkspace($org);
         if ($receipt!==null) query('INSERT INTO accounting_ingress(org,digest,received,row_count) VALUES(?,?,UTC_TIMESTAMP(),?)',[$org,$receipt,count($records)]);
         return count($records);
     });

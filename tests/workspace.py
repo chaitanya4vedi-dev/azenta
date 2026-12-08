@@ -38,6 +38,10 @@ class Browser:
         if action in ('register', 'join'):
             fields.setdefault('privacy_version', re.search(r'name="privacy_version" value="([^"]+)"', page)[1])
             fields.setdefault('privacy_ack', '1')
+        for name in ('assignment_revision','commitment_revision','previous_balance','offer_revision','catalog_revision'):
+            version = re.search(r'name="'+name+r'" value="([^"]+)"', page)
+            if version:
+                fields.setdefault(name, version[1])
         assert match, page[-500:]
         return self.request(path, dict(fields, csrf=match[1], action=action), expected)
 
@@ -254,6 +258,9 @@ admin.post(bill_path, "business_assign", kind="bill", job=bill,
 employee.post(bill_path, "business_followup", kind="bill", job=bill, method="Phone", outcome="Payment promised",
               promised="2026-12-11T14:30", timezone="Asia/Kolkata", details="Spoke with the finance lead.")
 assert "2026-12-11 14:30 IST" in admin.request(bill_path)
+employee.post(bill_path, "business_followup", expected=422, kind="bill", job=bill, method="Phone",
+              outcome="Payment promised", promised="2026-12-14T12:00", timezone="Asia/Kolkata", commitment_revision="stale")
+assert "2026-12-11 14:30 IST" in admin.request(bill_path)
 admin_inbox = json.loads(admin.request("/?p=api&view=inbox&category=collections"))
 assert any(item["kind"] == "Payment promised" for item in admin_inbox["items"])
 employee.post("/?p=notifications", "notification_settings", **{"categories[]": "chat"})
@@ -264,6 +271,8 @@ preview = admin.accounting_upload("tally", "combined", "accounting.csv", csv.rep
 admin.commit_accounting(preview, "combined")
 refreshed = admin.request(bill_path)
 assert "20,000.00" in refreshed and "Spoke with the finance lead." in refreshed
+assert json.loads(admin.request("/?p=business_revision&kind=bills"))["revision"] > 0
+outside.request("/?p=business_revision&kind=bill&id=" + bill, expected=422)
 assert admin.request("/?p=bills").count("Invoice INV-44") == 1
 subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
 subprocess.run(["php", "bin/workspace-jobs.php"], check=True)

@@ -33,10 +33,15 @@ function businessFilter(string $page,string $search,array $options=[],string $cu
     endform('Apply');
 }
 
+function businessRefreshMarker(string $kind,int $id,int $revision): void {
+    echo '<div data-business-refresh="'.h($kind).'" data-business-id="'.$id.'" data-business-revision="'.$revision.'" aria-live="polite"></div>';
+}
+
 function businessList(array $u,string $kind): void {
     $bill=$kind==='bill'; $page=$bill?'bills':'quotes';
     intro('Business workspace',$bill?'Outstanding bills':'Quotations',$bill?'Track receivables, payables and payment commitments.':'Collect vendor offers, compare configurations and issue customer quotations.');
     businessNav($u,$page);
+    businessRefreshMarker($page,0,businessWorkspaceRevision((int)$u['org']));
     $search=trim(substr((string)($_GET['q']??''),0,100));
     $filter=(string)($_GET['filter']??($bill?'outstanding':'all'));
     $options=$bill?['outstanding'=>'Outstanding','overdue'=>'Overdue','promised'=>'Promised','disputed'=>'Disputed','paid'=>'Paid','all'=>'All invoices']:['all'=>'All requests','open'=>'Open','quoted'=>'Quoted'];
@@ -71,6 +76,7 @@ function businessList(array $u,string $kind): void {
     }
     $base=" FROM business_jobs j LEFT JOIN business_catalog c ON c.id=j.party LEFT JOIN business_catalog p ON p.id=j.product WHERE j.org=? AND j.kind=?$scope$condition";
     $args=[$u['org'],$kind,...$params];
+    echo '<div data-refresh-section="workspace">';
     if ($bill) {
         $totals=rows('SELECT j.currency,IF(c.kind=\'vendor\',\'Payable\',\'Receivable\') AS direction,SUM(j.balance) AS due_balance'.$base.' AND j.balance>0 GROUP BY j.currency,direction',$args);
         if ($totals) {
@@ -82,7 +88,7 @@ function businessList(array $u,string $kind): void {
     $cursor=max(0,(int)($_GET['before']??0));
     $cursorSql=$cursor?' AND j.id<?':'';
     $items=rows("SELECT j.id,j.title,j.currency,j.balance,j.due,j.promised,j.state,j.source,c.name AS party,c.kind AS party_kind,p.name AS product$base$cursorSql ORDER BY j.id DESC LIMIT 101",$cursor?[...$args,$cursor]:$args);
-    if (!$items) { emptyBox('No records match this view.'); return; }
+    if (!$items) { emptyBox('No records match this view.'); echo '</div>'; return; }
     echo '<div class="panel table-scroll"><table class="business-table"><thead><tr><th scope="col">'.($bill?'Invoice':'Request').'</th><th scope="col">Party</th><th scope="col">'.($bill?'Outstanding':'Product').'</th>'.($bill?'<th scope="col">Due</th>':'').'<th scope="col">Status</th></tr></thead><tbody>';
     foreach (array_slice($items,0,100) as $item) {
         $pageLink=$bill?'bill':'quote';
@@ -93,6 +99,7 @@ function businessList(array $u,string $kind): void {
     }
     echo '</tbody></table></div>';
     if (count($items)>100) echo '<a href="/?'.h(http_build_query(['p'=>$page,'q'=>$search,'filter'=>$filter,'before'=>$items[99]['id']])).'">Next page</a>';
+    echo '</div>';
 }
 
 function businessBrandForm(array $u): void {
@@ -107,13 +114,14 @@ function businessBrandForm(array $u): void {
 }
 
 function businessDetail(array $u,int $id,string $kind): void {
+    $revision=businessRevision($id);
     $job=businessJob($u,$id,$kind); $bill=$kind==='bill';
     $title=$bill?'Outstanding bills':'Quotations';
     intro($title,$job['title'],BUSINESS_SOURCES[$job['source']].' · '.$job['state']);
     businessNav($u,$bill?'bills':'quotes');
     $party=$job['party']?businessCatalogItem((int)$u['org'],(int)$job['party'],['customer','vendor','contact']):null;
     $members=rows('SELECT u.id,u.name FROM business_assignees a JOIN users u ON u.id=a.member WHERE a.job=? ORDER BY u.name',[$id]);
-    echo '<div data-business-refresh="'.h($kind).'" data-business-id="'.$id.'" data-business-revision="'.businessRevision($id).'" aria-live="polite"></div>';
+    businessRefreshMarker($kind,$id,$revision);
     echo '<div data-refresh-section="record">';
     panel($bill?'Invoice details':'Pricing request details');
     echo '<dl><dt>Reference</dt><dd>'.h($job['external_id']).'</dd>';
@@ -139,12 +147,12 @@ function businessDetail(array $u,int $id,string $kind): void {
     }
     echo '</section></div>';
     if (businessWritable($u) && businessLead($u)) {
-        drawer('Manage assignments'); form('business_assign',['job'=>$id,'kind'=>$kind]);
+        drawer('Manage assignments'); form('business_assign',['job'=>$id,'kind'=>$kind,'assignment_revision'=>assignmentRevision(array_column($members,'id'))]);
         businessAssignmentFields($u,array_map('intval',array_column($members,'id'))); endform('Save assignments'); echo '</details>';
     }
     if ($bill && businessWritable($u)) {
         if (!in_array($job['state'],['Paid','Balance unknown'],true)) {
-            drawer('Log a follow-up'); form('business_followup',['job'=>$id,'kind'=>'bill']);
+            drawer('Log a follow-up'); form('business_followup',['job'=>$id,'kind'=>'bill','commitment_revision'=>paymentCommitmentRevision($job)]);
             selectBox('Contact method','method',choices(['Phone','Email','Message','Meeting','Other']));
             selectBox('Outcome','outcome',choices(['No answer','Reached','Payment promised','Disputed','Other']));
             input('Promised payment date and time','promised','datetime-local',false);
@@ -152,7 +160,7 @@ function businessDetail(array $u,int $id,string $kind): void {
             area('Notes','details','',false); endform('Record follow-up'); echo '</details>';
         }
         if (businessLead($u) && $job['source']==='manual') {
-            drawer('Update invoice balance'); form('business_status',['job'=>$id,'kind'=>'bill']);
+            drawer('Update invoice balance'); form('business_status',['job'=>$id,'kind'=>'bill','previous_balance'=>$job['balance']]);
             input('Outstanding balance','balance'); area('Payment or adjustment reference','details'); endform('Save balance'); echo '</details>';
         }
     }
@@ -221,7 +229,7 @@ function businessQuoteOffers(array $u,array $job): void {
         input('Offer valid through','valid_until','date'); input('Stock and lead time','lead','text',false);
         area('Terms, warranty or call notes','details','',false); endform('Record offer'); echo '</details>';
         if (businessLead($u)) {
-            drawer('Issue customer quotation'); form('business_issue',['job'=>$id,'kind'=>'quote']);
+            drawer('Issue customer quotation'); form('business_issue',['job'=>$id,'kind'=>'quote','offer_revision'=>$offers?max(array_column($offers,'id')):0]);
             selectBox('Customer','customer',catalogOptions($u,['customer','contact']),$job['party']);
             area('Customer billing address','customer_address','',false);
             selectBox('Pricing basis','offer',[0=>'Set selling price manually']+$active);
@@ -256,7 +264,7 @@ function businessCatalogPage(array $u,int $id=0): void {
         panel($record['name']);
         echo '<p>'.h(CATALOG_TYPES[$record['kind']].' · '.BUSINESS_SOURCES[$record['source']]).'</p>';
         if (businessWritable($u)) {
-            form('business_catalog',['record'=>$id,'kind'=>$record['kind']]);
+            form('business_catalog',['record'=>$id,'kind'=>$record['kind'],'catalog_revision'=>catalogRevision($record)]);
             businessCatalogFields($record); endform('Save changes');
         } else {
             echo '<dl><dt>Phone</dt><dd>'.h($record['phone']).'</dd><dt>Email</dt><dd>'.h($record['email']).'</dd></dl><p>'.nl2br(h($record['details'])).'</p>';
@@ -265,6 +273,7 @@ function businessCatalogPage(array $u,int $id=0): void {
         if ($attributes) echo '<details><summary>Source details</summary><pre class="source-data">'.h(json_encode($attributes,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)).'</pre></details>';
         echo '</section>'; return;
     }
+    businessRefreshMarker('catalog',0,businessWorkspaceRevision((int)$u['org']));
     $search=trim(substr((string)($_GET['q']??''),0,100));
     $filter=(string)($_GET['filter']??'');
     businessFilter('catalog',$search,[''=>'All records']+CATALOG_TYPES,$filter);
@@ -278,11 +287,13 @@ function businessCatalogPage(array $u,int $id=0): void {
     $cursor=max(0,(int)($_GET['before']??0));
     if ($cursor) { $where.=' AND id<?'; $args[]=$cursor; }
     $items=rows("SELECT id,name,kind,source,phone,email,details FROM business_catalog WHERE org=?$where ORDER BY id DESC LIMIT 101",$args);
-    if (!$items) { emptyBox('No catalog entries match.'); return; }
+    echo '<div data-refresh-section="workspace">';
+    if (!$items) { emptyBox('No catalog entries match.'); echo '</div>'; return; }
     echo '<div class="panel table-scroll"><table class="business-table"><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Source</th><th scope="col">Phone / email</th></tr></thead><tbody>';
     foreach (array_slice($items,0,100) as $row) echo '<tr><td><a href="/?p=catalog_item&amp;id='.(int)$row['id'].'">'.h($row['name']).'</a></td><td>'.h(CATALOG_TYPES[$row['kind']]).'</td><td>'.h(BUSINESS_SOURCES[$row['source']]).'</td><td>'.h($row['phone']).'<small>'.h($row['email']).'</small></td></tr>';
     echo '</tbody></table></div>';
     if (count($items)>100) echo '<a href="/?'.h(http_build_query(['p'=>'catalog','q'=>$search,'filter'=>$filter,'before'=>$items[99]['id']])).'">Next page</a>';
+    echo '</div>';
 }
 
 function businessCatalogFields(array $record): void {

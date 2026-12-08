@@ -156,6 +156,10 @@ if (businessFeed) {
     refreshing = true;
     try {
       const response = await fetch(endpoint, {signal: AbortSignal.timeout(6500)});
+      if (response.status === 401 || response.status === 422) {
+        location.reload();
+        return;
+      }
       if (!response.ok) return;
       const {revision} = await response.json();
       if (revision <= Number(businessFeed.dataset.businessRevision)) return;
@@ -163,14 +167,16 @@ if (businessFeed) {
       if (!page.ok) return;
       const updated = new DOMParser().parseFromString(await page.text(), 'text/html');
       const next = updated.querySelector('[data-business-refresh]');
-      if (!next || next.dataset.businessId !== businessId) return;
+      if (!next || next.dataset.businessId !== businessId || next.dataset.businessRefresh !== businessRefresh) return;
       for (const section of document.querySelectorAll('[data-refresh-section]')) {
         const fresh = updated.querySelector('[data-refresh-section="' + section.dataset.refreshSection + '"]');
         if (fresh) section.replaceChildren(...fresh.childNodes);
       }
       businessFeed.dataset.businessRevision = next.dataset.businessRevision;
-      businessFeed.className = 'notice';
-      businessFeed.textContent = 'New activity loaded. Refresh the page if you need to use newly recorded offers or assignments in a form.';
+      if (businessId !== '0') {
+        businessFeed.className = 'notice';
+        businessFeed.textContent = 'New activity loaded. Refresh the page to use updated values in an open form.';
+      }
     } catch {
       // A temporary connection issue is retried on the next poll.
     } finally {
