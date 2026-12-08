@@ -790,6 +790,11 @@ public final class WorkspaceActivity extends Activity {
             objectiveId = id;
             return "objective";
         }
+        if ("task_discussion".equals(page) && id > 0) {
+            discussionTaskId = id;
+            discussionReturnView = "tasks";
+            return "task_discussion";
+        }
         return "meetings".equals(page) ? "meetings" : "home";
     }
     private void chat(JSONObject data) {

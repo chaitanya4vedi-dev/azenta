@@ -53,8 +53,11 @@ function authPage(string $page): void {
     foreach($titles as $key=>$label) if ($key!==$page) echo '<a href="/?p='.$key.'">'.$label.'</a>';
     echo '<a href="/?p=privacy">Privacy and grievances</a></nav>'; androidDownload(); echo '</section></main>';
 }
+function androidBusinessView(): bool {
+    return str_contains($_SERVER['HTTP_USER_AGENT']??'','AzentaBusiness/1');
+}
 function navShell(array $u,string $p): void {
-    if (str_contains($_SERVER['HTTP_USER_AGENT']??'','AzentaBusiness/1')) {
+    if (androidBusinessView()) {
         echo '<div><main class="content embedded">';
         return;
     }

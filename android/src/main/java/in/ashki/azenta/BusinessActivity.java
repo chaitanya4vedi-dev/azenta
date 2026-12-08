@@ -35,6 +35,8 @@ public final class BusinessActivity extends Activity {
             "bills", "bill", "quotes", "quote", "quote_document", "quote_logo",
             "catalog", "catalog_item", "imports", "import_template", "companies", "activity", "privacy",
             "privacy_cases", "privacy_case", "privacy_queue", "notifications", "operations", "platform"));
+    private static final Set<String> NATIVE_DESTINATIONS = new HashSet<>(Arrays.asList(
+            "chat", "objective", "task_discussion", "meetings", "app_update"));
     private WebView web;
     private Button print;
     private ValueCallback<Uri[]> upload;
@@ -107,8 +109,18 @@ public final class BusinessActivity extends Activity {
                 }
                 if (!sameOrigin(target) || !"/".equals(target.getPath())) return true;
                 String page = target.getQueryParameter("p");
-                if (page == null && cookie == null && request.isForMainFrame() && request.hasGesture()) finish();
-                if (page == null || !PAGES.contains(page)) return true;
+                if (page == null || !PAGES.contains(page)) {
+                    if (request.isForMainFrame() && request.hasGesture()) {
+                        if (page == null) finish();
+                        else if (cookie != null && NATIVE_DESTINATIONS.contains(page)) {
+                            startActivity(new Intent(BusinessActivity.this, WorkspaceActivity.class)
+                                    .setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                    .putExtra("destination", "/?" + target.getEncodedQuery()));
+                            finish();
+                        }
+                    }
+                    return true;
+                }
                 if ("import_template".equals(page) && cookie != null) {
                     DownloadManager.Request download = new DownloadManager.Request(target)
                             .addRequestHeader("Cookie", cookie)

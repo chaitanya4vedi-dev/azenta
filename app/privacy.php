@@ -8,7 +8,7 @@ const PRIVACY_STATUSES=['Received','In review','Awaiting information','Resolved'
 
 function privacyPage(?array $u): void {
     if (!$u) {
-        $embedded=str_contains($_SERVER['HTTP_USER_AGENT']??'','AzentaBusiness/1');
+        $embedded=androidBusinessView();
         echo '<main class="legal-page'.($embedded?' embedded':'').'">';
         if (!$embedded) brand();
     }

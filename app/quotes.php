@@ -124,8 +124,9 @@ function businessQuoteDocument(array $u,int $id): void {
     $quote=json_decode($row['snapshot'],true,512,JSON_THROW_ON_ERROR);
     $reference='AZ-'.str_pad((string)$id,6,'0',STR_PAD_LEFT);
     $font=isset(QUOTE_FONTS[$quote['font']])?$quote['font']:'sans';
-    echo '<main class="quote-document quote-'.h($font).'"><nav class="quote-actions"><a href="/?p=quote&amp;id='.(int)$row['job'].'">Back to pricing request</a>';
-    if (!str_contains($_SERVER['HTTP_USER_AGENT']??'','AzentaBusiness/1')) echo '<button type="button" data-print>Print or save PDF</button>';
+    $embedded=androidBusinessView();
+    echo '<main class="quote-document quote-'.h($font).($embedded?' embedded':'').'"><nav class="quote-actions"><a href="/?p=quote&amp;id='.(int)$row['job'].'">Back to pricing request</a>';
+    if (!$embedded) echo '<button type="button" data-print>Print or save PDF</button>';
     echo '</nav><article class="quote-paper"><header class="quote-head"><div>';
     if ($row['logo']) echo '<img class="quote-logo" alt="" src="/?p=quote_logo&amp;id='.(int)$id.'">';
     echo '<h2>'.h($quote['company']).'</h2><p>'.nl2br(h($quote['address'])).'</p>';
