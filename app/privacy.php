@@ -7,7 +7,11 @@ const PRIVACY_CATEGORIES=['Grievance','Access or export','Correction','Erasure',
 const PRIVACY_STATUSES=['Received','In review','Awaiting information','Resolved'];
 
 function privacyPage(?array $u): void {
-    if (!$u) { echo '<main class="legal-page">'; brand(); }
+    if (!$u) {
+        $embedded=androidBusinessView();
+        echo '<main class="legal-page'.($embedded?' embedded':'').'">';
+        if (!$embedded) brand();
+    }
     intro('Azenta','Privacy notice','Version '.PRIVACY_VERSION);
     panel('Who handles your information');
     echo '<p>Azenta is operated by Maverick Studios in India. If your organization invites you, it controls how its workspace uses your information. Azenta stores and processes workspace information to provide the service. Azenta handles its own account administration, service security, and grievance records.</p></section>';

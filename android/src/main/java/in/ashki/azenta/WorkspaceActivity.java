@@ -6,11 +6,9 @@ import android.os.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.text.InputType;
@@ -33,8 +31,8 @@ import java.util.concurrent.*;
 import java.util.function.Consumer;
 
 public final class WorkspaceActivity extends Activity {
-    private static final int INK=0xff17332e, MUTED=0xff60756f, GREEN=0xff14645c, FOREST=0xff123c36,
-        CANVAS=0xfff3f7f5, WHITE=0xffffffff, LINE=0xffdce6e1, PALE=0xffe5f1eb, GOLD=0xffa87525;
+    private static final int INK=0xff152d33, MUTED=0xff425d63, GREEN=0xff09685d, FOREST=0xff102e34,
+        CANVAS=0xffedf4f2, WHITE=0xffffffff, LINE=0xffceddd9, PALE=0xffe3f0ec, GOLD=0xffa87525;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private boolean resumed;
@@ -51,7 +49,7 @@ public final class WorkspaceActivity extends Activity {
     private static final int ALLOW_INSTALL = 702;
     private JSONObject currentData;
     private LinearLayout root,toolbar,bottom,body;
-    private View toolbarInbox;
+    private View toolbarInbox, toolbarBack, toolbarMark;
     private TextView inboxBadge;
     private long latestActivity = -1;
     private int unreadActivity;
@@ -77,9 +75,9 @@ public final class WorkspaceActivity extends Activity {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
-        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(FOREST);
         WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(false);
-        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(true);
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(false);
         buildFrame();
         try{NativeAlerts.schedule(this);}catch(RuntimeException ex){android.util.Log.w("Azenta","Notification scheduler unavailable",ex);}
         String destination = getIntent().getStringExtra("destination");
@@ -118,17 +116,21 @@ public final class WorkspaceActivity extends Activity {
     private LinearLayout.LayoutParams lp(int w,int h){return new LinearLayout.LayoutParams(w<0?w:dp(w),h<0?h:dp(h));}
     private void buildFrame() {
         root = col();
-        root.setBackgroundColor(CANVAS);
+        root.setBackgroundColor(FOREST);
         View statusSpace = new View(this);
         statusSpace.setBackgroundColor(FOREST);
         root.addView(statusSpace, lp(-1, 0));
 
         toolbar = row();
         toolbar.setBackgroundColor(FOREST);
-        toolbar.setPadding(dp(18), 0, dp(8), 0);
+        toolbar.setPadding(dp(14), 0, dp(8), 0);
         root.addView(toolbar, lp(-1, 60));
+        toolbarBack = action("Back", this::onBackPressed);
+        toolbarBack.setVisibility(View.GONE);
+        toolbar.addView(toolbarBack, lp(-2, -2));
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.icon);
+        toolbarMark = mark;
         toolbar.addView(mark, lp(34, 34));
         toolbarTitle = txt("Azenta", 19, WHITE, true);
         toolbarTitle.setSingleLine();
@@ -151,6 +153,7 @@ public final class WorkspaceActivity extends Activity {
         toolbar.addView(iconButton("menu", "More options", this::openMore), lp(48, 48));
 
         scroll = new ScrollView(this);
+        scroll.setBackgroundColor(CANVAS);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -189,19 +192,15 @@ public final class WorkspaceActivity extends Activity {
         FrameLayout button = new FrameLayout(this);
         button.setContentDescription(description);
         button.setFocusable(true);
-        button.setBackground(pressable(Color.TRANSPARENT, 0x30ffffff));
+        button.setBackgroundResource(R.drawable.action_button);
         button.addView(new WorkspaceIcon(this, symbol, WHITE),
                 new FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER));
         button.setOnClickListener(view -> action.run());
         return button;
     }
 
-    private RippleDrawable pressable(int color, int ripple) {
-        return new RippleDrawable(ColorStateList.valueOf(ripple), bg(color, 0), bg(WHITE, 0));
-    }
-
     private GradientDrawable outline(int fill) {
-        GradientDrawable shape = bg(fill, 0);
+        GradientDrawable shape = bg(fill, 10);
         shape.setStroke(dp(1), LINE);
         return shape;
     }
@@ -214,15 +213,22 @@ public final class WorkspaceActivity extends Activity {
     }
     private void label(String value,int size){if(value==null||value.isEmpty())return;TextView t=txt(value,size,INK,false);t.setPadding(0,dp(3),0,dp(5));body.addView(t);}
     private void title(String eyebrow,String heading,String subtitle){
-        TextView e=txt(eyebrow.toUpperCase(Locale.ROOT),11,GREEN,true);e.setLetterSpacing(.12f);body.addView(e);
-        TextView h=txt(heading,29,INK,true);h.setPadding(0,dp(5),0,dp(2));body.addView(h);
-        if(subtitle!=null&&!subtitle.isEmpty()){TextView s=txt(subtitle,14,MUTED,false);s.setPadding(0,0,0,dp(14));body.addView(s);}
-        else spacer(12);
+        TextView e=txt(eyebrow.toUpperCase(Locale.ROOT),12,GREEN,true);e.setLetterSpacing(.11f);body.addView(e);
+        TextView h=txt(heading,36,INK,true);applyTypography(h, 780);h.setPadding(0,dp(7),0,dp(4));body.addView(h);
+        ViewCompat.setAccessibilityHeading(h, true);
+        if(subtitle!=null&&!subtitle.isEmpty()){TextView s=txt(subtitle,16,MUTED,false);s.setPadding(0,0,0,dp(18));body.addView(s);}
+        else spacer(16);
     }
     private LinearLayout card(){LinearLayout c=col();c.setPadding(dp(16),dp(14),dp(16),dp(14));c.setBackground(outline(WHITE));LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(12);body.addView(c,p);return c;}
-    private LinearLayout inlineCard(LinearLayout parent){LinearLayout c=col();c.setPadding(dp(14),dp(12),dp(14),dp(12));c.setBackground(bg(WHITE,3));LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(9);parent.addView(c,p);return c;}
+    private LinearLayout inlineCard(LinearLayout parent){LinearLayout c=col();c.setPadding(dp(14),dp(12),dp(14),dp(12));c.setBackground(outline(WHITE));LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(9);parent.addView(c,p);return c;}
     private void spacer(int h){View v=new View(this);body.addView(v,lp(1,h));}
-    private Button action(String text,Runnable callback){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextColor(WHITE);b.setTextSize(14);applyTypography(b, 700);b.setMinHeight(dp(48));b.setPadding(dp(15),0,dp(15),0);b.setBackground(pressable(GREEN, 0x35ffffff));b.setOnClickListener(v->callback.run());return b;}
+    private Button action(String text, Runnable callback) {
+        Button button = new Button(this);
+        button.setText(text);
+        applyTypography(button, 700);
+        button.setOnClickListener(view -> callback.run());
+        return button;
+    }
     private void addAction(String text,Runnable callback){LinearLayout.LayoutParams p=lp(-2,-2);p.bottomMargin=dp(8);body.addView(action(text,callback),p);}
     private void chipRow(String[] names,String selected,java.util.function.Consumer<String> choose){
         HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);LinearLayout items=row();
@@ -231,6 +237,9 @@ public final class WorkspaceActivity extends Activity {
     }
     private void updateNavigationVisibility() {
         boolean signedIn = currentData != null && currentData.has("user");
+        boolean canGoBack = signedIn ? !"home".equals(currentView) : !"login".equals(authMode);
+        toolbarBack.setVisibility(canGoBack ? View.VISIBLE : View.GONE);
+        toolbarMark.setVisibility(canGoBack ? View.GONE : View.VISIBLE);
         toolbarInbox.setVisibility(signedIn ? View.VISIBLE : View.GONE);
         bottom.setVisibility(signedIn && !keyboardVisible ? View.VISIBLE : View.GONE);
     }
@@ -257,14 +266,15 @@ public final class WorkspaceActivity extends Activity {
             tab.setSelected(selected);
             tab.setFocusable(true);
             tab.setContentDescription(labels[i]);
-            tab.setBackground(pressable(selected ? PALE : WHITE, 0x200b4d47));
-            int tone = selected ? FOREST : MUTED;
-            tab.addView(new WorkspaceIcon(this, destination, tone), lp(22, 22));
-            TextView caption = txt(labels[i], 11, tone, selected);
+            tab.setBackgroundResource(R.drawable.action_button);
+            tab.addView(new WorkspaceIcon(this, destination, WHITE), lp(22, 22));
+            TextView caption = txt(labels[i], 11, WHITE, true);
             caption.setGravity(Gravity.CENTER);
             caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             tab.addView(caption, lp(-1, -2));
-            bottom.addView(tab, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(0, -2, 1);
+            tabParams.setMarginStart(i == 0 ? 0 : dp(4));
+            bottom.addView(tab, tabParams);
             tab.setOnClickListener(view -> open(destination));
         }
     }
@@ -295,6 +305,7 @@ public final class WorkspaceActivity extends Activity {
             chatComposer.setVisibility(View.GONE);
         }
         currentView = view;
+        updateNavigationVisibility();
         fetch(view, true);
     }
     private void fetch(String view,boolean remember){
@@ -378,7 +389,7 @@ public final class WorkspaceActivity extends Activity {
         pendingMessages.clear();
         if(currentData==null){currentData=new JSONObject();try{currentData.put("csrf","");}catch(JSONException ignored){}}drawBottom();toolbarTitle.setText("Azenta workspace");body.removeAllViews();
         LinearLayout hero = card();
-        hero.setBackground(bg(FOREST, 0));
+        hero.setBackground(bg(FOREST, 12));
         hero.setPadding(dp(22), dp(24), dp(22), dp(26));
         TextView welcome = txt("Azenta workspace", 13, 0xffb9d8cc, true);
         hero.addView(welcome);
@@ -414,7 +425,26 @@ public final class WorkspaceActivity extends Activity {
             f.put("privacy_ack","1");
             f.put("privacy_version",currentData.optString("privacyVersion"));
         }if(finalWorkspace!=null)f.put("workspace",finalWorkspace.getText().toString());if(finalToken!=null)f.put("token",finalToken.getText().toString());post(f,()->open("home"));});body.addView(go,buttonp);
-        LinearLayout links=row();links.setGravity(Gravity.CENTER);String[] modes={"login","register","join","recover"};String[] names={"Sign in","Create","Join invite","Recover"};for(int i=0;i<modes.length;i++){final String m=modes[i];if(m.equals(authMode))continue;TextView link=txt(names[i],11,GREEN,true);link.setGravity(Gravity.CENTER);link.setPadding(dp(4),dp(4),dp(4),dp(4));links.addView(link,new LinearLayout.LayoutParams(0,dp(52),1));link.setOnClickListener(v->{authMode=m;showLogin(false);});}body.addView(links);scroll.scrollTo(0,0);
+        LinearLayout links = row();
+        links.setGravity(Gravity.TOP);
+        links.setPadding(0, dp(8), 0, 0);
+        String[] modes = {"login", "register", "join", "recover"};
+        String[] names = {"Sign in", "Create", "Join invite", "Recover"};
+        for (int i = 0; i < modes.length; i++) {
+            String mode = modes[i];
+            if (mode.equals(authMode)) continue;
+            Button link = action(names[i], () -> {
+                authMode = mode;
+                showLogin(false);
+            });
+            link.setTextSize(12);
+            link.setPadding(dp(4), dp(4), dp(4), dp(4));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+            params.setMarginStart(links.getChildCount() == 0 ? 0 : dp(6));
+            links.addView(link, params);
+        }
+        body.addView(links);
+        scroll.scrollTo(0,0);
     }
     private String authTitle(){return switch(authMode){case "register"->"Create a workspace";case "join"->"Accept invitation";case "recover"->"Recover account";default->"Sign in";};}
     private void render(String view,JSONObject d){chatComposer.setVisibility(View.GONE);body.removeAllViews();switch(view){case "home"->home(d);case "objectives"->objectives(d);case "objective"->objective(d);case "tasks"->tasks(d);case "task_discussion"->taskDiscussion(d);case "chat"->chat(d);case "inbox"->inbox(d);case "meetings"->meetings(d);case "team"->team(d);case "account"->account(d);default->home(d);}if (!view.equals("chat")) scroll.scrollTo(0,0);}
@@ -423,7 +453,7 @@ public final class WorkspaceActivity extends Activity {
         JSONObject person = data.optJSONObject("user");
         JSONObject metrics = data.optJSONObject("metrics");
         LinearLayout hero = card();
-        hero.setBackground(bg(FOREST, 0));
+        hero.setBackground(bg(FOREST, 12));
         hero.setPadding(dp(21), dp(21), dp(21), dp(22));
         hero.addView(txt(data.optString("date", "Today"), 12, 0xffc7dcd3, true));
         TextView greeting = txt("Hello, " + first(person.optString("name")) + ".", 31, WHITE, true);
@@ -470,7 +500,7 @@ public final class WorkspaceActivity extends Activity {
 
     private void addMetric(LinearLayout parent, String name, JSONObject data, String key, int color) {
         LinearLayout tile = col();
-        tile.setBackground(bg(color, 0));
+        tile.setBackground(bg(color, 10));
         tile.setPadding(dp(10), dp(10), dp(8), dp(12));
         tile.addView(txt(String.valueOf(data == null ? 0 : data.optInt(key)), 25, INK, true));
         tile.addView(txt(name, 11, MUTED, true));
@@ -479,20 +509,16 @@ public final class WorkspaceActivity extends Activity {
         parent.addView(tile, params);
     }
 
-    private void addSectionHeading(String title, String link, Runnable action) {
+    private void addSectionHeading(String title, String link, Runnable callback) {
         LinearLayout header = row();
         TextView heading = txt(title, 19, INK, true);
         ViewCompat.setAccessibilityHeading(heading, true);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView button = txt(link, 13, GREEN, true);
-        button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(10), 0, dp(10), 0);
-        button.setMinHeight(dp(48));
-        button.setBackground(pressable(Color.TRANSPARENT, 0x200b4d47));
-        button.setFocusable(true);
-        button.setOnClickListener(view -> action.run());
+        Button button = action(link, callback);
         header.addView(button, lp(-2, -2));
-        body.addView(header, lp(-1, -2));
+        LinearLayout.LayoutParams params = lp(-1, -2);
+        params.bottomMargin = dp(8);
+        body.addView(header, params);
     }
     private String first(String name){String[] s=name.trim().split("\\s+");return s.length==0?name:s[0];}
     private void empty(LinearLayout parent,String message){TextView e=txt(message,13,MUTED,false);e.setPadding(0,dp(8),0,dp(5));parent.addView(e);}
@@ -533,8 +559,28 @@ public final class WorkspaceActivity extends Activity {
         return field;
     }
 
-    private void objectiveRow(LinearLayout parent,JSONObject o){LinearLayout c=inlineCard(parent);TextView t=txt(o.optString("title"),15,INK,true);c.addView(t);c.addView(txt(o.optString("owner_name")+" · Due "+displayDate(o.optString("due")),12,MUTED,false));int id=o.optInt("id");c.setOnClickListener(v->{objectiveId=id;open("objective");});}
-    private void taskRow(LinearLayout parent,JSONObject t){LinearLayout c=inlineCard(parent);LinearLayout r=row();TextView name=txt(t.optString("title"),15,INK,true);r.addView(name,new LinearLayout.LayoutParams(0,-2,1));TextView status=txt(t.optString("status"),11,GREEN,true);status.setPadding(dp(8),dp(5),dp(8),dp(5));status.setBackground(bg(PALE,14));r.addView(status);c.addView(r);c.addView(txt(t.optString("objective_title")+" · Due "+displayDate(t.optString("due")),12,MUTED,false));c.setOnClickListener(v->{objectiveId=t.optInt("objective");open("objective");});}
+    private void objectiveRow(LinearLayout parent, JSONObject objective) {
+        LinearLayout card = inlineCard(parent);
+        Button link = action(objective.optString("title"), () -> {
+            objectiveId = objective.optInt("id");
+            open("objective");
+        });
+        link.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        card.addView(link, lp(-1, -2));
+        card.addView(txt(objective.optString("owner_name") + " · Due " + displayDate(objective.optString("due")), 12, MUTED, false));
+    }
+
+    private void taskRow(LinearLayout parent, JSONObject task) {
+        LinearLayout card = inlineCard(parent);
+        Button link = action(task.optString("title"), () -> {
+            objectiveId = task.optInt("objective");
+            open("objective");
+        });
+        link.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        card.addView(link, lp(-1, -2));
+        String details = task.optString("objective_title") + " · Due " + displayDate(task.optString("due")) + " · " + task.optString("status");
+        card.addView(txt(details, 12, MUTED, false));
+    }
     private void objectives(JSONObject d){title("Targets","Objectives","Measurable outcomes and deadlines across your reporting line.");addAction("＋  Create objective",()->createObjective());JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"Create a measurable objective and assign an accountable owner.");return;}for(int i=0;i<items.length();i++){JSONObject o=items.optJSONObject(i);LinearLayout c=card();objectiveRow(c,o);int achieved=o.optInt("achieved"),target=Math.max(1,o.optInt("target"));TextView measure=txt(achieved+" / "+o.optInt("target")+" "+o.optString("unit")+"   ·   "+o.optString("owner_name"),12,MUTED,false);c.addView(measure);ProgressBar p=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);p.setMax(target);p.setProgress(achieved);p.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));LinearLayout.LayoutParams pp=lp(-1,7);pp.topMargin=dp(7);c.addView(p,pp);}}
     private void createObjective(){LinearLayout f=col();EditText name=new EditText(this);name.setHint("Objective title");f.addView(name);Spinner owner=memberPicker(f,currentData.optJSONArray("people"),user().optInt("id"));EditText target=new EditText(this);target.setHint("Target quantity");target.setInputType(InputType.TYPE_CLASS_NUMBER);f.addView(target);EditText unit=new EditText(this);unit.setHint("Unit, e.g. signed contracts");f.addView(unit);Button due=dateInput(f,"Deadline","");new AlertDialog.Builder(this).setTitle("Create objective").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Create",(d,w)->{Map<String,String>x=fields("objective");x.put("title",name.getText().toString());x.put("owner",String.valueOf(selectedMember(owner)));x.put("target",target.getText().toString());x.put("unit",unit.getText().toString());x.put("due",due.getTag().toString());post(x,null);}).show();}
     private void tasks(JSONObject d){title("My work","Tasks","Search, filter, update status, and open the objective behind each task.");EditText search=new EditText(this);search.setSingleLine();search.setHint("Search tasks and objectives");search.setTextSize(14);search.setBackground(bg(WHITE,2));body.addView(search,lp(-1,48));String[] filters={"Open","Today","Overdue","Urgent","Blocked","Done","All"};LinearLayout list=col();Runnable draw=()->{list.removeAllViews();JSONArray items=d.optJSONArray("items");String term=search.getText().toString().toLowerCase(Locale.ROOT);for(int i=0;items!=null&&i<items.length();i++){JSONObject t=items.optJSONObject(i);String status=t.optString("status"),due=t.optString("due");LocalDate day;try{day=LocalDate.parse(due);}catch(Exception e){day=LocalDate.MAX;}LocalDate today=LocalDate.parse(d.optString("today",LocalDate.now().toString()));boolean show=switch(taskFilter){case "Open"->!status.equals("Done")&&t.optInt("owner")==user().optInt("id");case "Today"->day.equals(today);case "Overdue"->day.isBefore(today)&&!status.equals("Done");case "Urgent"->"Urgent".equals(t.optString("priority"))&&!status.equals("Done");case "Blocked"->status.equals("Blocked");case "Done"->status.equals("Done");default->true;};if(!show||!(t.optString("title")+" "+t.optString("objective_title")+" "+t.optString("owner_name")+" "+t.optString("instructions")).toLowerCase(Locale.ROOT).contains(term))continue;taskCard(list,t);}if(list.getChildCount()==0){LinearLayout c=inlineCard(list);empty(c,"Nothing matches this filter. Try another status or search term.");}};chipRow(filters,taskFilter,x->{taskFilter=x;fetch("tasks",false);});body.addView(list);search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){draw.run();}public void afterTextChanged(android.text.Editable e){}});draw.run();}
@@ -689,14 +735,15 @@ public final class WorkspaceActivity extends Activity {
         LinearLayout tile = row();
         tile.setMinimumHeight(dp(64));
         tile.setPadding(dp(14), dp(10), dp(12), dp(10));
-        tile.setBackground(pressable(unread ? PALE : WHITE, 0x200b4d47));
+        tile.setBackgroundResource(R.drawable.action_button);
+        tile.setSelected(unread);
         LinearLayout label = col();
-        label.addView(txt(alert.optString("kind"), 15, INK, unread));
+        label.addView(txt(alert.optString("kind"), 15, WHITE, true));
         String detail = alert.optString("detail");
-        if (!detail.isEmpty()) label.addView(txt(detail, 13, INK, false));
-        label.addView(txt(displayIndiaTime(alert.optString("created")) + (unread ? " · Unread" : ""), 12, MUTED, false));
+        if (!detail.isEmpty()) label.addView(txt(detail, 13, WHITE, false));
+        label.addView(txt(displayIndiaTime(alert.optString("created")) + (unread ? " · Unread" : ""), 12, WHITE, false));
         tile.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-        tile.addView(new WorkspaceIcon(this, "next", GREEN), lp(20, 20));
+        tile.addView(new WorkspaceIcon(this, "next", WHITE), lp(20, 20));
         LinearLayout.LayoutParams layout = lp(-1, -2);
         layout.bottomMargin = dp(8);
         parent.addView(tile, layout);
@@ -742,6 +789,11 @@ public final class WorkspaceActivity extends Activity {
         if ("objective".equals(page) && id > 0) {
             objectiveId = id;
             return "objective";
+        }
+        if ("task_discussion".equals(page) && id > 0) {
+            discussionTaskId = id;
+            discussionReturnView = "tasks";
+            return "task_discussion";
         }
         return "meetings".equals(page) ? "meetings" : "home";
     }
@@ -1030,7 +1082,9 @@ public final class WorkspaceActivity extends Activity {
             pickDate.setText(date[0].format(dateLabel));
             pickDate.setContentDescription("Meeting date, " + pickDate.getText());
         }, date[0].getYear(), date[0].getMonthValue() - 1, date[0].getDayOfMonth()).show());
-        pickers.addView(pickDate, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams dateParams = new LinearLayout.LayoutParams(0, -2, 1);
+        dateParams.setMarginEnd(dp(8));
+        pickers.addView(pickDate, dateParams);
         Button pickTime = new Button(this);
         pickTime.setAllCaps(false);
         pickTime.setText(time[0].format(timeLabel));
@@ -1255,6 +1309,21 @@ public final class WorkspaceActivity extends Activity {
         handler.removeCallbacksAndMessages(null);
         super.onPause();
     }
-    @Override public void onBackPressed(){if(currentView.equals("task_discussion")){open(discussionReturnView);return;}if(currentView.equals("objective")){open("objectives");return;}if(!currentView.equals("home")){open("home");return;}super.onBackPressed();}
+    @Override public void onBackPressed() {
+        if (currentData == null || !currentData.has("user")) {
+            if ("login".equals(authMode)) super.onBackPressed();
+            else {
+                authMode = "login";
+                showLogin(false);
+            }
+            return;
+        }
+        switch (currentView) {
+            case "task_discussion" -> open(discussionReturnView == null ? "tasks" : discussionReturnView);
+            case "objective" -> open("objectives");
+            case "home" -> super.onBackPressed();
+            default -> open("home");
+        }
+    }
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);io.shutdownNow();super.onDestroy();}
 }

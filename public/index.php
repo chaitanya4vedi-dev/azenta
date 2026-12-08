@@ -94,7 +94,10 @@ try {
         echo json_encode(['error'=>$expected?$e->getMessage():'The service could not complete this request. Try again.']);
         exit;
     }
-    echo '<main class="errorpage">'; brand(); intro('Workspace',$expected?'Check your request':'Workspace temporarily unavailable',$expected?$e->getMessage():'The service could not complete this request. Try again or contact the administrator.');
+    $embedded=androidBusinessView();
+    echo '<main class="errorpage'.($embedded?' embedded':'').'">';
+    if (!$embedded) brand();
+    intro('Workspace',$expected?'Check your request':'Workspace temporarily unavailable',$expected?$e->getMessage():'The service could not complete this request. Try again or contact the administrator.');
     echo '<a href="/">Return to workspace</a></main>';
 }
 $body=ob_get_clean();

@@ -132,17 +132,20 @@ class ConferenceActivity : Activity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xff102e29.toInt())
+            setBackgroundColor(getColor(R.color.azenta_header))
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(safe.left + dp(16), safe.top + dp(12), safe.right + dp(16), safe.bottom + dp(10))
             insets
         }
-        root.addView(text(title.ifBlank { "Azenta call" }, 23, true).apply {
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(control("Back") { finish() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(12) })
+        header.addView(text(title.ifBlank { "Azenta call" }, 23, true).apply {
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
-        })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(header)
         status = text("", 14).apply {
             setTextColor(0xffb9dcd0.toInt())
             setPadding(0, dp(5), 0, dp(13))
@@ -174,17 +177,13 @@ class ConferenceActivity : Activity() {
         setTextColor(Color.WHITE)
     }
 
-    private fun control(label: String, color: Int = 0xff27564d.toInt(), action: () -> Unit) = Button(this).apply {
+    private fun control(label: String, color: Int? = null, action: () -> Unit) = Button(this).apply {
         text = label
-        isAllCaps = false
-        textSize = 14f
-        typeface = manrope
-        setTextColor(Color.WHITE)
-        minHeight = dp(48)
-        setPadding(dp(10), dp(5), dp(10), dp(5))
-        background = GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = dp(12).toFloat()
+        if (color != null) {
+            background = GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = dp(9).toFloat()
+            }
         }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
         setOnClickListener { action() }

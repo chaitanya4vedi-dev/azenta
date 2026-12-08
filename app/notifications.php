@@ -35,11 +35,17 @@ function notificationPage(array $u): void {
     panel('Test phone delivery');
     $devices=rows('SELECT last_push_at,last_push_code FROM devices WHERE user_id=? ORDER BY last_push_at DESC',[$u['id']]);
     if (!$devices) emptyBox('No Android device is registered for this account. Open the Android app and allow its notifications.');
-    else {
-        echo '<p>'.count($devices).' registered Android '.(count($devices)===1?'device':'devices').'.</p>';
-        if ($devices[0]['last_push_at']) echo '<p>Last accepted by Firebase '.h(indiaTime($devices[0]['last_push_at'])).' IST</p>';
-        if ((int)($devices[0]['last_push_code']??200)!==200) echo '<p class="business-warning">The most recent delivery attempt needs a retry.</p>';
-        form('notification_test'); endform('Send test notification');
+    else echo '<p>'.count($devices).' registered Android '.(count($devices)===1?'device':'devices').'.</p>';
+    $configured=pushCredential()!==null;
+    if (!$configured) emptyBox('The server push relay is unavailable. Contact your Azenta administrator.');
+    if ($devices && $configured) {
+        if ($devices[0]['last_push_at']) echo '<p>Last accepted by Firebase '.h(indiaTime($devices[0]['last_push_at'])).' IST. Check the Android notification tray to confirm receipt.</p>';
+        $retry=count(array_filter($devices,fn($device)=>$device['last_push_code']!==null && (int)$device['last_push_code']!==200));
+        if ($retry) echo '<p class="business-warning">Push delivery is awaiting retry for '.($retry===1?'1 device':$retry.' devices').'.</p>';
+        if (!(bool)($settings['chat']??true)) echo '<p>Enable Chat notifications and save your settings before sending a test.</p>';
+        else {
+            form('notification_test'); endform('Send test notification');
+        }
     }
     echo '<p>Workspace chat alerts go to other members. Direct chat alerts go to the recipient.</p></section>';
 }
@@ -57,12 +63,17 @@ function saveNotificationSettings(array $u): never {
 
 function sendTestNotification(array $u): never {
     throttle('notification-test-'.$u['id']);
-    $last=one("SELECT id FROM alerts WHERE user_id=? AND kind='Push delivery test' AND created>=UTC_TIMESTAMP()-INTERVAL 1 MINUTE LIMIT 1",[$u['id']]);
-    if ($last) fail('Wait a minute before sending another test.');
-    if (!pushCredential() || !one('SELECT token_hash FROM devices WHERE user_id=? LIMIT 1',[$u['id']])) fail('Open your signed-in Android app and enable notifications before sending a test.');
-    $allowed=one("SELECT device_enabled FROM notification_preferences WHERE user_id=? AND category='chat'",[$u['id']]);
-    if ($allowed && !(int)$allowed['device_enabled']) fail('Enable Chat notifications before sending the test.');
-    addAlerts([(int)$u['id']],'chat','Push delivery test','/?p=notifications','Azenta notification settings');
+    if (!pushCredential()) fail('The server push relay is unavailable. Contact your Azenta administrator.');
+    $user=(int)$u['id'];
+    txn(function() use($user) {
+        one('SELECT id FROM users WHERE id=? FOR UPDATE',[$user]);
+        $last=one("SELECT id FROM alerts WHERE user_id=? AND kind='Push delivery test' AND created>=UTC_TIMESTAMP()-INTERVAL 1 MINUTE LIMIT 1",[$user]);
+        if ($last) fail('Wait a minute before sending another test.');
+        if (!one('SELECT token_hash FROM devices WHERE user_id=? LIMIT 1',[$user])) fail('Open your signed-in Android app and enable notifications before sending a test.');
+        $allowed=one("SELECT device_enabled FROM notification_preferences WHERE user_id=? AND category='chat'",[$user]);
+        if ($allowed && !(int)$allowed['device_enabled']) fail('Enable Chat notifications before sending the test.');
+        addAlerts([$user],'chat','Push delivery test','/?p=notifications','Azenta notification settings');
+    });
     register_shutdown_function('dispatchAfterResponse',(int)$u['org'],(int)$u['id']);
     notice('Test queued. Check your Android notification tray.');
     jump('notifications');
