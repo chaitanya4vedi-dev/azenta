@@ -2084,6 +2084,7 @@ public final class WorkspaceActivity extends Activity {
         meetingAction(releases, "Check for app update", () -> checkUpdate(true));
         meetingAction(releases, "Android release notification settings", this::openReleaseNotificationSettings);
         meetingAction(releases, "Notification preferences and delivery test", () -> openBusiness("/?p=notifications"));
+        addAction("Employee profile", () -> openBusiness("/?p=employee_profile"));
         addAction("Privacy notice", () -> openBusiness("/?p=privacy"));
         addAction("Sign out", this::signOut);
     }

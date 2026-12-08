@@ -9,12 +9,67 @@ function companyProfiles(int $org): array {
 }
 
 function businessCompany(int $org,int $company,bool $withLogo=false): array {
-    $columns=$withLogo?'*':'company,name,address,tax_id,font,logo_mime,tally_key_hash';
+    $columns=$withLogo?'*':'company,name,address,tax_id,font,logo_mime,tally_key_hash,profile_email,profile_phone,website,registration,signatory,stamp_mime';
     $row=one("SELECT $columns FROM business_companies WHERE org=? AND company=?",[$org,$company]);
     if ($row) return $row;
     $workspace=$company===0?one('SELECT name FROM organizations WHERE id=?',[$org]):null;
     if (!$workspace) fail('This company is unavailable in your workspace.');
-    return ['company'=>0,'name'=>$workspace['name'],'address'=>'','tax_id'=>'','font'=>'sans','logo'=>null,'logo_mime'=>null,'tally_key_hash'=>null];
+    return ['company'=>0,'name'=>$workspace['name'],'address'=>'','tax_id'=>'','font'=>'sans','logo'=>null,'logo_mime'=>null,'tally_key_hash'=>null,'profile_email'=>'','profile_phone'=>'','website'=>'','registration'=>'','signatory'=>'','stamp_mime'=>null];
+}
+
+function companyProfileReady(array $company): bool {
+    return trim($company['name'])!=='' && trim($company['address'])!=='' &&
+        ($company['profile_email']!=='' || $company['profile_phone']!=='');
+}
+
+function profileEmail(string $key): string {
+    $email=field($key,254,true);
+    if ($email!=='' && !filter_var($email,FILTER_VALIDATE_EMAIL)) fail('Enter a valid business email address.');
+    return $email;
+}
+
+function profilePhone(string $key): string {
+    $phone=field($key,60,true);
+    if ($phone!=='') {
+        $digits=preg_replace('/[^0-9]/','',$phone);
+        if (!preg_match('/^\+?[0-9() .-]+$/D',$phone) || strlen($digits)<5 || strlen($digits)>20) {
+            fail('Enter a valid business phone number, including its country code where applicable.');
+        }
+    }
+    return $phone;
+}
+
+function employeeProfile(array $u): ?array {
+    return one('SELECT name,designation,employee_id,email,phone FROM employee_profiles WHERE user_id=?',[$u['id']]);
+}
+
+function saveEmployeeProfile(array $u): never {
+    $quote=filter_var($_POST['quote_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    if ($quote!==false) businessJob($u,$quote,'quote');
+    $profile=[field('name',120),field('designation',120),field('employee_id',60,true),profileEmail('email'),profilePhone('phone')];
+    query('INSERT INTO employee_profiles(user_id,name,designation,employee_id,email,phone) VALUES(?,?,?,?,?,?)
+        ON DUPLICATE KEY UPDATE name=VALUES(name),designation=VALUES(designation),employee_id=VALUES(employee_id),email=VALUES(email),phone=VALUES(phone)',
+        [$u['id'],...$profile]);
+    notice('Employee profile saved.');
+    if ($quote!==false) jump('quote',$quote);
+    jump('employee_profile');
+}
+
+function employeeProfilePage(array $u): void {
+    $profile=employeeProfile($u)??[];
+    $quote=max(0,(int)($_GET['quote']??0));
+    if ($quote) businessJob($u,$quote,'quote');
+    intro('Account','Employee profile','New quotations show your name and designation. Customers can also see any employee ID or work contact details you add here.');
+    panel('Quotation contact details');
+    form('employee_profile',$quote?['quote_id'=>$quote]:[]);
+    input('Full name','name','text',true,$profile['name']??$u['name']);
+    input('Designation','designation','text',true,$profile['designation']??'');
+    input('Employee ID','employee_id','text',false,$profile['employee_id']??'');
+    input('Public work email','email','email',false,$profile['email']??'');
+    input('Public work phone','phone','tel',false,$profile['phone']??'');
+    endform('Save employee profile');
+    echo '</section>';
+    if ($quote) echo '<p><a href="/?p=quote&amp;id='.$quote.'">Back to pricing request</a></p>';
 }
 
 function requestedCompany(array $u,mixed $value=0): int {
@@ -43,7 +98,7 @@ function manageCompany(array $u,string $op,int $company): never {
             advanceBusinessWorkspace($org);
             return $id;
         });
-        notice('Company added. Add its quotation branding or import its accounting data.');
+        notice('Company added. Complete its profile to issue quotations.');
         companyJump('companies',$company);
     }
     if ($op==='business_tally_key') {

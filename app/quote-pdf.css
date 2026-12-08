@@ -1,0 +1,47 @@
+@page { margin: 14mm 15mm 17mm; }
+body {
+    margin: 0;
+    color: #172f3b;
+    background: #fff;
+    font: 9pt/1.28 ManropePrint;
+    overflow-wrap: break-word;
+}
+h1, h2, h3, p { margin: 0; }
+img { display: inline-block; }
+.qdl-header { display: table; width: 100%; border-bottom: 1.5pt solid #174a55; padding-bottom: 10pt; }
+.qdl-company, .qdl-identity { display: table-cell; vertical-align: top; }
+.qdl-company { width: 62%; padding-right: 12pt; }
+.qdl-identity { width: 38%; text-align: right; }
+.qdl-logo { max-width: 110pt; max-height: 42pt; margin-bottom: 5pt; }
+.qdl-company h2 { font-size: 15pt; line-height: 1.15; margin-bottom: 4pt; }
+.qdl-identity h1 { font-size: 24pt; line-height: 1.05; margin-bottom: 6pt; }
+.qdl-reference { font-size: 11pt; font-weight: 700; color: #185a59; margin-bottom: 6pt; }
+.qdl-field { margin: 1pt 0; }
+.qdl-field strong { margin-right: 1.5pt; }
+.qdl-address { margin: 2pt 0; }
+.qdl-kicker { font-size: 9pt; color: #185a59; font-weight: 700; margin-bottom: 4pt; }
+.qdl-parties { display: table; width: 100%; margin: 11pt 0; }
+.qdl-party { display: table-cell; width: 50%; padding: 0 12pt 0 0; vertical-align: top; }
+.qdl-party + .qdl-party { border-left: 1px solid #cbdad9; padding: 0 0 0 12pt; }
+.qdl-party-name { font-weight: 700; font-size: 11pt; margin: 0 0 3pt; }
+.qdl-lines, .qdl-totals { border-collapse: collapse; width: 100%; table-layout: fixed; }
+.qdl-lines thead { display: table-header-group; }
+.qdl-lines th, .qdl-lines td { padding: 5pt; border-bottom: 1px solid #cfddde; text-align: right; vertical-align: top; }
+.qdl-lines th { background: #e8f2f0; color: #183e49; font-weight: 700; }
+.qdl-lines th:first-child, .qdl-lines td:first-child { width: 38%; text-align: left; }
+.qdl-lines th:nth-child(2) { width: 15%; }
+.qdl-lines th:nth-child(3) { width: 13%; }
+.qdl-lines th:nth-child(4), .qdl-lines th:nth-child(5) { width: 17%; }
+.qdl-lines th:nth-child(2), .qdl-lines td:nth-child(2) { text-align: left; }
+.qdl-item small { display: block; color: #4f646e; margin-top: 2pt; font-size: 8.5pt; }
+.qdl-finance { width: 46%; margin: 9pt 0 0 auto; page-break-inside: avoid; }
+.qdl-totals th, .qdl-totals td { border-bottom: 1px solid #cfddde; padding: 3pt 5pt; text-align: right; }
+.qdl-totals th { font-weight: 400; }
+.qdl-totals tr:last-child th, .qdl-totals tr:last-child td {
+    color: #173e4a; background: #e8f2f0; font-weight: 700; padding: 6pt 5pt; border-top: 1pt solid #174a55;
+}
+.qdl-terms { margin-top: 12pt; }
+.qdl-terms p { margin-bottom: 4pt; }
+.qdl-attestation { margin-top: 13pt; border-top: 1px solid #cfddde; padding-top: 7pt; text-align: right; page-break-inside: avoid; }
+.qdl-stamp { max-width: 78pt; max-height: 45pt; margin: 3pt 0; }
+.qdl-signature { margin-top: 4pt; color: #4f646e; font-size: 8.5pt; }

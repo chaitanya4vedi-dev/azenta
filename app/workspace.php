@@ -24,11 +24,17 @@ function workspacePage(array $u,string $p): void {
             panel('Reporting directory'); $all=people($u); $names=array_column($all,'name','id');
             foreach($all as $person) { echo '<article><strong>'.h($person['name']).'</strong><small>'.h($person['roleLabel']).' · '.h($person['email']).'</small>'.(isset($names[$person['manager']])?'<p>Reports to '.h($names[$person['manager']]).'</p>':''); editMember($u,$person); echo '</article>'; } echo '</section>'; break;
         case 'account':
-            echo '<nav class="business-nav"><a href="/?p=notifications">Notification settings</a><a href="/?p=privacy">Privacy notice</a><a href="/?p=privacy_cases">Grievances</a></nav>';
+            echo '<nav class="business-nav"><a href="/?p=employee_profile">Employee profile</a><a href="/?p=notifications">Notification settings</a><a href="/?p=privacy">Privacy notice</a><a href="/?p=privacy_cases">Grievances</a></nav>';
             drawer('Change password'); form('password'); input('Current password','current_password','password'); input('New password (12–72 bytes)','password','password'); endform('Change password'); echo '</details>';
             intro('Workspace','Account & license'); panel($u['name']); echo '<p>'.h($u['email']).'</p><small>'.h(workspaceRole($u,(int)$u['owner_id'])).' · '.h($u['workspace']).'</small>'.($u['platform']?'<p>Platform super admin</p>':'').'</section>'; panel('Workspace license');
             $used=one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
-            echo '<dl><dt>Plan</dt><dd>'.h($u['plan']).'</dd><dt>Valid through</dt><dd>'.h($u['expires']).'</dd><dt>Seats used</dt><dd>'.h($used).' / '.h($u['seats']).'</dd></dl><p>Contact your license administrator to change the seat limit or renew access.</p></section>'; form('logout'); endform('Sign out'); break;
+            echo '<dl><dt>Plan</dt><dd>'.h($u['plan']).'</dd><dt>Valid through</dt><dd>'.h($u['expires']).'</dd><dt>Seats used</dt><dd>'.h($used).' / '.h($u['seats']).'</dd></dl><p>Contact your license administrator to change the seat limit or renew access.</p></section>';
+            if ($u['role']==='Admin' && businessWritable($u)) {
+                $ready=companyProfileReady(businessCompany((int)$u['org'],0));
+                panel('Workspace setup');
+                echo '<p><a href="/?p=companies">'.($ready?'Manage company profiles':'Complete your company profile').'</a></p><p><a href="/?p=team">Invite employees and manage roles</a></p></section>';
+            }
+            form('logout'); endform('Sign out'); break;
         case 'activity':
             $unread=(int)one('SELECT COUNT(*) AS n FROM alerts WHERE user_id=? AND read_at IS NULL',[$u['id']])['n'];
             [$unreadOnly,$category,$filter]=activityScope();
@@ -50,8 +56,10 @@ function workspacePage(array $u,string $p): void {
         case 'platform':
             allow((bool)$u['platform']); intro('Platform administration','Workspace licenses');
             echo '<nav class="business-nav"><a href="/?p=operations">Operations</a><a href="/?p=privacy_queue">Grievance case queue</a></nav>';
-            foreach(rows('SELECT o.*,(SELECT COUNT(*) FROM users WHERE org=o.id) AS members FROM organizations o ORDER BY o.id') as $o) {
-                panel($o['name']); echo '<small>'.(int)$o['members'].' registered members</small>'; form('license',['org'=>$o['id']]); selectBox('Plan','plan',choices(['Trial','Licensed']),$o['plan']); input('Seat limit','seats','number',true,(string)$o['seats']); input('Valid through','expires','date',true,$o['expires']); endform('Save license'); echo '</section>';
+            foreach(rows("SELECT o.*,(SELECT COUNT(*) FROM users WHERE org=o.id) AS members,
+                CASE WHEN c.address<>'' AND (c.profile_email<>'' OR c.profile_phone<>'') THEN 1 ELSE 0 END AS profile_ready
+                FROM organizations o LEFT JOIN business_companies c ON c.org=o.id AND c.company=0 ORDER BY o.id") as $o) {
+                panel($o['name']); echo '<small>'.(int)$o['members'].' registered members · '.($o['profile_ready']?'Primary company profile complete':'Company setup pending').'</small>'; form('license',['org'=>$o['id']]); selectBox('Plan','plan',choices(['Trial','Licensed']),$o['plan']); input('Seat limit','seats','number',true,(string)$o['seats']); input('Valid through','expires','date',true,$o['expires']); endform('Save license'); echo '</section>';
             } break;
         default: fail('Page unavailable.');
     }

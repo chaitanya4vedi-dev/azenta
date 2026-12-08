@@ -1,6 +1,6 @@
 # Azenta
 
-Azenta is a PHP and MySQL work management application with a signed native Android client. Both clients use the same HTTPS application, accounts, authorization checks, files and database. Manrope is bundled from a single font source for web screens and native Android controls. The Android app uses native Java views and HTTP JSON endpoints; it does not embed a browser. It keeps only the signed-in session, notification cursor and UI preferences on the device.
+Azenta is a PHP and MySQL work management application with a signed Android client. Both clients use the same HTTPS application, accounts, authorization checks, files and database. Manrope is bundled from a single font source for web screens and native Android controls. Android uses native workspace screens and displays business forms and quotations in an authenticated WebView. Quotation exports are cached privately for Android's save and share flows.
 
 ## Visibility
 
@@ -60,6 +60,14 @@ Use **Search workspace** on the web or the magnifier on Android to find matching
 To automate Tally, open **Business → Companies**, select the Azenta company, and create its workstation key. Save the displayed PHP configuration in a private folder on the Tally computer. Copy the exact Tally company name into the `company` field. Download and extract the workstation connector on that computer. Open the corresponding Tally company and enable its local HTTP listener, typically on port 9000. Run `.\bin\Test-AzentaTally.ps1` from the extracted folder to check HTTP connectivity without requesting company records. With PHP 8.2 or newer and SimpleXML, DOM and OpenSSL available, run `php bin/tally-workstation.php --preview "C:\path\private-tally-config.php"` to read the selected company locally and see counts without uploading. Remove `--preview` to send the records, then use Task Scheduler for repeat syncs while Tally and the company are open. Repeat with a separate configuration for each company. The key is shown once and can be revoked. Azenta matches repeats within the company and retains collection follow-ups.
 
 For historical sales and purchase invoices, add `voucher_from` and `voucher_to` to the private connector configuration as dates in `YYYY-MM-DD` form. Use a short Day Book range for the first preview. Within the existing import limit, this range loads supported sales and purchase vouchers, including their inventory lines when exported by Tally, then applies bill-wise outstanding balances.
+
+### Issue and share a quotation
+
+When a platform admin activates a workspace license, the owner receives a setup notice. Open **Business → Companies** and save the selected company's legal name, address, and business email or phone. Add GST details and a logo where applicable. The company admin can also upload a stamp image and name an authorised signatory.
+
+Each quote issuer completes **Account → Employee profile** with a name and designation. Use **Add line** for up to 20 items. The PDF uses the company and issuer details saved at the time of issue. Updates to profiles apply to new quotations. Customer-facing quote output uses Manrope, Indian GST breakdowns where selected, and a separate A4 layout for PDF and printing. Android offers **Share PDF** and **Save PDF** from the quotation. Sharing opens Android's sheet for WhatsApp, email and other installed apps.
+
+The PDF endpoint requires Composer dependencies and PHP DOM, GD and iconv. The production release packages dependencies with the application. For local PHP setup, run `composer install` before opening a quotation PDF.
 
 ### Scheduled provider connections
 

@@ -186,13 +186,22 @@ function businessList(array $u,string $kind): void {
 
 function businessBrandForm(array $u,int $company,string $returnPage='quotes'): void {
     $brand=businessCompany((int)$u['org'],$company);
-    drawer('Quotation branding'); form('business_brand',['company_id'=>$company,'return_page'=>$returnPage],true);
+    $ready=companyProfileReady($brand);
+    echo '<details id="company-profile" class="drawer"'.($returnPage==='companies'&&!$ready?' open':'').'><summary>Company profile and quotation branding</summary>';
+    form('business_brand',['company_id'=>$company,'return_page'=>$returnPage],true);
+    echo '<p>New quotations use these company details. Enter the registered address and at least one business contact.</p>';
     input('Legal company name','company','text',true,$brand['name']);
-    area('Company address','address',$brand['address']??'',false);
-    input('GSTIN or tax registration','tax_id','text',false,$brand['tax_id']??'');
-    selectBox('Typography','font',QUOTE_FONTS,$brand['font']??'sans');
-    echo '<label>Company logo (transparent PNG recommended)<input type="file" name="logo" accept="image/png,image/jpeg"></label><label class="check"><input type="checkbox" name="clear_logo" value="1">Remove saved logo</label>';
-    endform('Save branding'); echo '</details>';
+    area('Registered address','address',$brand['address']);
+    echo '<div class="pair">'; input('Business email','profile_email','email',false,$brand['profile_email']); input('Business phone','profile_phone','tel',false,$brand['profile_phone']); echo '</div>';
+    input('Company website','website','url',false,$brand['website']);
+    echo '<div class="pair">'; input('GSTIN or tax registration','tax_id','text',false,$brand['tax_id']); input('CIN or company registration','registration','text',false,$brand['registration']); echo '</div>';
+    input('Authorized signatory name','signatory','text',false,$brand['signatory']);
+    echo '<label>Company logo (transparent PNG recommended)<input type="file" name="logo" accept="image/png,image/jpeg"></label>';
+    if ($brand['logo_mime']) echo '<label class="check"><input type="checkbox" name="clear_logo" value="1">Remove saved logo</label>';
+    echo '<label>Company stamp (optional PNG or JPEG)<input type="file" name="stamp" accept="image/png,image/jpeg"></label>';
+    if ($brand['stamp_mime']) echo '<label class="check"><input type="checkbox" name="clear_stamp" value="1">Remove saved stamp</label>';
+    endform('Save company profile');
+    echo '</details>';
 }
 
 function businessDetail(array $u,int $id,string $kind): void {
@@ -326,24 +335,21 @@ function businessQuoteOffers(array $u,array $job): void {
         input('Offer valid through','valid_until','date'); input('Stock and lead time','lead','text',false);
         area('Terms, warranty or call notes','details','',false); endform('Record offer'); echo '</details>';
         if (businessCanIssue($u,$job)) {
-            drawer('Issue customer quotation'); form('business_issue',['job'=>$id,'kind'=>'quote','offer_revision'=>$offers?max(array_column($offers,'id')):0]);
-            businessCatalogPicker($u,$company,'customer','customer',['customer','contact'],false,$job['party']);
-            area('Customer billing address','customer_address','',false);
-            selectBox('Pricing basis','offer',[0=>'Set selling price manually']+$active);
-            input('Selling price override ('.$job['currency'].')','selling_price','text',false);
-            echo '<div class="pair">'; input('Markup on vendor cost (%)','markup','text',false); input('Tax rate (%)','tax_rate','text',false); echo '</div>';
-            selectBox('GST treatment','tax_mode',['GST'=>'GST total','CGST_SGST'=>'CGST + SGST','IGST'=>'IGST']);
-            echo '<div class="pair">'; input('Customer GSTIN','customer_tax_id','text',false); input('Place of supply','place_of_supply','text',false); echo '</div>';
-            input('Quantity','quantity','number',true,'1'); area('Customer-facing specifications','customer_specs','',false);
-            echo '<details class="drawer"><summary>Additional line items</summary>';
-            for ($index=1;$index<=3;$index++) {
-                input('Item '.$index,'line_name_'.$index,'text',false);
-                input('Specifications','line_specs_'.$index,'text',false);
-                echo '<div class="pair">'; input('Unit selling price','line_price_'.$index,'text',false); input('Quantity','line_qty_'.$index,'number',false); echo '</div>';
+            $profile=businessCompany((int)$u['org'],$company);
+            $issuer=employeeProfile($u);
+            $profileReady=companyProfileReady($profile);
+            if (!$profileReady || !$issuer) {
+                panel('Set up quotation issuance');
+                if (!$profileReady) {
+                    echo $u['role']==='Admin'
+                        ? '<p><a href="/?p=companies&amp;company='.$company.'#company-profile">Complete this company profile</a></p>'
+                        : '<p>Ask a workspace administrator to complete this company profile.</p>';
+                }
+                if (!$issuer) echo '<p><a href="/?p=employee_profile&amp;quote='.$id.'">Complete your employee profile</a></p>';
+                echo '</section>';
+            } else {
+                quotationIssueForm($u,$job,$profile,$issuer,$active,$offers?max(array_column($offers,'id')):0);
             }
-            echo '</details>';
-            input('Quote valid through','valid_until','date'); area('Delivery, warranty and payment terms','terms','',false);
-            endform('Issue quotation'); echo '</details>';
         }
     }
     $documents=rows('SELECT id,created FROM business_quotes WHERE job=? ORDER BY id DESC',[$id]);
@@ -352,6 +358,40 @@ function businessQuoteOffers(array $u,array $job): void {
         foreach ($documents as $document) echo '<a class="goalrow" href="/?p=quote_document&amp;id='.(int)$document['id'].'"><strong>AZ-'.h(str_pad((string)$document['id'],6,'0',STR_PAD_LEFT)).'</strong><small>'.h(indiaTime($document['created'])).' IST</small></a>';
         echo '</section>';
     }
+}
+
+function quotationIssueForm(array $u,array $job,array $profile,array $issuer,array $offers,int $revision): void {
+    $id=(int)$job['id']; $company=(int)$job['company'];
+    drawer('Issue customer quotation');
+    form('business_issue',['job'=>$id,'kind'=>'quote','offer_revision'=>$revision]);
+    echo '<p>Issuing as '.h($profile['name']).' · Prepared by '.h($issuer['name']).', '.h($issuer['designation']).'</p>';
+    businessCatalogPicker($u,$company,'customer','customer',['customer','contact'],false,$job['party'],$id);
+    area('Customer billing address','customer_address','',false);
+    echo '<div class="pair">'; input('Customer GSTIN','customer_tax_id','text',false); input('Place of supply','place_of_supply','text',false); echo '</div>';
+    input('Buyer enquiry or reference','buyer_reference','text',false);
+    selectBox('Pricing basis','offer',[0=>'Set selling price manually']+$offers);
+    input('Selling price override ('.$job['currency'].')','selling_price','text',false);
+    echo '<div class="pair">'; input('Markup on vendor cost (%)','markup','text',false); input('Tax rate (%)','tax_rate','text',false); echo '</div>';
+    selectBox('GST treatment','tax_mode',['GST'=>'GST total','CGST_SGST'=>'CGST + SGST','IGST'=>'IGST']);
+    echo '<div class="pair">'; input('Quantity','quantity','number',true,'1'); input('Unit of measure','unit_label','text',false,'Nos'); echo '</div>';
+    input('HSN or SAC code','hsn','text',false);
+    area('Customer-facing specifications','customer_specs','',false);
+    echo '<div class="quote-line-picker" data-quote-line-picker><details class="drawer" data-quote-line-fallback><summary>Additional line items</summary><div class="quote-line-list" data-quote-line-list>';
+    for ($index=1;$index<QUOTE_MAX_LINES;$index++) {
+        echo '<details class="drawer" data-quote-line><summary>Line '.($index+1).'</summary><div class="quote-line-fields">';
+        input('Item name','line_name_'.$index,'text',false);
+        area('Specifications','line_specs_'.$index,'',false);
+        echo '<div class="pair">'; input('Unit selling price','line_price_'.$index,'text',false); input('Quantity','line_qty_'.$index,'number',false); echo '</div>';
+        echo '<div class="pair">'; input('HSN or SAC','line_hsn_'.$index,'text',false); input('Unit of measure','line_unit_'.$index,'text',false); echo '</div>';
+        echo '</div></details>';
+    }
+    echo '</div></details><button type="button" data-quote-add-line hidden>Add line</button><span role="status" class="quote-line-status" data-quote-line-status></span></div>';
+    input('Quote valid through','valid_until','date');
+    area('Payment terms','payment_terms','',false);
+    area('Delivery terms','delivery_terms','',false);
+    area('Warranty and additional terms','terms','',false);
+    if ($profile['stamp_mime']) echo '<label class="check"><input type="checkbox" name="include_stamp" value="1">Include company stamp</label>';
+    endform('Issue quotation'); echo '</details>';
 }
 
 function businessCatalogPage(array $u,int $id=0): void {

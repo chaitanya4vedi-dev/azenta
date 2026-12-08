@@ -9,6 +9,7 @@ require dirname(__DIR__).'/app/imports.php';
 require dirname(__DIR__).'/app/import-preview.php';
 require dirname(__DIR__).'/app/tally-ingress.php';
 require dirname(__DIR__).'/app/quotes.php';
+require dirname(__DIR__).'/app/quote-document.php';
 require dirname(__DIR__).'/app/business-ui.php';
 require dirname(__DIR__).'/app/business-search.php';
 require dirname(__DIR__).'/app/privacy.php';
@@ -72,16 +73,26 @@ try {
     if ($p==='messages') { if (!$u) { http_response_code(401); exit; } session_write_close(); chatMessages($u,$id,(int)($_GET['after']??0),0,isset($_GET['after'])); exit; }
     if ($p==='quote_logo' && $u) quoteLogo(businessQuoteRecord($u,$id));
     if ($p==='import_template' && $u) downloadImportTemplate($u);
-    if ($p==='quote_share'||$p==='quote_shared_logo') {
+    if (in_array($p,['quote_share','quote_shared_logo','quote_shared_pdf','quote_shared_stamp'],true)) {
         header('X-Robots-Tag: noindex, nofollow, noarchive');
         $key=$_GET['key']??null;
         $share=quoteShareRecord($key);
         if ($share && $p==='quote_shared_logo') quoteLogo($share);
         if (!$share) {
             http_response_code(404);
-            if ($p==='quote_shared_logo') exit;
+            if ($p!=='quote_share') exit;
             echo '<main class="legal-page">'; brand(); intro('Azenta','Quotation unavailable','Ask the sender for a current quotation link.'); echo '</main>';
-        } else businessQuoteDocument($share,null,$key);
+        } elseif ($p==='quote_shared_pdf') businessQuotePdf($share);
+        elseif ($p==='quote_shared_stamp') quoteStamp($share);
+        else businessQuoteDocument($share,null,$key);
+    }
+    elseif ($p==='quote_pdf') {
+        if (!$u) { http_response_code(401); exit; }
+        businessQuotePdf(businessQuoteRecord($u,$id));
+    }
+    elseif ($p==='quote_stamp') {
+        if (!$u) { http_response_code(404); exit; }
+        quoteStamp(businessQuoteRecord($u,$id));
     }
     elseif ($p==='quote_document' && $u) businessQuoteDocument(businessQuoteRecord($u,$id),$u);
     else {
@@ -115,6 +126,7 @@ try {
             elseif ($p==='privacy_cases'||$p==='privacy_queue') privacyCasesPage($u,$p==='privacy_queue');
             elseif ($p==='privacy_case') privacyCasePage($u,$id);
             elseif ($p==='notifications') notificationPage($u);
+            elseif ($p==='employee_profile') employeeProfilePage($u);
             elseif ($p==='operations') operationsPage($u);
             elseif ($p==='app_update') { intro('Android','Azenta application update'); androidDownload(true); }
             else workspacePage($u,$p);
