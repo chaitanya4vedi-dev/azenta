@@ -60,11 +60,11 @@ class Browser:
             assert response.status == 200
             return response.read().decode()
 
-    def accounting_upload(self, source, kind, filename, content):
-        path = "/?p=imports"
+    def accounting_upload(self, source, kind, filename, content, company=0, direction="auto"):
+        path = "/?p=imports&company=" + str(company)
         csrf = re.search(r'name="csrf" value="([^"]+)"', self.request(path))[1]
         boundary = "Azenta" + uuid4().hex
-        fields = dict(action="business_import", csrf=csrf, source=source, kind=kind, currency="INR", sheet=1)
+        fields = dict(action="business_import", csrf=csrf, source=source, kind=kind, currency="INR", sheet=1, company_id=company, bill_direction=direction)
         parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
                  for key, value in fields.items()]
         parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="import"; filename="{filename}"\r\n'
@@ -74,12 +74,12 @@ class Browser:
         with self.http.open(request, timeout=10) as response:
             return response.read().decode()
 
-    def commit_accounting(self, preview, kind):
+    def commit_accounting(self, preview, kind, company=0):
         token = re.search(r'name="preview" value="([^"]+)"', preview)[1]
-        fields = dict(kind=kind, preview=token)
+        fields = dict(kind=kind, preview=token, company_id=company)
         for index, group in re.findall(r'<select name="mapping\[(\d+)\]">(.*?)</select>', preview):
             fields[f'mapping[{index}]'] = re.search(r'<option value="([^"]*)" selected>', group)[1]
-        return self.post("/?p=imports", "business_import_commit", **fields)
+        return self.post("/?p=imports&company=" + str(company), "business_import_commit", **fields)
 
     def register(self, name):
         return self.post("/?p=register", "register", name=name, workspace=name + suffix,
@@ -273,10 +273,10 @@ refreshed = admin.request(bill_path)
 assert "20,000.00" in refreshed and "Spoke with the finance lead." in refreshed
 assert json.loads(admin.request("/?p=business_revision&kind=bills"))["revision"] > 0
 outside.request("/?p=business_revision&kind=bill&id=" + bill, expected=422)
-assert admin.request("/?p=bills").count("Invoice INV-44") == 1
+assert len(re.findall(r'p=bill&amp;id=\d+">Invoice INV-44', admin.request("/?p=bills"))) == 1
 subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
 subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
-assert admin.request(bill_path).count("Invoice overdue") == 1
+assert admin.request(bill_path).split('data-refresh-section="history"')[-1].count("Invoice overdue") == 1
 
 xml = b"""<ENVELOPE><LEDGER NAME="Tally XML customer"><GUID>l-400</GUID><PARENT>Sundry Debtors</PARENT>
 <LEDGERMOBILE>+919000000126</LEDGERMOBILE></LEDGER><STOCKITEM NAME="Tally XML item"><GUID>p-400</GUID></STOCKITEM>
@@ -294,7 +294,7 @@ voucher = b"""<ENVELOPE><VOUCHER VCHTYPE="Sales"><DATE>20261205</DATE><VOUCHERNU
 </ALLLEDGERENTRIES.LIST></VOUCHER></ENVELOPE>"""
 admin.commit_accounting(admin.accounting_upload("tally", "auto", "invoice.xml", voucher), "combined")
 bills_with_voucher = admin.request("/?p=bills")
-assert bills_with_voucher.count("XML invoice") == 1
+assert len(re.findall(r'p=bill&amp;id=\d+">XML invoice', bills_with_voucher)) == 1
 xml_bill = re.search(r'p=bill&amp;id=(\d+)">XML invoice', bills_with_voucher)[1]
 assert "1,250.00 of 5,000.00" in admin.request("/?p=bill&id=" + xml_bill)
 admin.commit_accounting(admin.accounting_upload("tally", "auto", "next-invoice.xml", voucher.replace(b"XML invoice", b"Later voucher")), "combined")
@@ -350,3 +350,83 @@ assert "Orbit Supply" in document and "24,178.20" in document and "Freight inclu
 assert "North Vendor" not in document and "9,200.00" not in document
 outside.request(document_path, expected=422)
 print("Passed: accounting preview and XLSX, Tally XML, stable invoice refresh, collection promises, workspace isolation, quotation comparison and totals, and private grievance replies.")
+
+
+# Both companies can use the same source IDs, with shared staff and separate stationery.
+company_page = admin.post("/?p=companies", "business_company_create", company_name="Agile Innotech Fixture")
+company = re.search(r'name="company_id" value="(\d+)"', company_page)[1]
+assert int(company) > 0
+assert "Companies" in company_page and "Agile Innotech Fixture" in company_page
+admin.post("/?p=companies&company=" + company, "business_brand", company_id=company, return_page="companies",
+           company="Agile Innotech Fixture", address="Bengaluru", tax_id="29AAACA0000A1Z5", font="sans")
+second_csv = csv.replace("Invoice INV-44", "Second-company invoice").replace("40000,32000", "80000,75000")
+preview = admin.accounting_upload("tally", "combined", "other-company.csv", second_csv.encode(), company=company)
+admin.post("/?p=imports&company=" + company, "business_import_commit", expected=422,
+           company_id=0, kind="combined", preview=re.search(r'name="preview" value="([^"]+)"', preview)[1])
+admin.commit_accounting(preview, "combined", company=company)
+first_list = admin.request("/?p=bills")
+second_list = admin.request("/?p=bills&company=" + company)
+assert not re.search(r'p=bill&amp;id=\d+">Second-company invoice', first_list) and "Invoice INV-44" in first_list
+assert "Second-company invoice" in second_list and "75,000.00" in second_list
+assert not re.search(r'p=bill&amp;id=\d+">Invoice INV-44', second_list) and "Notifications" in second_list
+outside.request("/?p=bills&company=" + company + "1234", expected=422)
+second_quote_list = admin.request("/?p=quotes&company=" + company)
+second_product = re.search(r'<option value="(\d+)">Lenovo Workstation · Product', second_quote_list)[1]
+second_customer = re.search(r'<option value="(\d+)">Orbit Industries · Customer', second_quote_list)[1]
+assert second_product != product_id
+admin.post("/?p=quotes&company=" + company, "business_create", expected=422, company_id=company,
+           kind="quote", party=second_customer, product=product_id, title="Wrong company", currency="INR")
+new_quote = admin.post("/?p=quotes&company=" + company, "business_create", company_id=company,
+                       kind="quote", party=second_customer, product=second_product, title="Agile workstations",
+                       currency="INR", **{"assignees[]": member})
+new_job = re.search(r'name="job" value="(\d+)"', new_quote)[1]
+new_path = "/?p=quote&id=" + new_job
+assert "Agile Innotech Fixture" in employee.request(new_path)
+new_doc = admin.post(new_path, "business_issue", kind="quote", job=new_job, customer=second_customer,
+                     offer=0, quantity=1, selling_price="1000", tax_rate="18", tax_mode="CGST_SGST", valid_until="2099-01-01")
+new_doc_id = re.search(r'p=quote_document&amp;id=(\d+)', new_doc)[1]
+new_snapshot = employee.request("/?p=quote_document&id=" + new_doc_id)
+assert "Agile Innotech Fixture" in new_snapshot and "29AAACA0000A1Z5" in new_snapshot
+assert "CGST (9%)" in new_snapshot and "SGST (9%)" in new_snapshot and "1,180.00" in new_snapshot
+assert "Orbit Supply" in employee.request(document_path)
+
+# A bill-wise Tally export can group invoice rows under a party name.
+grouped = b"Particulars,Ref. No.,Due On,Pending Amount\r\nTally Kerala Supplier,,,\r\n,GR-01,31/12/2026,1500.00\r\nGrand Total,,,1500.00\r\n"
+group_preview = admin.accounting_upload("tally", "bill", "tally-payable.csv", grouped, company=company, direction="vendor")
+assert "1 source records processed" in admin.commit_accounting(group_preview, "bill", company=company)
+assert "Tally Kerala Supplier" in admin.request("/?p=bills&company=" + company)
+
+admin.post("/?p=meetings", "meeting", title="IST scheduling fixture", timezone="Asia/Kolkata",
+           starts="2027-01-18T15:45", url="")
+assert "18 Jan 2027, 3:45 PM IST" in admin.request("/?p=meetings")
+meetings = json.loads(admin.request("/?p=api&view=meetings"))["items"]
+assert next(meeting for meeting in meetings if meeting["title"] == "IST scheduling fixture")["starts"] == "2027-01-18 10:15:00"
+
+assert "No Android device is registered" in outside.request("/?p=notifications")
+outside.post("/?p=notifications", "notification_test", expected=422)
+print("Passed: company isolation, shared assignees, company stationery, GST quote, grouped Tally export, IST meeting, notification diagnostics.")
+
+
+company_key_page = admin.post("/?p=companies&company=" + company, "business_tally_key", company_id=company)
+company_key = re.search(r"'connector_key' => '([a-f0-9]{64})'", unescape(company_key_page))[1]
+assert company_key not in admin.request("/?p=companies&company=" + company)
+tally_payload = json.dumps([{"kind":"bill","external_id":"INV-44","name":"Workstation fixture invoice",
+                             "currency":"INR","amount":"80000","balance":"74000",
+                             "party_id":"C-1","due":"2026-12-31"}]).encode()
+def post_tally(company_number, expected):
+    request = urllib.request.Request(BASE + "/?p=tally_sync", tally_payload, headers={
+        "Content-Type":"application/json","X-Azenta-Workspace":org,"X-Azenta-Company":str(company_number),
+        "X-Azenta-Timestamp":str(int(time.time())),"X-Azenta-Connector-Key":company_key})
+    try:
+        response = urllib.request.urlopen(request, timeout=8)
+    except urllib.error.HTTPError as error:
+        response = error
+    assert response.status == expected, (response.status,response.read())
+    return json.load(response)
+assert post_tally(company, 200) == {"records":1}
+assert post_tally(0, 401)["error"]
+assert "74,000.00" in admin.request("/?p=bills&company=" + company)
+assert "Workstation fixture invoice" not in admin.request("/?p=bills")
+admin.post("/?p=companies&company=" + company, "business_tally_revoke", company_id=company)
+assert post_tally(company, 401)["error"]
+print("Passed: one-time Tally key, company-specific sync and key revocation.")

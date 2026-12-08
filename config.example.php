@@ -13,6 +13,10 @@ return [
     // Optional private number, shared only in cases explicitly enabled by the grievance officer.
     'grievance_phone' => '',
     // Private provider settings keyed by Azenta workspace ID. See README for setup.
+    // The primary company has ID 0. Additional company IDs are shown under Business > Companies.
+    'accounting_companies' => [
+        // WORKSPACE_ID => [COMPANY_ID => ['odoo'=>[...], 'zoho'=>[...]]],
+    ],
     'accounting' => [
         // 1 => [
         //     'tally' => ['ingress_key'=>getenv('AZENTA_TALLY_INGRESS_KEY')],

@@ -43,7 +43,7 @@ function chatMessages(array $u,int $peer=0,int $after=0,int $before=0,bool $forw
     $messages=$batch['messages'];
     if ($forward) header('X-Azenta-More: '.($batch['hasMore']?'1':'0'));
     elseif ($batch['hasMore']) echo '<a href="/?p=chat&amp;id='.$peer.'&amp;before='.(int)$messages[0]['id'].'">Earlier messages</a>';
-    foreach($messages as $m) echo '<article data-id="'.(int)$m['id'].'"><strong>'.h($m['author_name']).'</strong><small>'.h($m['created']).' UTC</small><p>'.nl2br(h($m['body'])).'</p></article>';
+    foreach($messages as $m) echo '<article data-id="'.(int)$m['id'].'"><strong>'.h($m['author_name']).'</strong><small>'.h(indiaTime($m['created'])).' IST</small><p>'.nl2br(h($m['body'])).'</p></article>';
 }
 function chatPage(array $u): void {
     $peer=(int)($_GET['id']??0); $person=validatePeer($u,$peer); $before=(int)($_GET['before']??0);
@@ -56,7 +56,7 @@ function chatPage(array $u): void {
     if ($before) echo '<a href="/?p=chat&amp;id='.$peer.'">Return to latest messages</a>';
     else {
         echo '<small id="delivery" role="status">Checking for messages</small>';
-        if ($u['expires']>=gmdate('Y-m-d')) { form('message',['recipient'=>$peer,'nonce'=>bin2hex(random_bytes(16))]); area('Message','body'); endform('Send message'); }
+        if ($u['expires']>=indiaToday()) { form('message',['recipient'=>$peer,'nonce'=>bin2hex(random_bytes(16))]); area('Message','body'); endform('Send message'); }
     }
     echo '</section>';
 }

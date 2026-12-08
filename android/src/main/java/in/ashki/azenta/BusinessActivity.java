@@ -31,8 +31,10 @@ public final class BusinessActivity extends Activity {
     private static final int PICK_FILE = 701;
     private static final Set<String> PAGES = new HashSet<>(Arrays.asList(
             "bills", "bill", "quotes", "quote", "quote_document", "quote_logo",
-            "catalog", "catalog_item", "imports", "import_template", "privacy",
+            "catalog", "catalog_item", "imports", "import_template", "companies", "activity", "privacy",
             "privacy_cases", "privacy_case", "privacy_queue", "notifications", "operations"));
+    private static final int INK = 0xff102d32;
+    private static final int CANVAS = 0xffedf4f2;
     private WebView web;
     private Button print;
     private ValueCallback<Uri[]> upload;
@@ -53,7 +55,7 @@ public final class BusinessActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(INK);
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
             androidx.core.graphics.Insets safe = insets.getInsets(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime());
@@ -61,12 +63,27 @@ public final class BusinessActivity extends Activity {
             return insets;
         });
         LinearLayout bar = new LinearLayout(this);
+        bar.setBackgroundColor(INK);
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(14), dp(6), dp(14), dp(6));
+        bar.setMinimumHeight(dp(58));
         Button back = new Button(this);
         back.setText("Back");
+        back.setAllCaps(false);
+        back.setMinHeight(dp(48));
         back.setOnClickListener(v -> onBackPressed());
         bar.addView(back);
+        android.widget.TextView title = new android.widget.TextView(this);
+        title.setText("Azenta");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(19);
+        title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        title.setPadding(dp(14), 0, 0, 0);
+        bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         print = new Button(this);
         print.setText("Print / save PDF");
+        print.setAllCaps(false);
+        print.setMinHeight(dp(48));
         print.setVisibility(View.GONE);
         print.setOnClickListener(v -> {
             PrintManager manager = getSystemService(PrintManager.class);
@@ -76,6 +93,7 @@ public final class BusinessActivity extends Activity {
         root.addView(bar);
 
         web = new WebView(this);
+        web.setBackgroundColor(CANVAS);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
@@ -138,6 +156,8 @@ public final class BusinessActivity extends Activity {
             if (!isFinishing() && !isDestroyed()) web.loadUrl(NativeAlerts.ORIGIN + path);
         });
     }
+
+    private int dp(int pixels) { return Math.round(pixels * getResources().getDisplayMetrics().density); }
 
     private static boolean sameOrigin(Uri url) {
         return "https".equals(url.getScheme()) && "azenta.ashki.in".equals(url.getHost())

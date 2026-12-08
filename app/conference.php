@@ -51,7 +51,7 @@ function conferencePage(array $user,int $meetingId): void {
     $meeting=one('SELECT id,title FROM meetings WHERE org=? AND id=?',[$user['org'],$meetingId]);
     allow((bool)$meeting);
     $media=conferenceConfig();
-    if (!$media || $user['expires']<gmdate('Y-m-d') || !is_readable(dirname(__DIR__).'/public/conference-sdk.js')) {
+    if (!$media || $user['expires']<indiaToday() || !is_readable(dirname(__DIR__).'/public/conference-sdk.js')) {
         fail('Calling is unavailable for this workspace.');
     }
     $endpoint=rtrim($media['url'],'/');

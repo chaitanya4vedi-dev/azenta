@@ -17,7 +17,7 @@ function accountingExportIsXml(string $path): bool {
 function accountingMapping(string $header,string $kind): string {
     $column=strtolower(trim(preg_replace('/[^a-z0-9]+/i','_',trim($header)),'_'));
     if (in_array($kind,['bill','auto'],true)) {
-        if (in_array($column,['customer_name','vendor_name','party_name','party','account_name','customer','vendor','ledger_name','ledger'],true)) return 'party_name';
+        if (in_array($column,['customer_name','vendor_name','party_name','party','account_name','customer','vendor','ledger_name','ledger','name_of_party','party_ledger','particulars','supplier_name'],true)) return 'party_name';
         if (in_array($column,['customer_id','vendor_id','ledger_id','contact_id'],true)) return 'party_id';
     }
     if ($kind==='combined' && in_array($column,['contact_type','party_type'],true)) return 'kind';
@@ -75,14 +75,15 @@ function inspectAccountingSheet(string $path,int $sheet,string $kind): array {
     return [$kind,$header,$samples,$mapping];
 }
 
-function mappedAccountingRows(string $path,int $sheet,array $header,array $mapped,string $kind,string $currency): array {
+function mappedAccountingRows(string $path,int $sheet,array $header,array $mapped,string $kind,string $currency,string $source,?string $direction): array {
     if (count($header)!==count($mapped)) fail('The column mapping is incomplete.');
     $allowed=[...IMPORT_COLUMNS,'party_name'];
     $active=array_values(array_filter($mapped,fn($v)=>$v!==''));
     if (count(array_unique($active))!==count($active) || array_diff($active,$allowed)) fail('Map each Azenta field to at most one source column.');
-    if (!in_array('external_id',$active,true)) fail('Map a stable ID, SKU or invoice reference to External ID.');
+    $useTallyName=$source==='tally' && in_array($kind,array_keys(CATALOG_TYPES),true) && in_array('name',$active,true);
+    if (!in_array('external_id',$active,true) && !$useTallyName) fail('Map a stable ID, SKU or invoice reference to External ID.');
     if ($kind==='combined' && !in_array('kind',$active,true)) fail('Map a record type for combined exports.');
-    $found=false; $result=[];
+    $found=false; $result=[]; $currentParty='';
     foreach (rawBusinessSheet($path,$sheet) as $values) {
         if (!$found) {
             $found=$values===$header;
@@ -96,12 +97,20 @@ function mappedAccountingRows(string $path,int $sheet,array $header,array $mappe
             $record[$target?:'source_'.$index.'_'.$original]=$values[$index]??'';
         }
         if ($kind!=='combined') $record['kind']=$kind;
+        if ($useTallyName && empty($record['external_id'])) $record['external_id']=$record['name']??'';
         $record['kind']=match(strtolower(trim((string)($record['kind']??'')))) {
             'customers','customer','debtor'=>'customer','vendors','vendor','creditor','supplier'=>'vendor',
             'contacts','contact','person'=>'contact','items','item','products','product','stock item'=>'product',
             'bill','invoice','bills','invoices','outstanding','receivable','payable'=>'bill',default=>$record['kind']??'',
         };
         if ($record['kind']==='bill') {
+            if ($source==='tally' && trim((string)($record['external_id']??''))==='') {
+                $heading=trim((string)($record['party_name']??''));
+                if (preg_match('/^(grand total|total|sub total)$/iD',$heading)) continue;
+                if ($heading!=='' && ($record['due']??'')==='') { $currentParty=$heading; continue; }
+            }
+            if ($source==='tally' && empty($record['party_id']) && empty($record['party_name']) && $currentParty!=='') $record['party_name']=$currentParty;
+            $record['party_kind']=($record['party_kind']??'')?:($direction??'');
             $record['currency']=($record['currency']??'')?:$currency;
             $record['name']=($record['name']??'')?:($record['external_id']??'');
             $record['party_id']=($record['party_id']??'')?:($record['party_name']??'');
@@ -117,7 +126,7 @@ function mappedAccountingRows(string $path,int $sheet,array $header,array $mappe
     return $result;
 }
 
-function stageAccountingImport(): void {
+function stageAccountingImport(int $company): void {
     $file=$_FILES['import']??[];
     if (($file['error']??null)!==UPLOAD_ERR_OK || $file['size']<1 || $file['size']>8*1024*1024) fail('Choose an export up to 8 MB.');
     $source=choice('source',array_keys(BUSINESS_SOURCES));
@@ -125,13 +134,15 @@ function stageAccountingImport(): void {
     $sheet=number('sheet');
     if ($sheet>20) fail('Choose a sheet number from 1 to 20.');
     $currency=businessCurrency(field('currency',3));
+    $direction=isset($_POST['bill_direction'])?choice('bill_direction',['auto','customer','vendor']):'auto';
+    $direction=$direction==='auto'?null:$direction;
     $xml=$source==='tally' && accountingExportIsXml($file['tmp_name']);
-    if ($xml) readBusinessExport($file['tmp_name'],$kind==='auto'?'combined':$kind,$source,$currency);
+    if ($xml) readBusinessExport($file['tmp_name'],$kind==='auto'?'combined':$kind,$source,$currency,$direction);
     else inspectAccountingSheet($file['tmp_name'],$sheet,$kind);
     clearAccountingPreview();
     $token=bin2hex(random_bytes(24));
     if (!move_uploaded_file($file['tmp_name'],folder().'/import-'.$token)) fail('Import storage is unavailable.');
-    $_SESSION['business_import_preview']=['token'=>$token,'source'=>$source,'kind'=>$kind,'sheet'=>$sheet,'currency'=>$currency,'xml'=>$xml,'created'=>time()];
+    $_SESSION['business_import_preview']=['token'=>$token,'company'=>$company,'direction'=>$direction,'source'=>$source,'kind'=>$kind,'sheet'=>$sheet,'currency'=>$currency,'xml'=>$xml,'created'=>time()];
 }
 
 function clearAccountingPreview(): void {
@@ -151,18 +162,18 @@ function accountingPreview(): ?array {
     return $preview;
 }
 
-function commitAccountingPreview(int $org,int $actor): int {
+function commitAccountingPreview(int $org,int $actor,int $company): int {
     $preview=accountingPreview();
-    if (!$preview || !hash_equals($preview['token'],field('preview',48))) fail('Upload the accounting export again.');
+    if (!$preview || (int)($preview['company']??0)!==$company || !hash_equals($preview['token'],field('preview',48))) fail('Upload the accounting export again.');
     $kind=choice('kind',['combined',...array_keys(CATALOG_TYPES),'bill']);
-    if ($preview['xml']) $records=readBusinessExport($preview['path'],$kind,$preview['source'],$preview['currency']);
+    if ($preview['xml']) $records=readBusinessExport($preview['path'],$kind,$preview['source'],$preview['currency'],$preview['direction']??null);
     else {
         [, $header]=inspectAccountingSheet($preview['path'],$preview['sheet'],$kind);
         $mapping=$_POST['mapping']??[];
         if (!is_array($mapping) || array_filter($mapping,fn($v)=>!is_string($v))) fail('Check the import mapping.');
-        $records=mappedAccountingRows($preview['path'],$preview['sheet'],$header,array_values($mapping),$kind,$preview['currency']);
+        $records=mappedAccountingRows($preview['path'],$preview['sheet'],$header,array_values($mapping),$kind,$preview['currency'],$preview['source'],$preview['direction']??null);
     }
-    $count=importBusinessRows($org,$actor,$preview['source'],$records);
+    $count=importBusinessRows($org,$actor,$preview['source'],$records,false,null,$company);
     clearAccountingPreview();
     return $count;
 }

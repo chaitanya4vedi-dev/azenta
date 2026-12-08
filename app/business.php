@@ -11,7 +11,7 @@ function businessLead(array $u): bool {
 }
 
 function businessWritable(array $u): bool {
-    return $u['expires']>=gmdate('Y-m-d');
+    return $u['expires']>=indiaToday();
 }
 
 function businessMoney(string $value,bool $zero=false): int {
@@ -40,10 +40,6 @@ function businessJob(array $u,int $id,string $kind,bool $lock=false): array {
     $job=one("SELECT j.* FROM business_jobs j WHERE j.org=? AND j.id=? AND j.kind=?$scope".($lock?' FOR UPDATE':''),[$u['org'],$id,$kind,...$params]);
     if (!$job) fail('Record unavailable.');
     return $job;
-}
-
-function businessRevision(int $id): int {
-    return (int)one('SELECT COALESCE(MAX(id),0) AS version FROM business_events WHERE job=?',[$id])['version'];
 }
 
 function businessWorkspaceRevision(int $org): int {
@@ -81,18 +77,19 @@ function businessRevisionResponse(?array $u,int $id): never {
     session_write_close();
     if ($id>0 && in_array($kind,['bill','quote'],true)) {
         businessJob($u,$id,$kind);
-        $revision=businessRevision($id);
-    } elseif ($id===0 && in_array($kind,['bills','quotes','catalog'],true)) {
+        $revision=businessWorkspaceRevision((int)$u['org']);
+    } elseif ($id===0 && in_array($kind,['bills','quotes','catalog','imports'],true)) {
         if ($kind==='catalog') allow(businessLead($u));
+        if ($kind==='imports') allow($u['role']==='Admin');
         $revision=businessWorkspaceRevision((int)$u['org']);
     } else fail('Unknown record type.');
     echo json_encode(['revision'=>$revision],JSON_THROW_ON_ERROR);
     exit;
 }
 
-function businessCatalogItem(int $org,int $id,array $types): array {
+function businessCatalogItem(int $org,int $id,array $types,?int $company=null): array {
     $item=one('SELECT * FROM business_catalog WHERE org=? AND id=?',[$org,$id]);
-    if (!$item || !in_array($item['kind'],$types,true)) fail('Choose a valid catalog entry.');
+    if (!$item || ($company!==null && (int)$item['company']!==$company) || !in_array($item['kind'],$types,true)) fail('Choose a valid catalog entry.');
     return $item;
 }
 
@@ -108,7 +105,7 @@ function businessEvent(array $job,?int $actor,string $event,string $notes='',?st
     query('INSERT INTO business_events(job,author,event,details,happened,promised) VALUES(?,?,?,?,UTC_TIMESTAMP(),?)',[$job['id'],$actor,$event,$notes,$promise]);
     advanceBusinessWorkspace((int)$job['org']);
     $bill=$job['kind']==='bill';
-    addAlerts(businessRecipients((int)$job['org'],(int)$job['id']),$bill?'collections':'quotations',$event,'/?p='.($bill?'bill':'quote').'&id='.$job['id'],$job['title']);
+    addAlerts(businessRecipients((int)$job['org'],(int)$job['id']),$bill?'collections':'quotations',$event,'/?p='.($bill?'bill':'quote').'&id='.$job['id'],businessCompany((int)$job['org'],(int)($job['company']??0))['name'].' · '.$job['title']);
 }
 
 function businessAssignees(array $u): array {
@@ -131,64 +128,64 @@ function saveBusinessAssignees(int $job,array $ids): void {
 function businessPromise(): ?string {
     $value=field('promised',16,true);
     if ($value==='') return null;
-    $zone=choice('timezone',['Asia/Kolkata','UTC']);
-    $date=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$value,new DateTimeZone($zone));
-    if (!$date || $date->format('Y-m-d\TH:i')!==$value || (int)substr($value,0,4)<1000) fail('Enter a valid payment promise date and time.');
-    return $date->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    $zone=isset($_POST['timezone'])?choice('timezone',['Asia/Kolkata','UTC']):'Asia/Kolkata';
+    return localInputTime($value,$zone);
 }
 
 function businessAction(array $u,string $op): never {
     if (in_array($op,['business_catalog','business_import','business_brand','business_create','business_assign','business_issue','business_status'],true)) allow(businessLead($u));
     $org=(int)$u['org'];
     $actor=(int)$u['id'];
+    $company=requestedCompany($u,$_POST['company_id']??0);
+    if (in_array($op,['business_company_create','business_tally_key','business_tally_revoke'],true)) manageCompany($u,$op,$company);
     if ($op==='business_catalog') {
         $kind=choice('kind',array_keys(CATALOG_TYPES));
         $id=number('record',0);
-        if ($id) businessCatalogItem($org,$id,[$kind]);
+        if ($id) $company=(int)businessCatalogItem($org,$id,[$kind],isset($_POST['company_id'])?$company:null)['company'];
         $values=[field('name'),field('phone',60,true),field('email',254,true),field('details',4000,true)];
         if ($values[2]!=='' && !filter_var($values[2],FILTER_VALIDATE_EMAIL)) fail('Enter a valid email address.');
-        txn(function() use($org,$kind,$id,$values) {
+        txn(function() use($org,$company,$kind,$id,$values) {
             one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$org]);
             if ($id) {
                 $record=one('SELECT * FROM business_catalog WHERE org=? AND id=? FOR UPDATE',[$org,$id]);
                 allow((bool)$record);
                 businessExpected('catalog_revision',catalogRevision($record));
                 query('UPDATE business_catalog SET name=?,phone=?,email=?,details=?,updated=UTC_TIMESTAMP() WHERE org=? AND id=?',[...$values,$org,$id]);
-            } else query("INSERT INTO business_catalog(org,kind,source,external_id,name,phone,email,details,attributes,updated) VALUES(?,?,'manual',?, ?,?,?,?,JSON_OBJECT(),UTC_TIMESTAMP())",[$org,$kind,bin2hex(random_bytes(12)),...$values]);
+            } else query("INSERT INTO business_catalog(org,company,kind,source,external_id,name,phone,email,details,attributes,updated) VALUES(?,?,?,'manual',?,?,?,?,?,JSON_OBJECT(),UTC_TIMESTAMP())",[$org,$company,$kind,bin2hex(random_bytes(12)),...$values]);
             advanceBusinessWorkspace($org);
         });
-        notice('Catalog entry saved.'); jump('catalog');
+        notice('Catalog entry saved.'); companyJump('catalog',$company);
     }
     if (in_array($op,['business_import','business_import_commit','business_import_cancel'],true)) {
         allow($u['role']==='Admin');
-        if ($op==='business_import') stageAccountingImport();
+        if ($op==='business_import') stageAccountingImport($company);
         elseif ($op==='business_import_cancel') clearAccountingPreview();
         else {
-            $count=commitAccountingPreview($org,$actor);
+            $count=commitAccountingPreview($org,$actor,$company);
             register_shutdown_function('dispatchAfterResponse',$org);
             notice($count.' source records processed.');
         }
-        jump('imports');
+        companyJump('imports',$company);
     }
-    if ($op==='business_brand') { saveBusinessBrand($u); notice('Quotation branding saved.'); jump('quotes'); }
+    if ($op==='business_brand') { saveBusinessBrand($u,$company); notice('Quotation branding saved.'); companyJump(($_POST['return_page']??'')==='companies'?'companies':'quotes',$company); }
     $kind=choice('kind',['bill','quote']);
     $page=$kind==='bill'?'bill':'quote';
-    $id=txn(function() use($u,$op,$kind,$org,$actor) {
+    $id=txn(function() use($u,$op,$kind,$org,$actor,$company) {
         $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
         if (!$workspace || !businessWritable($workspace)) fail('Your workspace is read-only.');
         if ($op==='business_create') {
             $party=number('party',0);
-            if ($party) businessCatalogItem($org,$party,['customer','vendor','contact']);
+            if ($party) businessCatalogItem($org,$party,['customer','vendor','contact'],$company);
             $product=$kind==='quote'?number('product'):null;
-            if ($product) businessCatalogItem($org,$product,['product']);
+            if ($product) businessCatalogItem($org,$product,['product'],$company);
             $reference=field('reference',160,true);
             $reference=$reference!==''?$reference:bin2hex(random_bytes(12));
-            if (one("SELECT id FROM business_jobs WHERE org=? AND kind=? AND source='manual' AND external_id=?",[$org,$kind,$reference])) fail('This reference already exists.');
+            if (one("SELECT id FROM business_jobs WHERE org=? AND company=? AND kind=? AND source='manual' AND external_id=?",[$org,$company,$kind,$reference])) fail('This reference already exists.');
             $amount=$kind==='bill'?businessMoney(field('amount')):0;
             $currency=businessCurrency(field('currency',3));
             $title=field('title');
             $due=$kind==='bill'?day('due'):null;
-            query("INSERT INTO business_jobs(org,kind,source,external_id,title,party,product,currency,amount,balance,due,details,attributes,created) VALUES(?,?,'manual',?,?,?,?,?,?,?,?,?,JSON_OBJECT(),UTC_TIMESTAMP())",[$org,$kind,$reference,$title,$party?:null,$product,$currency,$amount,$amount,$due,field('details',4000,true)]);
+            query("INSERT INTO business_jobs(org,company,kind,source,external_id,title,party,product,currency,amount,balance,due,details,attributes,created) VALUES(?,?,?,'manual',?,?,?,?,?,?,?,?,?,JSON_OBJECT(),UTC_TIMESTAMP())",[$org,$company,$kind,$reference,$title,$party?:null,$product,$currency,$amount,$amount,$due,field('details',4000,true)]);
             $id=(int)db()->lastInsertId();
             saveBusinessAssignees($id,businessAssignees($u));
             businessEvent(businessJob($u,$id,$kind),$actor,$kind==='bill'?'Bill created':'Pricing request created');

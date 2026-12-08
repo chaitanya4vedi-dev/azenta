@@ -30,7 +30,9 @@ function dispatchPendingPush(int $org=0,int $user=0): void {
     $scope=''; $params=[];
     if ($org) { $scope.=' AND u.org=?'; $params[]=$org; }
     if ($user) { $scope.=' AND d.user_id=?'; $params[]=$user; }
-    $devices=rows("SELECT d.token_hash,d.user_id FROM devices d JOIN users u ON u.id=d.user_id AND u.enabled=1 WHERE d.retry_at<=UTC_TIMESTAMP()$scope AND EXISTS(SELECT 1 FROM alerts a WHERE a.user_id=d.user_id AND a.id>d.delivered) ORDER BY d.retry_at,d.delivered LIMIT 100",$params);
+    $eligible="a.read_at IS NULL AND a.created>=UTC_TIMESTAMP()-INTERVAL 1 DAY
+        AND NOT EXISTS(SELECT 1 FROM notification_preferences n WHERE n.user_id=a.user_id AND n.category=a.category AND n.device_enabled=0)";
+    $devices=rows("SELECT d.token_hash,d.user_id FROM devices d JOIN users u ON u.id=d.user_id AND u.enabled=1 WHERE d.retry_at<=UTC_TIMESTAMP()$scope AND EXISTS(SELECT 1 FROM alerts a WHERE a.user_id=d.user_id AND a.id>d.delivered AND $eligible) ORDER BY d.retry_at,d.delivered LIMIT 100",$params);
     if (!$devices) return;
     $key=json_decode(file_get_contents($credential),true,512,JSON_THROW_ON_ERROR);
     $accessToken=null;
@@ -41,21 +43,28 @@ function dispatchPendingPush(int $org=0,int $user=0): void {
         try {
             // Fetch again under the lock because another dispatcher or a new device binding may have won the race.
             for ($batch=0;$batch<3;$batch++) {
-                $device=one('SELECT d.device_token,d.user_id,a.id,a.kind,a.category,a.detail,a.destination,a.read_at,COALESCE(pref.device_enabled,1) AS device_enabled FROM devices d JOIN users u ON u.id=d.user_id AND u.enabled=1 JOIN alerts a ON a.user_id=d.user_id AND a.id>d.delivered LEFT JOIN notification_preferences pref ON pref.user_id=a.user_id AND pref.category=a.category WHERE d.token_hash=? AND d.user_id=? AND d.retry_at<=UTC_TIMESTAMP() ORDER BY a.id DESC LIMIT 1',[$hash,$row['user_id']]);
+                $device=one("SELECT d.device_token,d.user_id,a.id,a.kind,a.category,a.detail,a.destination FROM devices d
+                    JOIN users u ON u.id=d.user_id AND u.enabled=1
+                    JOIN alerts a ON a.user_id=d.user_id AND a.id>d.delivered
+                    WHERE d.token_hash=? AND d.user_id=? AND d.retry_at<=UTC_TIMESTAMP() AND $eligible ORDER BY a.id LIMIT 1",[$hash,$row['user_id']]);
                 if (!$device) break;
-                $data=['event'=>'sync','user'=>(string)$device['user_id'],'alert'=>(string)$device['id']];
-                if (!$device['read_at'] && $device['device_enabled']) {
-                    $data+=['kind'=>$device['kind'],'category'=>$device['category'],'destination'=>$device['destination']];
-                    if ($device['category']==='chat') $data['detail']=$device['detail'];
+                $data=['event'=>'sync','user'=>(string)$device['user_id'],'alert'=>(string)$device['id'],
+                    'kind'=>$device['kind'],'category'=>$device['category'],'destination'=>$device['destination']];
+                $android=['priority'=>'HIGH','ttl'=>'86400s'];
+                if ($device['category']==='chat') $data['detail']=$device['detail'];
+                else $android['collapse_key']='azenta-inbox';
+                try { $accessToken??=pushAccessToken($key); }
+                catch (Throwable $error) {
+                    query('UPDATE devices SET retry_at=UTC_TIMESTAMP()+INTERVAL 1 MINUTE,last_push_code=0 WHERE token_hash=? AND user_id=?',[$hash,$device['user_id']]);
+                    throw $error;
                 }
-                $accessToken??=pushAccessToken($key);
-                [$status,$response]=post('https://fcm.googleapis.com/v1/projects/'.rawurlencode($key['project_id']).'/messages:send',json_encode(['message'=>['token'=>$device['device_token'],'data'=>$data,'android'=>['priority'=>'HIGH','collapse_key'=>'azenta-inbox','ttl'=>'86400s']]],JSON_THROW_ON_ERROR),"Content-Type: application/json\r\nAuthorization: Bearer ".$accessToken);
-                if ($status===200) query("UPDATE devices SET delivered=GREATEST(delivered,?),retry_at='1970-01-01 00:00:00' WHERE token_hash=? AND user_id=?",[$device['id'],$hash,$device['user_id']]);
+                [$status,$response]=post('https://fcm.googleapis.com/v1/projects/'.rawurlencode($key['project_id']).'/messages:send',json_encode(['message'=>['token'=>$device['device_token'],'data'=>$data,'android'=>$android]],JSON_THROW_ON_ERROR),"Content-Type: application/json\r\nAuthorization: Bearer ".$accessToken);
+                if ($status===200) query("UPDATE devices SET delivered=GREATEST(delivered,?),retry_at='1970-01-01 00:00:00',last_push_at=UTC_TIMESTAMP(),last_push_code=200 WHERE token_hash=? AND user_id=?",[$device['id'],$hash,$device['user_id']]);
                 elseif (str_contains(json_encode($response),'"UNREGISTERED"')) {
                     query('DELETE FROM devices WHERE token_hash=? AND user_id=?',[$hash,$device['user_id']]);
                     break;
                 } else {
-                    query('UPDATE devices SET retry_at=UTC_TIMESTAMP()+INTERVAL 1 MINUTE WHERE token_hash=? AND user_id=?',[$hash,$device['user_id']]);
+                    query('UPDATE devices SET retry_at=UTC_TIMESTAMP()+INTERVAL 1 MINUTE,last_push_code=? WHERE token_hash=? AND user_id=?',[$status,$hash,$device['user_id']]);
                     error_log('Azenta FCM dispatch deferred, HTTP '.$status);
                     if (function_exists('operationalIncident') && $status!==429) {
                         operationalIncident('Android push delivery','http-'.$status);
@@ -72,10 +81,14 @@ function dispatchAfterResponse(int $org,int $user=0,?array $sender=null): void {
     session_write_close();
     if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
     elseif (function_exists('litespeed_finish_request')) litespeed_finish_request();
+    try { dispatchPendingPush($org,$user); }
+    catch (Throwable $error) {
+        error_log('Azenta push delivery deferred: '.get_class($error));
+        try { operationalIncident('Android push delivery','relay'); }
+        catch (Throwable $loggingError) { error_log('Azenta push incident could not be recorded.'); }
+    }
     if ($sender) {
         try { signalChat($sender,$user); }
         catch (Throwable $error) { error_log('Azenta realtime signal unavailable: '.get_class($error)); }
     }
-    try { dispatchPendingPush($org,$user); }
-    catch (Throwable $error) { error_log('Azenta push delivery deferred: '.get_class($error)); }
 }

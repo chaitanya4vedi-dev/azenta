@@ -32,7 +32,7 @@ function action(): never {
                     if (!$i) fail('This invitation has expired or belongs to another email.');
                     $org=(int)$i['org']; $manager=$i['manager']; $role=$i['role'];
                     $lic=one('SELECT * FROM organizations WHERE id=? FOR UPDATE',[$org]);
-                    if ($lic['expires']<gmdate('Y-m-d') || (int)one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$org])['n'] >= (int)$lic['seats']) fail('Ask your administrator to check the workspace license.');
+                    if ($lic['expires']<indiaToday() || (int)one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$org])['n'] >= (int)$lic['seats']) fail('Ask your administrator to check the workspace license.');
                     query('DELETE FROM invites WHERE token=?',[$token]);
                 } else {
                     query('INSERT INTO organizations(name,expires) VALUES(?,?)',[field('workspace',120),gmdate('Y-m-d',strtotime('+13 days'))]);
@@ -48,7 +48,7 @@ function action(): never {
         signedIn($id); $_SESSION['secret']='Save your private account recovery code: '.$code; jump();
     }
     $u=me(); allow((bool)$u);
-    if (in_array($op,['task','edit_task','status','objective','meeting','device'],true)) {
+    if (in_array($op,['task','objective','meeting','device'],true)) {
         register_shutdown_function('dispatchAfterResponse',(int)$u['org'],$op==='device'?(int)$u['id']:0);
     }
     if ($op==='password') {
@@ -90,13 +90,14 @@ function action(): never {
         notice('Workspace license updated.'); jump('platform');
     }
     if (in_array($op,['privacy_ack','privacy_open','privacy_reply'],true)) privacyAction($u,$op);
+    if ($op==='notification_test') sendTestNotification($u);
     if ($op==='notification_settings') saveNotificationSettings($u);
     if ($op==='resolve_incident') {
         allow((bool)$u['platform']);
         query('UPDATE operational_incidents SET resolved=UTC_TIMESTAMP() WHERE fingerprint=?',[field('fingerprint',64)]);
         jump('operations');
     }
-    if ($u['expires']<gmdate('Y-m-d')) fail('Your workspace is read-only. Contact the license administrator for renewal.');
+    if ($u['expires']<indiaToday()) fail('Your workspace is read-only. Contact the license administrator for renewal.');
     if (str_starts_with($op,'business_')) businessAction($u,$op);
     if ($op==='conference_token') issueConferenceToken($u,number('meeting'));
     if ($op==='rsvp') rsvp($u);
@@ -137,9 +138,9 @@ function action(): never {
     if ($op==='meeting') {
         $url=field('url',500,true);
         if ($url && (!filter_var($url,FILTER_VALIDATE_URL)||parse_url($url,PHP_URL_SCHEME)!=='https')) fail('Use an HTTPS meeting link.');
-        $start=field('starts',16); $date=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$start);
-        if (!$date || $date->format('Y-m-d\TH:i')!==$start || (int)substr($start,0,4)<1000) fail('Enter a valid meeting time.');
-        query("INSERT INTO meetings(org,title,starts,url,agenda,minutes,host) VALUES(?,?,?,?,?,'',?)",[$u['org'],field('title'),$date->format('Y-m-d H:i:s'),$url,field('agenda',4000,true),$u['id']]); jump('meetings');
+        $timezone=isset($_POST['timezone'])?choice('timezone',['Asia/Kolkata','UTC']):'UTC';
+        $start=localInputTime(field('starts',16),$timezone);
+        query("INSERT INTO meetings(org,title,starts,url,agenda,minutes,host) VALUES(?,?,?,?,?,'',?)",[$u['org'],field('title'),$start,$url,field('agenda',4000,true),$u['id']]); jump('meetings');
     }
     if ($op==='minutes') {
         $m=one('SELECT * FROM meetings WHERE org=? AND id=?',[$u['org'],number('meeting')]); allow($m && manages($u,(int)$m['host']));
@@ -149,6 +150,7 @@ function action(): never {
         $task=discussionTask($u,number('task'));
         query('INSERT INTO task_comments(task,author,body,created) VALUES(?,?,?,?)',
             [$task['id'],$u['id'],field('body',4000),gmdate('Y-m-d H:i:s')]);
+        notifyObjectiveActivity($u,(int)$task['objective'],'Task comment added',(int)$task['id']);
         jump('task_discussion',(int)$task['id']);
     }
     $g=goal($u,number('objective')); $id=(int)$g['id']; $lead=manages($u,(int)$g['owner']);
@@ -191,6 +193,12 @@ function action(): never {
             query('UPDATE versions SET review=?,feedback=? WHERE id=?',[choice('review',['Approved','Changes requested']),field('feedback',4000),$v['id']]); break;
         default: fail('Unknown action.');
     }
+    $event=match($op) {
+        'edit_goal'=>'Objective updated','update'=>'Progress posted','edit_task'=>'Task details updated',
+        'status'=>'Task status changed','upload'=>'Document version uploaded','review'=>'Document reviewed',
+        default=>null,
+    };
+    if ($event) notifyObjectiveActivity($u,$id,$event);
     notice('Changes saved.'); jump('objective',$id);
 }
 function download(array $u,int $id): never {

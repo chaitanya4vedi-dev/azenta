@@ -3,6 +3,7 @@ declare(strict_types=1);
 require dirname(__DIR__).'/app/core.php';
 require dirname(__DIR__).'/app/notifications.php';
 require dirname(__DIR__).'/app/business.php';
+require dirname(__DIR__).'/app/companies.php';
 require dirname(__DIR__).'/app/imports.php';
 require dirname(__DIR__).'/app/import-preview.php';
 require dirname(__DIR__).'/app/tally-ingress.php';
@@ -30,7 +31,7 @@ try {
         header('Content-Type: application/json');
         if (!$u) { http_response_code(401); echo '{}'; exit; }
         $tasks=rows('SELECT t.id,t.objective,t.title,t.due,t.status,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? ORDER BY t.due,t.id',[$u['org'],$u['id']]);
-        echo json_encode(['tasks'=>$tasks,'csrf'=>$_SESSION['csrf'],'today'=>gmdate('Y-m-d')],JSON_THROW_ON_ERROR); exit;
+        echo json_encode(['tasks'=>$tasks,'csrf'=>$_SESSION['csrf'],'today'=>indiaToday()],JSON_THROW_ON_ERROR); exit;
     }
     if ($p==='native') nativeFeed($u);
     if ($p==='business_revision') businessRevisionResponse($u,$id);
@@ -56,7 +57,7 @@ try {
         if (isset($_SESSION['secret'])) { $secret=$_SESSION['secret']; unset($_SESSION['secret']); echo '<section class="notice"><strong>Save this now</strong><p>'.h($secret).'</p></section>'; }
         if (!$u) { if ($p==='privacy') privacyPage(null); else authPage($p); }
         else {
-            if ($u['expires']<gmdate('Y-m-d')) echo '<p class="notice">License expired. Workspace records are read-only.</p>';
+            if ($u['expires']<indiaToday()) echo '<p class="notice">License expired. Workspace records are read-only.</p>';
             if ($p==='home'||$p==='objectives') overview($u,$p==='home');
             elseif ($p==='objective') objectivePage($u,$id);
             elseif ($p==='task_discussion') taskDiscussionPage($u,$id);
@@ -65,6 +66,7 @@ try {
             elseif ($p==='bill'||$p==='quote') businessDetail($u,$id,$p);
             elseif ($p==='catalog'||$p==='catalog_item') businessCatalogPage($u,$p==='catalog_item'?$id:0);
             elseif ($p==='imports') businessImportsPage($u);
+        elseif ($p==='companies') companySettingsPage($u);
             elseif ($p==='privacy') privacyPage($u);
             elseif ($p==='privacy_cases'||$p==='privacy_queue') privacyCasesPage($u,$p==='privacy_queue');
             elseif ($p==='privacy_case') privacyCasePage($u,$id);

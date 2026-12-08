@@ -174,7 +174,7 @@ if (businessFeed) {
       }
       businessFeed.dataset.businessRevision = next.dataset.businessRevision;
       if (businessId !== '0') {
-        businessFeed.className = 'notice';
+        businessFeed.hidden = false;
         businessFeed.textContent = 'New activity loaded. Refresh the page to use updated values in an open form.';
       }
     } catch {
