@@ -1,6 +1,14 @@
 <?php
 declare(strict_types=1);
 require dirname(__DIR__).'/app/core.php';
+require dirname(__DIR__).'/app/notifications.php';
+require dirname(__DIR__).'/app/business.php';
+require dirname(__DIR__).'/app/imports.php';
+require dirname(__DIR__).'/app/import-preview.php';
+require dirname(__DIR__).'/app/tally-ingress.php';
+require dirname(__DIR__).'/app/quotes.php';
+require dirname(__DIR__).'/app/business-ui.php';
+require dirname(__DIR__).'/app/privacy.php';
 require dirname(__DIR__).'/app/native.php';
 require dirname(__DIR__).'/app/push.php';
 require dirname(__DIR__).'/app/conference.php';
@@ -13,8 +21,9 @@ require dirname(__DIR__).'/app/workspace.php';
 $p=(string)($_GET['p']??'home'); $id=(int)($_GET['id']??0);
 ob_start();
 try {
+    if ($p==='tally_sync') tallyIngress();
     if ($_SERVER['REQUEST_METHOD']==='POST') action();
-    if ($p==='health') { query('SELECT id FROM alerts LIMIT 1'); header('Content-Type: application/json'); echo '{"ok":true}'; exit; }
+    if ($p==='health') { query('SELECT id,category FROM alerts LIMIT 1'); query('SELECT id FROM business_jobs LIMIT 1'); header('Content-Type: application/json'); echo '{"ok":true}'; exit; }
     $u=me();
     if ($p==='api') nativeApi($u,(string)($_GET['view']??'home'),(int)($_GET['id']??0),(int)($_GET['peer']??0),(int)($_GET['after']??0),(int)($_GET['before']??0));
     if ($p==='mobile_tasks') {
@@ -24,6 +33,7 @@ try {
         echo json_encode(['tasks'=>$tasks,'csrf'=>$_SESSION['csrf'],'today'=>gmdate('Y-m-d')],JSON_THROW_ON_ERROR); exit;
     }
     if ($p==='native') nativeFeed($u);
+    if ($p==='business_revision') businessRevisionResponse($u,$id);
     if ($p==='conference_asset' && $u) {
         $asset=match((string)($_GET['name']??'')) {
             'sdk'=>__DIR__.'/conference-sdk.js',
@@ -37,24 +47,47 @@ try {
     }
     if ($p==='file' && $u) download($u,$id);
     if ($p==='messages') { if (!$u) { http_response_code(401); exit; } session_write_close(); chatMessages($u,$id,(int)($_GET['after']??0),0,isset($_GET['after'])); exit; }
-    if ($u) navShell($u,$p);
-    if (isset($_SESSION['notice'])) { echo '<p class="notice" role="status">'.h($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
-    if (isset($_SESSION['secret'])) { $secret=$_SESSION['secret']; unset($_SESSION['secret']); echo '<section class="notice"><strong>Save this now</strong><p>'.h($secret).'</p></section>'; }
-    if (!$u) authPage($p);
+    if ($p==='quote_logo' && $u) businessQuoteLogo($u,$id);
+    if ($p==='import_template' && $u) downloadImportTemplate($u);
+    if ($p==='quote_document' && $u) businessQuoteDocument($u,$id);
     else {
-        if ($u['expires']<gmdate('Y-m-d')) echo '<p class="notice">License expired. Workspace records are read-only.</p>';
-        if ($p==='home'||$p==='objectives') overview($u,$p==='home');
-        elseif ($p==='objective') objectivePage($u,$id);
-        elseif ($p==='task_discussion') taskDiscussionPage($u,$id);
-        elseif ($p==='conference') conferencePage($u,$id);
-        else workspacePage($u,$p);
-        echo '</main></div>';
+        if ($u) navShell($u,$p);
+        if (isset($_SESSION['notice'])) { echo '<p class="notice" role="status">'.h($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
+        if (isset($_SESSION['secret'])) { $secret=$_SESSION['secret']; unset($_SESSION['secret']); echo '<section class="notice"><strong>Save this now</strong><p>'.h($secret).'</p></section>'; }
+        if (!$u) { if ($p==='privacy') privacyPage(null); else authPage($p); }
+        else {
+            if ($u['expires']<gmdate('Y-m-d')) echo '<p class="notice">License expired. Workspace records are read-only.</p>';
+            if ($p==='home'||$p==='objectives') overview($u,$p==='home');
+            elseif ($p==='objective') objectivePage($u,$id);
+            elseif ($p==='task_discussion') taskDiscussionPage($u,$id);
+            elseif ($p==='conference') conferencePage($u,$id);
+            elseif ($p==='bills'||$p==='quotes') businessList($u,$p==='bills'?'bill':'quote');
+            elseif ($p==='bill'||$p==='quote') businessDetail($u,$id,$p);
+            elseif ($p==='catalog'||$p==='catalog_item') businessCatalogPage($u,$p==='catalog_item'?$id:0);
+            elseif ($p==='imports') businessImportsPage($u);
+            elseif ($p==='privacy') privacyPage($u);
+            elseif ($p==='privacy_cases'||$p==='privacy_queue') privacyCasesPage($u,$p==='privacy_queue');
+            elseif ($p==='privacy_case') privacyCasePage($u,$id);
+            elseif ($p==='notifications') notificationPage($u);
+            elseif ($p==='operations') operationsPage($u);
+            elseif ($p==='app_update') { intro('Android','Azenta application update'); androidDownload(true); }
+            else workspacePage($u,$p);
+            echo '</main></div>';
+        }
     }
 } catch(Throwable $e) {
     ob_clean(); $expected=$e instanceof InputError;
     http_response_code($expected?422:503);
-    if (!$expected) error_log('Azenta request failure: '.get_class($e).' '.$e->getCode());
-    if (($_SERVER['HTTP_ACCEPT']??'')==='application/json' || in_array($p,['api','native'],true)) {
+    if (!$expected) {
+        error_log('Azenta request failure: '.get_class($e).' '.$e->getCode());
+        try {
+            operationalIncident('Workspace application error',get_class($e).'|'.$e->getCode());
+            register_shutdown_function('dispatchAfterResponse',0);
+        } catch (Throwable $loggingError) {
+            error_log('Azenta incident storage unavailable: '.get_class($loggingError));
+        }
+    }
+    if (($_SERVER['HTTP_ACCEPT']??'')==='application/json' || in_array($p,['api','native','business_revision','tally_sync'],true)) {
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['error'=>$expected?$e->getMessage():'The service could not complete this request. Try again.']);
         exit;

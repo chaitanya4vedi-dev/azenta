@@ -1,0 +1,380 @@
+<?php
+declare(strict_types=1);
+
+const IMPORT_LIMIT=10000;
+const IMPORT_COLUMNS=['kind','external_id','name','phone','email','details','party_id','party_kind','currency','amount','balance','due'];
+
+function importText(mixed $value,int $max,bool $required=false): string {
+    if (!is_scalar($value) && $value!==null) fail('An import field contains an invalid value.');
+    $value=trim((string)$value);
+    if (($required && $value==='') || strlen($value)>$max || !preg_match('//u',$value) || str_contains($value,"\0")) fail('An import field is missing, too long or uses an unsupported encoding.');
+    return $value;
+}
+
+function importHeader(string $name): string {
+    $name=strtolower(trim($name));
+    $name=preg_replace('/[^a-z0-9]+/','_',$name);
+    return match(trim($name,'_')) {
+        'id','guid','external_identifier','contact_id','customer_id','vendor_id','item_id','product_id','invoice_id','bill_id','sku','voucher_number','voucher_no','invoice_number','invoice_no','bill_number','bill_no','internal_reference','reference_number','reference_no'=>'external_id',
+        'customer_name','vendor_name','contact_name','item_name','product_name','invoice_name','bill_name','ledger_name','display_name','party_name','stock_item','item','product','billing_name','account_name','company_name'=>'name',
+        'mobile','mobile_phone','phone_number','contact_phone','mobile_number','phone_1','primary_phone','telephone','ledgerphone','ledgermobile'=>'phone',
+        'email_address','contact_email'=>'email',
+        'description','notes','specifications'=>'details',
+        'party_external_id','ledger_id','customer_reference','vendor_reference'=>'party_id',
+        'due_date','invoice_date_due','payment_due_date'=>'due',
+        'outstanding','outstanding_amount','pending_amount','amount_residual','amount_due','balance_due','closing_balance','outstanding_balance','open_balance'=>'balance',
+        'total','total_amount','invoice_amount','bill_amount','amount_total','original_amount','opening_amount','gross_amount'=>'amount',
+        'currency_code'=>'currency',
+        'record_type','data_type'=>'kind',
+        'contact_type'=>'party_kind',
+        default=>trim($name,'_'),
+    };
+}
+
+function importTabular(iterable $rows,string $kind,string $currency): array {
+    $header=null; $records=[];
+    foreach ($rows as $values) {
+        if (!array_filter($values,fn($value)=>trim((string)$value)!=='')) continue;
+        if ($header===null) {
+            $header=[]; $used=[];
+            foreach ($values as $value) {
+                $original=importText($value,100,true);
+                $name=importHeader($original);
+                if (isset($used[$name])) $name='source_'.$original;
+                if (isset($used[$name])) fail('Import column names must be unique.');
+                $used[$name]=true; $header[]=$name;
+            }
+            if (count($header)>100 || !isset($used['external_id'])) fail('Include an external ID column containing stable source record IDs.');
+            continue;
+        }
+        if (count($values)>count($header) || count($records)>=IMPORT_LIMIT) fail('Check the column count or split the export into files of up to '.IMPORT_LIMIT.' rows.');
+        $record=array_combine($header,array_pad($values,count($header),''));
+        if ($kind!=='combined') $record['kind']=$kind;
+        $record['currency']=($record['currency']??'')?:$currency;
+        $records[]=$record;
+    }
+    return $records;
+}
+
+function csvImportRows(string $path): Generator {
+    $stream=fopen($path,'rb');
+    if (!$stream) fail('The export could not be read.');
+    try {
+        $first=fgets($stream);
+        if ($first===false) return;
+        $delimiters=[","=>count(str_getcsv($first,',','"','')),"\t"=>count(str_getcsv($first,"\t",'"','')),";"=>count(str_getcsv($first,';','"',''))];
+        arsort($delimiters);
+        $delimiter=array_key_first($delimiters);
+        rewind($stream);
+        while (($row=fgetcsv($stream,0,$delimiter,'"',''))!==false) {
+            $row[0]=preg_replace('/^\xEF\xBB\xBF/','',(string)$row[0]);
+            yield $row;
+        }
+    } finally { fclose($stream); }
+}
+
+function businessXml(string $data): SimpleXMLElement {
+    if (preg_match('/<!\s*(DOCTYPE|ENTITY)\b/i',str_replace("\0",'',$data))) fail('XML document type declarations are unsupported.');
+    $xml=simplexml_load_string($data,SimpleXMLElement::class,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);
+    if ($xml===false) fail('The XML export is invalid.');
+    return $xml;
+}
+
+function excelImportRows(string $path,int $sheetNumber=1): Generator {
+    if (!class_exists(ZipArchive::class)) fail('This server requires PHP Zip support for XLSX. Excel CSV exports are also accepted.');
+    $zip=new ZipArchive();
+    if ($zip->open($path)!==true) fail('The workbook could not be opened.');
+    try {
+        $read=static function(string $name,bool $optional=false) use($zip): ?SimpleXMLElement {
+            $entry=$zip->statName($name);
+            if (!$entry && $optional) return null;
+            if (!$entry || $entry['size']>16*1024*1024) fail('The workbook sheet is missing or too large.');
+            $contents=$zip->getFromName($name);
+            if ($contents===false) fail('The workbook could not be read.');
+            return businessXml($contents);
+        };
+        $shared=[];
+        $strings=$read('xl/sharedStrings.xml',true);
+        foreach ($strings?->xpath('//*[local-name()="si"]')??[] as $entry) {
+            $shared[]=implode('',array_map('strval',$entry->xpath('.//*[local-name()="t"]')));
+        }
+        $sheet=$read('xl/worksheets/sheet'.$sheetNumber.'.xml');
+        foreach ($sheet->xpath('//*[local-name()="row"]') as $entry) {
+            $row=[];
+            foreach ($entry->xpath('./*[local-name()="c"]') as $cell) {
+                if (!preg_match('/^([A-Z]{1,3})[1-9]\d*$/D',(string)$cell['r'],$match)) fail('The workbook contains an invalid cell address.');
+                $column=0;
+                foreach (str_split($match[1]) as $letter) $column=$column*26+ord($letter)-64;
+                if ($column>100) fail('Import up to 100 columns per sheet.');
+                $value=(string)($cell->xpath('./*[local-name()="v"]')[0]??'');
+                $row[$column-1]=match((string)$cell['t']) {
+                    's'=>$shared[(int)$value]??'',
+                    'inlineStr'=>implode('',array_map('strval',$cell->xpath('.//*[local-name()="t"]'))),
+                    default=>$value,
+                };
+            }
+            if ($row) yield array_replace(array_fill(0,max(array_keys($row))+1,''),$row);
+        }
+    } finally { $zip->close(); }
+}
+
+function importDate(mixed $value): ?string {
+    if ($value===null || $value===false || $value==='') return null;
+    $value=importText($value,32);
+    if (ctype_digit($value) && (int)$value>=61 && (int)$value<=2958465 && strlen($value)<8) {
+        return (new DateTimeImmutable('1899-12-30'))->modify('+'.(int)$value.' days')->format('Y-m-d');
+    }
+    foreach (['Y-m-d','Ymd','d-M-Y','j-M-Y','d-M-y','j-M-y','d-m-Y'] as $format) {
+        $date=DateTimeImmutable::createFromFormat('!'.$format,$value);
+        if ($date && strcasecmp($date->format($format),$value)===0 && (int)$date->format('Y')>=1000) return $date->format('Y-m-d');
+    }
+    fail('An invoice has an invalid due date. Use YYYY-MM-DD.');
+}
+
+function importAmount(mixed $value): int {
+    $value=importText($value,40,true);
+    $value=trim(preg_replace('/^(?:[₹$€£]|(?:INR|USD|EUR|GBP|AED|SGD|CAD|AUD)\s+)/u','',$value)??'');
+    $value=trim(preg_replace('/\s+(?:Dr|Cr|INR|USD|EUR|GBP|AED|SGD|CAD|AUD)$/iD','',$value)??'');
+    if (str_contains($value,',')) {
+        if (!preg_match('/^-?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?$/D',$value)) {
+            fail('Use a decimal point and recognizable thousands grouping for invoice amounts.');
+        }
+        $value=str_replace(',','',$value);
+    }
+    if (preg_match('/^(-?\d+\.\d{2})0+$/D',$value,$match)) $value=$match[1];
+    if (str_starts_with($value,'-')) $value=substr($value,1);
+    return businessMoney($value,true);
+}
+
+function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?string $partyKind=null): array {
+    $records=[];
+    $ledgers=$xml->xpath('//LEDGER');
+    foreach ($ledgers as $node) {
+        $name=trim((string)($node['NAME']?:$node->NAME));
+        $parent=(string)$node->PARENT;
+        $type=match(true) {
+            stripos($parent,'creditor')!==false=>'vendor',
+            stripos($parent,'debtor')!==false=>'customer',
+            default=>in_array($kind,['customer','vendor','contact'],true)?$kind:null,
+        };
+        if (!$type || ($kind!=='combined' && $kind!==$type)) continue;
+        $addresses=array_map('strval',$node->xpath('.//ADDRESS'));
+        $records[]=['kind'=>$type,'external_id'=>(string)$node->GUID?:$name,'name'=>$name,
+            'phone'=>(string)$node->LEDGERMOBILE?:((string)$node->LEDGERPHONE?: (string)$node->PHONE),
+            'email'=>(string)$node->EMAIL,'details'=>implode("\n",$addresses),'parent'=>$parent,'gstin'=>(string)$node->PARTYGSTIN,
+            'mobile'=>(string)$node->LEDGERMOBILE,'landline'=>(string)$node->LEDGERPHONE,'contact_person'=>(string)$node->LEDGERCONTACT];
+    }
+    if (in_array($kind,['combined','product'],true)) {
+        foreach ($xml->xpath('//STOCKITEM') as $node) {
+            $name=(string)($node['NAME']?:$node->NAME);
+            $records[]=['kind'=>'product','external_id'=>(string)$node->GUID?:$name,'name'=>$name,'details'=>(string)$node->DESCRIPTION,
+                'group'=>(string)$node->PARENT,'unit'=>(string)$node->BASEUNITS,'hsn'=>(string)$node->GSTHSNCODE,'opening_balance'=>(string)$node->OPENINGBALANCE];
+        }
+    }
+    if (in_array($kind,['combined','bill'],true)) {
+        $records=[...$records,...tallyVoucherRows($xml,$currency)];
+        foreach ($xml->xpath('//BILLFIXED') as $node) {
+            $name=trim(tallyTag($node,['BILLNAME','BILLREF','REFERENCE']));
+            $party=trim(tallyTag($node,['BILLPARTY','PARTYNAME','LEDGERNAME']));
+            $line=dom_import_simplexml($node);
+            $closing=tallyTag($node,['BILLCL','CLOSINGBALANCE','PENDINGAMOUNT']);
+            $original=tallyTag($node,['BILLOP','OPENINGBALANCE','ORIGINALAMOUNT']);
+            for ($next=$line->nextSibling;$next;$next=$next->nextSibling) {
+                if ($next->nodeType!==XML_ELEMENT_NODE) continue;
+                if ($next->nodeName==='BILLFIXED') break;
+                if ($next->nodeName==='BILLCL' && $closing==='') $closing=trim($next->textContent);
+                if ($next->nodeName==='BILLOP' && $original==='') $original=trim($next->textContent);
+            }
+            $billDate=tallyTag($node,['BILLDATE','INVOICEDATE','DATE']);
+            $due=tallyTag($node,['BILLDUE','DUEDATE','BILLDUEDATE']);
+            if (preg_match('/^\d+\s*days?$/iD',$due) && ($start=importDate($billDate))) {
+                $due=(new DateTimeImmutable($start))->modify('+'.(int)$due.' days')->format('Y-m-d');
+            }
+            if ($closing==='' || $party==='') fail('A Tally outstanding line is missing its party or closing balance. Export the bill-wise outstanding detail.');
+            $type=$partyKind??(preg_match('/\bCr$/i',trim($closing))?'vendor':'customer');
+            $records[]=['kind'=>'bill','external_id'=>tallyBillKey($type,$party,$name,$billDate),
+                'name'=>$name,'party_id'=>$party,'party_kind'=>$type,'party_name'=>$party,'currency'=>$currency,
+                'amount'=>$original!==''?$original:$closing,'tally_amount_estimated'=>$original==='','balance'=>$closing,'due'=>$due,'invoice_date'=>$billDate];
+        }
+    }
+    return $records;
+}
+
+function tallyTag(SimpleXMLElement $node,array $names): string {
+    foreach ($names as $name) {
+        $value=trim((string)$node->{$name});
+        if ($value!=='') return $value;
+    }
+    return '';
+}
+
+function tallyBillKey(string $kind,string $party,string $reference,string $date): string {
+    $date=importDate($date)??'';
+    return hash('sha256',strtolower(trim($kind)."\0".trim($party)."\0".trim($reference)."\0".$date));
+}
+
+function tallyVoucherRows(SimpleXMLElement $xml,string $currency): array {
+    $records=[];
+    foreach ($xml->xpath('//VOUCHER') as $voucher) {
+        $voucherType=strtolower(tallyTag($voucher,['VOUCHERTYPENAME'])?:trim((string)$voucher['VCHTYPE']));
+        if (!in_array($voucherType,['sales','purchase'],true) || strcasecmp((string)$voucher->ISCANCELLED,'Yes')===0) continue;
+        $kind=$voucherType==='sales'?'customer':'vendor';
+        $party=tallyTag($voucher,['PARTYLEDGERNAME','PARTYNAME']);
+        $date=tallyTag($voucher,['DATE','VOUCHERDATE']);
+        $number=tallyTag($voucher,['VOUCHERNUMBER','REFERENCE']);
+        if ($party==='' || $number==='') continue;
+        $lines=[];
+        foreach ($voucher->xpath('./ALLINVENTORYENTRIES.LIST | ./INVENTORYENTRIES.LIST') as $line) {
+            $lines[]=['name'=>(string)$line->STOCKITEMNAME,'quantity'=>(string)$line->BILLEDQTY,'rate'=>(string)$line->RATE,'amount'=>(string)$line->AMOUNT];
+        }
+        $entries=$voucher->xpath('./ALLLEDGERENTRIES.LIST | ./LEDGERENTRIES.LIST');
+        foreach ($entries as $entry) {
+            if (strcasecmp(tallyTag($entry,['LEDGERNAME']),$party)!==0) continue;
+            $allocations=array_filter($entry->xpath('./BILLALLOCATIONS.LIST'),fn($bill)=>strcasecmp((string)$bill->BILLTYPE,'New Ref')===0);
+            $allocations=$allocations?:[$entry];
+            foreach ($allocations as $allocated) {
+                $reference=tallyTag($allocated,['NAME','BILLNAME'])?:$number;
+                $amount=tallyTag($allocated,['AMOUNT']);
+                if ($amount==='') continue;
+                $records[]=['kind'=>'bill','external_id'=>tallyBillKey($kind,$party,$reference,$date),
+                    'name'=>$reference,'party_id'=>$party,'party_name'=>$party,'party_kind'=>$kind,'currency'=>$currency,'amount'=>$amount,
+                    'details'=>(string)$voucher->NARRATION,'invoice_date'=>$date,'voucher_number'=>$number,
+                    'voucher_guid'=>(string)$voucher->GUID,'voucher_type'=>$voucherType,'lines'=>$lines,'balance_unavailable'=>true];
+            }
+        }
+    }
+    return $records;
+}
+
+function readBusinessExport(string $path,string $kind,string $source,string $currency): array {
+    $prefix=file_get_contents($path,false,null,0,64);
+    if ($prefix===false) fail('The export could not be read.');
+    if (str_starts_with($prefix,"PK\x03\x04")) return importTabular(excelImportRows($path),$kind,$currency);
+    if ($source==='tally' && (str_starts_with(ltrim(str_replace("\xEF\xBB\xBF",'',$prefix)),'<') || preg_match('/^(?:\xFF\xFE|\xFE\xFF)/',$prefix))) return tallyExportRows(businessXml(file_get_contents($path)),$kind,$currency);
+    return importTabular(csvImportRows($path),$kind,$currency);
+}
+
+function importBusinessRows(int $org,?int $actor,string $source,array $records,bool $allowEmpty=false,?string $receipt=null): int {
+    if ((!$records && !$allowEmpty) || count($records)>IMPORT_LIMIT || !isset(BUSINESS_SOURCES[$source])) fail('No supported records found, or the export exceeds the row limit.');
+    $seen=[]; $catalog=[]; $bills=[];
+    foreach ($records as $index=>$row) {
+        try {
+            if (!is_array($row)) fail('Invalid record.');
+            $kind=strtolower(importText($row['kind']??null,12,true));
+            $external=importText($row['external_id']??null,160,true);
+            if (!in_array($kind,[...array_keys(CATALOG_TYPES),'bill'],true)) fail('Unsupported record type.');
+            $key=$kind.'|'.strtolower($external);
+            $row['kind']=$kind; $row['external_id']=$external;
+            if (isset($seen[$key])) {
+                if ($source!=='tally' || $kind!=='bill' || !isset($bills[$key]) ||
+                    !empty($row['balance_unavailable'])===!empty($bills[$key]['balance_unavailable'])) {
+                    fail('The same source ID appears more than once.');
+                }
+                $outstanding=empty($row['balance_unavailable'])?$row:$bills[$key];
+                $voucher=empty($row['balance_unavailable'])?$bills[$key]:$row;
+                if (!empty($outstanding['tally_amount_estimated'])) {
+                    $outstanding['amount']=$voucher['amount'];
+                    $outstanding['tally_amount_estimated']=false;
+                }
+                $bills[$key]=$outstanding+$voucher;
+                unset($bills[$key]['balance_unavailable']);
+                continue;
+            }
+            $seen[$key]=true;
+            if ($kind==='bill') $bills[$key]=$row;
+            else $catalog[]=$row;
+        } catch (InputError $error) { fail('Source record '.($index+1).'. '.$error->getMessage()); }
+    }
+    return txn(function() use($org,$actor,$source,$catalog,$bills,$records,$receipt) {
+        $workspace=one('SELECT id,expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
+        allow((bool)$workspace);
+        if ($receipt!==null) {
+            if ($workspace['expires']<gmdate('Y-m-d')) fail('The workspace is read-only.');
+            $received=one('SELECT row_count FROM accounting_ingress WHERE org=? AND digest=?',[$org,$receipt]);
+            if ($received) return (int)$received['row_count'];
+        }
+
+        foreach ($catalog as $row) importCatalogRecord($org,$source,$row);
+        foreach ($bills as $row) importBillRecord($org,$source,$row,$actor);
+        query('INSERT INTO business_imports(org,author,source,row_count,created) VALUES(?,?,?,?,UTC_TIMESTAMP())',[$org,$actor,$source,count($records)]);
+        if ($records) advanceBusinessWorkspace($org);
+        if ($receipt!==null) query('INSERT INTO accounting_ingress(org,digest,received,row_count) VALUES(?,?,UTC_TIMESTAMP(),?)',[$org,$receipt,count($records)]);
+        return count($records);
+    });
+}
+
+function importAttributes(array $row): string {
+    $attributes=array_diff_key($row,array_flip(IMPORT_COLUMNS));
+    $json=json_encode($attributes,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+    if (strlen($json)>32000) fail('A source record has too many additional attributes.');
+    return $json;
+}
+
+function importCatalogRecord(int $org,string $source,array $row): void {
+    if ($source==='tally' && in_array($row['kind'],['customer','vendor'],true) && $row['external_id']!==$row['name']) {
+        $keys=[$org,$row['kind'],$row['external_id']];
+        if (!one("SELECT id FROM business_catalog WHERE org=? AND kind=? AND source='tally' AND external_id=?",$keys)) {
+            query("UPDATE business_catalog SET external_id=? WHERE org=? AND kind=? AND source='tally' AND external_id=? AND name=?",
+                [$row['external_id'],$org,$row['kind'],$row['name'],$row['name']]);
+        }
+    }
+    query('INSERT INTO business_catalog(org,kind,source,external_id,name,phone,email,details,attributes,updated) VALUES(?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE name=VALUES(name),phone=VALUES(phone),email=VALUES(email),details=VALUES(details),attributes=VALUES(attributes),updated=VALUES(updated)',
+        [$org,$row['kind'],$source,$row['external_id'],importText($row['name']??null,180,true),importText($row['phone']??null,60),importText($row['email']??null,254),importText($row['details']??null,4000),importAttributes($row)]);
+}
+
+function importBillRecord(int $org,string $source,array $row,?int $actor): void {
+    $reference=$row['external_id'];
+    $title=importText(($row['name']??'')?:($row['source_invoice_number']??$row['source_bill_number']??$reference),180,true);
+    $currency=businessCurrency(importText($row['currency']??null,3));
+    $amount=importAmount($row['amount']??$row['balance']??null);
+    $balanceKnown=empty($row['balance_unavailable']);
+    $balance=$balanceKnown?importAmount($row['balance']??null):0;
+    $due=importDate($row['due']??null);
+    $details=importText($row['details']??null,4000);
+    $party=null;
+    $partyReference=importText($row['party_id']??null,160);
+    if ($partyReference!=='') {
+        $type=importText($row['party_kind']??'customer',12)?:'customer';
+        $type=match(strtolower($type)) {'receivable','debtor','customer'=>'customer','payable','creditor','vendor','supplier'=>'vendor','contact'=>'contact',default=>fail('Invalid invoice party type.')};
+        $lookup=[$org,$type,$source,$partyReference];
+        $party=one('SELECT id FROM business_catalog WHERE org=? AND kind=? AND source=? AND external_id=?',$lookup);
+        if (!$party && ($source==='tally' || ($row['party_name']??null)===$partyReference)) {
+            $matches=rows('SELECT id FROM business_catalog WHERE org=? AND kind=? AND source=? AND name=? LIMIT 2',$lookup);
+            if (count($matches)>1) fail('Invoice '.$reference.' matches multiple parties. Supply the party’s external ID.');
+            $party=$matches[0]??null;
+        }
+        if (!$party && !empty($row['party_name'])) {
+            importCatalogRecord($org,$source,['kind'=>$type,'external_id'=>$partyReference,'name'=>$row['party_name'],'phone'=>$row['party_phone']??'','email'=>$row['party_email']??'']);
+            $party=one('SELECT id FROM business_catalog WHERE org=? AND kind=? AND source=? AND external_id=?',$lookup);
+        }
+        if (!$party) fail('Invoice '.$reference.' references a party that has not been imported.');
+    }
+    $job=one("SELECT * FROM business_jobs WHERE org=? AND kind='bill' AND source=? AND external_id=?",[$org,$source,$reference]);
+    if ($job && !$balanceKnown) {
+        $attributes=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
+        unset($row['balance_unavailable']);
+        $attributes=array_replace($attributes,array_diff_key($row,array_flip(IMPORT_COLUMNS)));
+        query('UPDATE business_jobs SET amount=?,details=?,attributes=? WHERE id=?',[$amount,$details?:$job['details'],importAttributes($attributes),$job['id']]);
+        return;
+    }
+    $attributes=$job?json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR):[];
+    if ($job && !empty($row['tally_amount_estimated']) && !empty($attributes['voucher_number'])) {
+        $amount=(int)$job['amount'];
+        $row['tally_amount_estimated']=false;
+    }
+    unset($attributes['balance_unavailable']);
+    $fields=[$title,$party['id']??null,$currency,$amount,$balance,$due,$details?:($job['details']??''),importAttributes(array_replace($attributes,$row))];
+    if (!$job) {
+        query("INSERT INTO business_jobs(org,kind,source,external_id,title,party,currency,amount,balance,due,details,attributes,state,created) VALUES(?,'bill',?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())",[$org,$source,$reference,...$fields,$balanceKnown?($balance?'Open':'Paid'):'Balance unknown']);
+        $job=['id'=>db()->lastInsertId(),'org'=>$org,'kind'=>'bill','title'=>$title];
+        if ($balance) businessEvent($job,$actor,'Invoice imported');
+        return;
+    }
+    $state=$balance?(in_array($job['state'],['Paid','Balance unknown'],true)?'Open':$job['state']):'Paid';
+    query('UPDATE business_jobs SET title=?,party=?,currency=?,amount=?,balance=?,due=?,details=?,attributes=?,state=?,promised=? WHERE id=?',
+        [...$fields,$state,$balance?$job['promised']:null,$job['id']]);
+    if ((int)$job['balance']!==$balance || $job['due']!==$due || $job['currency']!==$currency) {
+        $job['title']=$title;
+        businessEvent($job,$actor,$balance?'Invoice balance updated':'Invoice paid','Source balance '.$currency.' '.businessAmount($balance));
+    }
+}

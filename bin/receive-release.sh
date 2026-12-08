@@ -30,3 +30,6 @@ cd "$base"
 ln -s "releases/$release" "current-$release"
 mv -Tf "current-$release" current
 
+
+# Release announcements run after activation and are retried by the scheduler.
+nohup php "$base/current/bin/workspace-jobs.php" --release-only </dev/null >> "$base/shared/workspace-jobs.log" 2>&1 &

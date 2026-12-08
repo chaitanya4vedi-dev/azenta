@@ -1,0 +1,1 @@
+ALTER TABLE organizations ADD COLUMN business_revision BIGINT UNSIGNED NOT NULL DEFAULT 0;

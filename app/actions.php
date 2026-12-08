@@ -22,6 +22,7 @@ function action(): never {
             if (!$n) fail('Email or recovery code is incorrect.');
             $id=(int)one('SELECT id FROM users WHERE email=?',[$email])['id'];
         } else {
+            if (field('privacy_ack',1,true)!=='1' || field('privacy_version',20,true)!==PRIVACY_VERSION) fail('Read and acknowledge the current privacy notice to create an account.');
             $name=field('name',120);
             $id=txn(function() use($op,$name,$email,$pass,$hash) {
                 $manager=null; $role='Admin';
@@ -39,7 +40,9 @@ function action(): never {
                 }
                 if (one('SELECT id FROM users WHERE email=?',[$email])) fail('This email is already registered.');
                 query('INSERT INTO users(org,manager,name,email,pass,recovery,role) VALUES(?,?,?,?,?,?,?)',[$org,$manager,$name,$email,$pass,$hash,$role]);
-                return (int)db()->lastInsertId();
+                $id=(int)db()->lastInsertId();
+                recordPrivacyAcknowledgement($id);
+                return $id;
             });
         }
         signedIn($id); $_SESSION['secret']='Save your private account recovery code: '.$code; jump();
@@ -86,7 +89,15 @@ function action(): never {
         });
         notice('Workspace license updated.'); jump('platform');
     }
+    if (in_array($op,['privacy_ack','privacy_open','privacy_reply'],true)) privacyAction($u,$op);
+    if ($op==='notification_settings') saveNotificationSettings($u);
+    if ($op==='resolve_incident') {
+        allow((bool)$u['platform']);
+        query('UPDATE operational_incidents SET resolved=UTC_TIMESTAMP() WHERE fingerprint=?',[field('fingerprint',64)]);
+        jump('operations');
+    }
     if ($u['expires']<gmdate('Y-m-d')) fail('Your workspace is read-only. Contact the license administrator for renewal.');
+    if (str_starts_with($op,'business_')) businessAction($u,$op);
     if ($op==='conference_token') issueConferenceToken($u,number('meeting'));
     if ($op==='rsvp') rsvp($u);
     if ($op==='member') changeMember($u);

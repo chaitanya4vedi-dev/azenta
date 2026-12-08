@@ -1,0 +1,1 @@
+ALTER TABLE privacy_cases ADD COLUMN phone_shared TINYINT NOT NULL DEFAULT 0;

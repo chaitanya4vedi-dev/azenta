@@ -19,7 +19,8 @@ function panel(string $title): void { echo '<section class="panel"><h2>'.h($titl
 function drawer(string $title): void { echo '<details class="drawer"><summary>'.h($title).'</summary>'; }
 function choices(array $values): array { return array_combine($values,$values); }
 function ownerOptions(array $u): array { return array_column(array_filter(people($u),fn($p)=>$p['enabled']),'name','id'); }
-function androidDownload(): void {
+function androidDownload(bool $force=false): void {
+    if (!$force && str_contains($_SERVER['HTTP_USER_AGENT']??'','AzentaBusiness/1')) return;
     $manifest=dirname(__DIR__).'/public/android/release.json';
     if (!is_readable($manifest)) return;
     $release=json_decode(file_get_contents($manifest),true);
@@ -45,17 +46,38 @@ function authPage(string $page): void {
     input('Email address','email','email');
     if ($page==='recover') input('Recovery code','code');
     input($page==='login'?'Password':'Password (12–72 bytes)','password','password');
+    if (in_array($page,['join','register'],true)) {
+        echo '<input type="hidden" name="privacy_version" value="'.h(PRIVACY_VERSION).'"><label class="check"><input type="checkbox" name="privacy_ack" value="1" required> I have read the <a href="/?p=privacy" target="_blank" rel="noopener">privacy notice</a>.</label>';
+    }
     endform($titles[$page]); echo '<nav class="authlinks">';
     foreach($titles as $key=>$label) if ($key!==$page) echo '<a href="/?p='.$key.'">'.$label.'</a>';
-    echo '</nav>'; androidDownload(); echo '</section></main>';
+    echo '<a href="/?p=privacy">Privacy and grievances</a></nav>'; androidDownload(); echo '</section></main>';
 }
 function navShell(array $u,string $p): void {
+    if (str_contains($_SERVER['HTTP_USER_AGENT']??'','AzentaBusiness/1')) {
+        echo '<div><main class="content embedded">';
+        return;
+    }
     echo '<div class="shell"><aside>'; brand(); echo '<p class="workspace">'.h($u['workspace']).'</p><nav>';
-    $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'activity'=>['Activity','◉'],'account'=>['Account & license','◇']];
+    $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'activity'=>['Activity','◉'],'bills'=>['Outstanding bills','▧'],'quotes'=>['Quotations','▥'],'privacy_cases'=>['Privacy & grievances','◇'],'account'=>['Account & license','◇']];
     if ($u['platform']) $items['platform']=['Platform admin','⚙'];
-    foreach($items as $key=>[$label,$symbol]) echo '<a '.(($key===$p || ($key==='objectives' && $p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
+    $quick=['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','bills'=>'Business','activity'=>'Activity'];
+    $active=match($p) {
+        'objective','task_discussion'=>'objectives',
+        'bill'=>'bills',
+        'quote'=>'quotes',
+        'privacy','privacy_case'=>'privacy_cases',
+        'notifications'=>'account',
+        default=>$p,
+    };
+    $mobileActive=in_array($p,['bill','quotes','quote','catalog','catalog_item','imports'],true)?'bills':$active;
+    foreach ($items as $key=>[$label,$symbol]) {
+        echo '<a '.(isset($quick[$key])?'data-quick ':'').($key===$active?'aria-current="page" ':'').'href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
+    }
     echo '</nav><div class="identity"><strong>'.h($u['name']).'</strong><small>'.h($u['role']).'</small>'; form('logout'); endform('Sign out'); echo '</div></aside><nav class="thumbnav" aria-label="Quick navigation">';
-    foreach (['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','team'=>'People','activity'=>'Activity'] as $key=>$label) echo '<a '.(($p===$key||($key==='objectives'&&$p==='objective'))?'aria-current="page"':'').' href="/?p='.$key.'"><span aria-hidden="true">'.$items[$key][1].'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
+    foreach ($quick as $key=>$label) {
+        echo '<a '.($mobileActive===$key?'aria-current="page" ':'').'href="/?p='.$key.'"><span aria-hidden="true">'.$items[$key][1].'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
+    }
     echo '</nav><main class="content">';
     androidDownload();
 }

@@ -41,10 +41,13 @@ function dispatchPendingPush(int $org=0,int $user=0): void {
         try {
             // Fetch again under the lock because another dispatcher or a new device binding may have won the race.
             for ($batch=0;$batch<3;$batch++) {
-                $device=one('SELECT d.device_token,d.user_id,a.id,a.kind,a.destination,a.read_at FROM devices d JOIN users u ON u.id=d.user_id AND u.enabled=1 JOIN alerts a ON a.user_id=d.user_id AND a.id>d.delivered WHERE d.token_hash=? AND d.user_id=? AND d.retry_at<=UTC_TIMESTAMP() ORDER BY a.id DESC LIMIT 1',[$hash,$row['user_id']]);
+                $device=one('SELECT d.device_token,d.user_id,a.id,a.kind,a.category,a.detail,a.destination,a.read_at,COALESCE(pref.device_enabled,1) AS device_enabled FROM devices d JOIN users u ON u.id=d.user_id AND u.enabled=1 JOIN alerts a ON a.user_id=d.user_id AND a.id>d.delivered LEFT JOIN notification_preferences pref ON pref.user_id=a.user_id AND pref.category=a.category WHERE d.token_hash=? AND d.user_id=? AND d.retry_at<=UTC_TIMESTAMP() ORDER BY a.id DESC LIMIT 1',[$hash,$row['user_id']]);
                 if (!$device) break;
                 $data=['event'=>'sync','user'=>(string)$device['user_id'],'alert'=>(string)$device['id']];
-                if (!$device['read_at']) $data+=['kind'=>$device['kind'],'destination'=>$device['destination']];
+                if (!$device['read_at'] && $device['device_enabled']) {
+                    $data+=['kind'=>$device['kind'],'category'=>$device['category'],'destination'=>$device['destination']];
+                    if ($device['category']==='chat') $data['detail']=$device['detail'];
+                }
                 $accessToken??=pushAccessToken($key);
                 [$status,$response]=post('https://fcm.googleapis.com/v1/projects/'.rawurlencode($key['project_id']).'/messages:send',json_encode(['message'=>['token'=>$device['device_token'],'data'=>$data,'android'=>['priority'=>'HIGH','collapse_key'=>'azenta-inbox','ttl'=>'86400s']]],JSON_THROW_ON_ERROR),"Content-Type: application/json\r\nAuthorization: Bearer ".$accessToken);
                 if ($status===200) query("UPDATE devices SET delivered=GREATEST(delivered,?),retry_at='1970-01-01 00:00:00' WHERE token_hash=? AND user_id=?",[$device['id'],$hash,$device['user_id']]);
@@ -54,6 +57,9 @@ function dispatchPendingPush(int $org=0,int $user=0): void {
                 } else {
                     query('UPDATE devices SET retry_at=UTC_TIMESTAMP()+INTERVAL 1 MINUTE WHERE token_hash=? AND user_id=?',[$hash,$device['user_id']]);
                     error_log('Azenta FCM dispatch deferred, HTTP '.$status);
+                    if (function_exists('operationalIncident') && $status!==429) {
+                        operationalIncident('Android push delivery','http-'.$status);
+                    }
                     break;
                 }
             }

@@ -1,0 +1,182 @@
+<?php
+declare(strict_types=1);
+
+// Only the operator's private PHP configuration can supply connection addresses or credentials.
+function connectorRequest(string $url,array $headers=[],?string $body=null,bool $localTally=false): string {
+    $parts=parse_url($url);
+    $host=$parts['host']??'';
+    $scheme=$parts['scheme']??'';
+    if (!$host || isset($parts['user']) || isset($parts['fragment']) || ($scheme!=='https' && !($localTally && $scheme==='http' && in_array($host,['localhost','127.0.0.1','[::1]'],true)))) {
+        throw new RuntimeException('Use an HTTPS connector URL or a local Tally listener.');
+    }
+    foreach ($headers as $header) if (strpbrk($header,"\r\n")!==false) throw new RuntimeException('Invalid connector header.');
+    $options=['method'=>$body===null?'GET':'POST','header'=>implode("\r\n",$headers),'timeout'=>20,'follow_location'=>0,'ignore_errors'=>true];
+    if ($body!==null) $options['content']=$body;
+    $limit=12*1024*1024;
+    $data=@file_get_contents($url,false,stream_context_create(['http'=>$options]),0,$limit+1);
+    $status=(int)substr($http_response_header[0]??'',9,3);
+    if ($status<200 || $status>=300 || $data===false || strlen($data)>$limit) throw new RuntimeException('Connector response failed with HTTP '.$status.'.');
+    return $data;
+}
+
+function connectorJson(string $url,array $headers=[],?array $body=null): array {
+    return json_decode(connectorRequest($url,$headers,$body===null?null:json_encode($body,JSON_THROW_ON_ERROR)),true,512,JSON_THROW_ON_ERROR);
+}
+
+function odooRpc(string $base,string $service,string $method,array $args): mixed {
+    $response=connectorJson($base.'/jsonrpc',['Content-Type: application/json'],[
+        'jsonrpc'=>'2.0','method'=>'call','params'=>['service'=>$service,'method'=>$method,'args'=>$args],'id'=>1,
+    ]);
+    if (!array_key_exists('result',$response)) throw new RuntimeException('Odoo JSON-RPC request failed.');
+    return $response['result'];
+}
+
+function odooLogin(array $config): int {
+    static $sessions=[];
+    $key=hash('sha256',$config['url'].'|'.$config['database'].'|'.$config['login'].'|'.$config['api_key']);
+    if (!isset($sessions[$key])) {
+        $uid=odooRpc(rtrim($config['url'],'/'),'common','authenticate',[$config['database'],$config['login'],$config['api_key'],(object)[]]);
+        if (!is_int($uid) || $uid<1) throw new RuntimeException('Odoo authorization failed.');
+        $sessions[$key]=$uid;
+    }
+    return $sessions[$key];
+}
+
+function odooRecords(array $config,string $model,array $domain,array $fields,array $context=[]): Generator {
+    $base=rtrim($config['url'],'/');
+    $legacy=($config['api']??'json2')==='jsonrpc';
+    $headers=['Content-Type: application/json','Authorization: bearer '.$config['api_key'],'X-Odoo-Database: '.$config['database']];
+    $uid=$legacy?odooLogin($config):null;
+    $last=0;
+    do {
+        $criteria=[...$domain,['id','>',$last]];
+        $options=['fields'=>$fields,'limit'=>250,'order'=>'id','context'=>(object)$context];
+        $batch=$legacy?odooRpc($base,'object','execute_kw',[$config['database'],$uid,$config['api_key'],$model,'search_read',[$criteria],$options]):
+            connectorJson($base.'/json/2/'.$model.'/search_read',$headers,['domain'=>$criteria]+$options);
+        if (!array_is_list($batch)) throw new RuntimeException('Unexpected Odoo response.');
+        foreach ($batch as $row) {
+            if ((int)$row['id']<=$last || (int)$row['id']>2147483647) throw new RuntimeException('Unexpected Odoo record ID.');
+            $last=(int)$row['id'];
+            yield $row;
+        }
+    } while (count($batch)===250);
+}
+
+function odooBusinessRows(array $config): Generator {
+    $company=(int)($config['company_id']??0);
+    if (!$company) throw new RuntimeException('Configure an Odoo company ID.');
+    $context=['allowed_company_ids'=>[$company],'active_test'=>false];
+    foreach (odooRecords($config,'res.partner',[['company_id','in',[false,$company]]],
+        ['id','name','parent_id','customer_rank','supplier_rank','phone','email','street','street2','city','zip','country_id','vat','active'],$context) as $row) {
+        $kinds=[];
+        if ($row['customer_rank']) $kinds[]='customer';
+        if ($row['supplier_rank']) $kinds[]='vendor';
+        if (!$kinds || $row['parent_id']) $kinds[]='contact';
+        foreach ($kinds as $kind) yield ['kind'=>$kind,'external_id'=>$row['id'],'name'=>$row['name'],'phone'=>$row['phone'],'email'=>$row['email'],
+            'details'=>implode("\n",array_filter([$row['street'],$row['street2'],$row['city'],$row['zip'],$row['country_id'][1]??''])),'odoo'=>$row];
+    }
+    foreach (odooRecords($config,'product.product',[['company_id','in',[false,$company]]],
+        ['id','display_name','default_code','barcode','description_sale','list_price','uom_id','categ_id','active'],$context) as $row) {
+        yield ['kind'=>'product','external_id'=>$row['id'],'name'=>$row['display_name'],'details'=>$row['description_sale'],'odoo'=>$row];
+    }
+    foreach (odooRecords($config,'account.move',[['company_id','=',$company],['state','=','posted'],['move_type','in',['out_invoice','in_invoice']]],
+        ['id','name','move_type','partner_id','currency_id','amount_total','amount_residual','invoice_date','invoice_date_due','payment_state','ref'],$context) as $row) {
+        yield ['kind'=>'bill','external_id'=>$row['id'],'name'=>$row['name'],'party_id'=>$row['partner_id'][0]??'',
+            'party_name'=>$row['partner_id'][1]??'','party_kind'=>$row['move_type']==='in_invoice'?'vendor':'customer',
+            'currency'=>$row['currency_id'][1]??'','amount'=>$row['amount_total'],'balance'=>$row['amount_residual'],'due'=>$row['invoice_date_due'],'odoo'=>$row];
+    }
+}
+
+function zohoRecords(array $config,string $token,string $resource): Generator {
+    $base=rtrim($config['url'],'/').'/books/v3/';
+    $headers=['Authorization: Zoho-oauthtoken '.$token];
+    for ($page=1;$page<=100;$page++) {
+        $response=connectorJson($base.$resource.'?'.http_build_query(['organization_id'=>$config['organization_id'],'page'=>$page,'per_page'=>200]),$headers);
+        if (($response['code']??null)!==0 || !is_array($response[$resource]??null)) throw new RuntimeException('Unexpected Zoho Books response.');
+        yield from $response[$resource];
+        if (empty($response['page_context']['has_more_page'])) return;
+    }
+    throw new RuntimeException('Zoho pagination limit reached.');
+}
+
+function zohoBusinessRows(array $config): Generator {
+    $token=$config['access_token']??'';
+    if (!empty($config['refresh_token'])) {
+        $body=http_build_query(['grant_type'=>'refresh_token','client_id'=>$config['client_id'],'client_secret'=>$config['client_secret'],'refresh_token'=>$config['refresh_token']]);
+        $response=json_decode(connectorRequest(rtrim($config['accounts_url'],'/').'/oauth/v2/token',['Content-Type: application/x-www-form-urlencoded'],$body),true,512,JSON_THROW_ON_ERROR);
+        $token=$response['access_token']??'';
+    }
+    if (!$token) throw new RuntimeException('Zoho authorization failed.');
+    foreach (zohoRecords($config,$token,'contacts') as $row) {
+        $kind=($row['contact_type']??'')==='vendor'?'vendor':'customer';
+        yield ['kind'=>$kind,'external_id'=>$row['contact_id'],'name'=>$row['contact_name'],'phone'=>($row['mobile']??'')?:($row['phone']??''),
+            'email'=>$row['email']??'','zoho'=>$row];
+        if (empty($config['contact_people'])) continue;
+        $detail=connectorJson(rtrim($config['url'],'/').'/books/v3/contacts/'.rawurlencode((string)$row['contact_id']).'?'.http_build_query(['organization_id'=>$config['organization_id']]),['Authorization: Zoho-oauthtoken '.$token]);
+        if (($detail['code']??null)!==0) throw new RuntimeException('Zoho contact details are unavailable.');
+        foreach ($detail['contact']['contact_persons']??[] as $person) {
+            $name=trim(($person['first_name']??'').' '.($person['last_name']??''));
+            yield ['kind'=>'contact','external_id'=>$person['contact_person_id'],'name'=>$name?:(($person['email']??'')?:$row['contact_name']),
+                'phone'=>($person['mobile']??'')?:($person['phone']??''),'email'=>$person['email']??'','zoho'=>$person,'company'=>$row['contact_id']];
+        }
+    }
+    foreach (zohoRecords($config,$token,'items') as $row) {
+        yield ['kind'=>'product','external_id'=>$row['item_id'],'name'=>$row['name'],'details'=>$row['description']??'','zoho'=>$row];
+    }
+    foreach (['invoices'=>'invoice','bills'=>'bill'] as $resource=>$prefix) {
+        $kind=$resource==='invoices'?'customer':'vendor';
+        foreach (zohoRecords($config,$token,$resource) as $row) {
+            if (in_array(strtolower($row['status']??''),['draft','void'],true)) continue;
+            yield ['kind'=>'bill','external_id'=>$prefix.'-'.$row[$prefix.'_id'],'name'=>$row[$prefix.'_number'],
+                'party_kind'=>$kind,'party_id'=>$row[$kind.'_id']??'','party_name'=>$row[$kind.'_name']??'',
+                'currency'=>$row['currency_code']??$config['currency'],'amount'=>$row['total'],'balance'=>$row['balance'],'due'=>$row['due_date']??'','zoho'=>$row];
+        }
+    }
+}
+
+function tallyBusinessRows(array $config): Generator {
+    $company=htmlspecialchars($config['company'],ENT_XML1|ENT_QUOTES,'UTF-8');
+    $currency=businessCurrency($config['currency']??'INR');
+    $variables='<STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>'.$company.'</SVCURRENTCOMPANY></STATICVARIABLES>';
+    $masters=[
+        'Ledgers'=>['Ledger','combined',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN']],
+        'Stock Items'=>['Stock Item','product',['Name','GUID','Parent','Description','BaseUnits','GSTHSNCode','OpeningBalance']],
+    ];
+    foreach ($masters as $report=>[$type,$kind,$fields]) {
+        $id=$type==='Ledger'?'AzentaLedgerImport':'AzentaStockImport';
+        $methods=implode('',array_map(fn($field)=>'<NATIVEMETHOD>'.$field.'</NATIVEMETHOD>',$fields));
+        $request='<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>'.$id.'</ID></HEADER><BODY><DESC>'.$variables.
+            '<TDL><TDLMESSAGE><COLLECTION NAME="'.$id.'"><TYPE>'.$type.'</TYPE>'.$methods.'</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>';
+        yield from tallyExportRows(tallyResponse($config,$report,$request),$kind,$currency);
+    }
+    foreach (['Bills Receivable'=>'customer','Bills Payable'=>'vendor'] as $report=>$type) {
+        $request='<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>'.$report.'</REPORTNAME>'.$variables.'</REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>';
+        yield from tallyExportRows(tallyResponse($config,$report,$request),'bill',$currency,$type);
+    }
+}
+
+function tallyResponse(array $config,string $report,string $request): SimpleXMLElement {
+    $configured=$config['requests'][$report]??null;
+    $body=$configured?file_get_contents($configured):$request;
+    if (!$body) throw new RuntimeException('Tally request template could not be read.');
+    $result=businessXml(connectorRequest($config['url'],['Content-Type: text/xml; charset=utf-8'],$body,true));
+    if ($result->xpath('//LINEERROR | //RESPONSE[not(*) and normalize-space(text())="0"] | //HEADER/STATUS[normalize-space(text())="0"]')) {
+        throw new RuntimeException('Tally rejected an export request.');
+    }
+    return $result;
+}
+
+function runBusinessConnector(int $org,string $source,array $config): int {
+    $generator=match($source) {
+        'tally'=>tallyBusinessRows($config),
+        'zoho'=>zohoBusinessRows($config),
+        'odoo'=>odooBusinessRows($config),
+        default=>throw new RuntimeException('Unknown connector.'),
+    };
+    $records=[];
+    foreach ($generator as $row) {
+        if (count($records)>=IMPORT_LIMIT) throw new RuntimeException('Connector exceeded the configured import size.');
+        $records[]=$row;
+    }
+    return importBusinessRows($org,null,$source,$records,true);
+}
