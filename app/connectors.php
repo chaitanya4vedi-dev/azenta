@@ -166,7 +166,7 @@ function tallyResponse(array $config,string $report,string $request): SimpleXMLE
     return $result;
 }
 
-function runBusinessConnector(int $org,string $source,array $config): int {
+function runBusinessConnector(int $org,string $source,array $config,int $company=0): int {
     $generator=match($source) {
         'tally'=>tallyBusinessRows($config),
         'zoho'=>zohoBusinessRows($config),
@@ -178,5 +178,5 @@ function runBusinessConnector(int $org,string $source,array $config): int {
         if (count($records)>=IMPORT_LIMIT) throw new RuntimeException('Connector exceeded the configured import size.');
         $records[]=$row;
     }
-    return importBusinessRows($org,null,$source,$records,true);
+    return importBusinessRows($org,null,$source,$records,true,null,$company);
 }

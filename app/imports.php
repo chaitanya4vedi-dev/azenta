@@ -15,15 +15,15 @@ function importHeader(string $name): string {
     $name=strtolower(trim($name));
     $name=preg_replace('/[^a-z0-9]+/','_',$name);
     return match(trim($name,'_')) {
-        'id','guid','external_identifier','contact_id','customer_id','vendor_id','item_id','product_id','invoice_id','bill_id','sku','voucher_number','voucher_no','invoice_number','invoice_no','bill_number','bill_no','internal_reference','reference_number','reference_no'=>'external_id',
-        'customer_name','vendor_name','contact_name','item_name','product_name','invoice_name','bill_name','ledger_name','display_name','party_name','stock_item','item','product','billing_name','account_name','company_name'=>'name',
+        'id','guid','external_identifier','contact_id','customer_id','vendor_id','item_id','product_id','invoice_id','bill_id','sku','voucher_number','voucher_no','invoice_number','invoice_no','bill_number','bill_no','internal_reference','reference_number','reference_no','ref_no','ref_number','bill_ref','bill_reference','bill_reference_no','transaction_number'=>'external_id',
+        'customer_name','vendor_name','contact_name','item_name','product_name','invoice_name','bill_name','ledger_name','display_name','party_name','stock_item','item','product','billing_name','account_name','company_name','name_of_party','party_ledger','particulars','stock_item_name','supplier_name'=>'name',
         'mobile','mobile_phone','phone_number','contact_phone','mobile_number','phone_1','primary_phone','telephone','ledgerphone','ledgermobile'=>'phone',
         'email_address','contact_email'=>'email',
         'description','notes','specifications'=>'details',
         'party_external_id','ledger_id','customer_reference','vendor_reference'=>'party_id',
-        'due_date','invoice_date_due','payment_due_date'=>'due',
-        'outstanding','outstanding_amount','pending_amount','amount_residual','amount_due','balance_due','closing_balance','outstanding_balance','open_balance'=>'balance',
-        'total','total_amount','invoice_amount','bill_amount','amount_total','original_amount','opening_amount','gross_amount'=>'amount',
+        'due_date','invoice_date_due','payment_due_date','due_on','due_as_on','bill_due_date'=>'due',
+        'outstanding','outstanding_amount','pending_amount','amount_residual','amount_due','balance_due','closing_balance','outstanding_balance','open_balance','pending','closing_amount','balance_amount','residual_amount'=>'balance',
+        'total','total_amount','invoice_amount','bill_amount','amount_total','original_amount','opening_amount','gross_amount','opening_balance','opening_bill_amount'=>'amount',
         'currency_code'=>'currency',
         'record_type','data_type'=>'kind',
         'contact_type'=>'party_kind',
@@ -124,7 +124,7 @@ function importDate(mixed $value): ?string {
     if (ctype_digit($value) && (int)$value>=61 && (int)$value<=2958465 && strlen($value)<8) {
         return (new DateTimeImmutable('1899-12-30'))->modify('+'.(int)$value.' days')->format('Y-m-d');
     }
-    foreach (['Y-m-d','Ymd','d-M-Y','j-M-Y','d-M-y','j-M-y','d-m-Y'] as $format) {
+    foreach (['Y-m-d','Ymd','d-M-Y','j-M-Y','d-M-y','j-M-y','d-m-Y','j-n-Y','d/m/Y','j/n/Y','d/m/y','j/n/y'] as $format) {
         $date=DateTimeImmutable::createFromFormat('!'.$format,$value);
         if ($date && strcasecmp($date->format($format),$value)===0 && (int)$date->format('Y')>=1000) return $date->format('Y-m-d');
     }
@@ -246,15 +246,15 @@ function tallyVoucherRows(SimpleXMLElement $xml,string $currency): array {
     return $records;
 }
 
-function readBusinessExport(string $path,string $kind,string $source,string $currency): array {
+function readBusinessExport(string $path,string $kind,string $source,string $currency,?string $partyKind=null): array {
     $prefix=file_get_contents($path,false,null,0,64);
     if ($prefix===false) fail('The export could not be read.');
     if (str_starts_with($prefix,"PK\x03\x04")) return importTabular(excelImportRows($path),$kind,$currency);
-    if ($source==='tally' && (str_starts_with(ltrim(str_replace("\xEF\xBB\xBF",'',$prefix)),'<') || preg_match('/^(?:\xFF\xFE|\xFE\xFF)/',$prefix))) return tallyExportRows(businessXml(file_get_contents($path)),$kind,$currency);
+    if ($source==='tally' && (str_starts_with(ltrim(str_replace("\xEF\xBB\xBF",'',$prefix)),'<') || preg_match('/^(?:\xFF\xFE|\xFE\xFF)/',$prefix))) return tallyExportRows(businessXml(file_get_contents($path)),$kind,$currency,$partyKind);
     return importTabular(csvImportRows($path),$kind,$currency);
 }
 
-function importBusinessRows(int $org,?int $actor,string $source,array $records,bool $allowEmpty=false,?string $receipt=null): int {
+function importBusinessRows(int $org,?int $actor,string $source,array $records,bool $allowEmpty=false,?string $receipt=null,int $company=0): int {
     if ((!$records && !$allowEmpty) || count($records)>IMPORT_LIMIT || !isset(BUSINESS_SOURCES[$source])) fail('No supported records found, or the export exceeds the row limit.');
     $seen=[]; $catalog=[]; $bills=[];
     foreach ($records as $index=>$row) {
@@ -285,20 +285,21 @@ function importBusinessRows(int $org,?int $actor,string $source,array $records,b
             else $catalog[]=$row;
         } catch (InputError $error) { fail('Source record '.($index+1).'. '.$error->getMessage()); }
     }
-    return txn(function() use($org,$actor,$source,$catalog,$bills,$records,$receipt) {
+    return txn(function() use($org,$actor,$source,$catalog,$bills,$records,$receipt,$company) {
         $workspace=one('SELECT id,expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
         allow((bool)$workspace);
+        businessCompany($org,$company);
         if ($receipt!==null) {
-            if ($workspace['expires']<gmdate('Y-m-d')) fail('The workspace is read-only.');
-            $received=one('SELECT row_count FROM accounting_ingress WHERE org=? AND digest=?',[$org,$receipt]);
+            if ($workspace['expires']<indiaToday()) fail('The workspace is read-only.');
+            $received=one('SELECT row_count FROM accounting_ingress WHERE org=? AND company=? AND digest=?',[$org,$company,$receipt]);
             if ($received) return (int)$received['row_count'];
         }
 
-        foreach ($catalog as $row) importCatalogRecord($org,$source,$row);
-        foreach ($bills as $row) importBillRecord($org,$source,$row,$actor);
-        query('INSERT INTO business_imports(org,author,source,row_count,created) VALUES(?,?,?,?,UTC_TIMESTAMP())',[$org,$actor,$source,count($records)]);
+        foreach ($catalog as $row) importCatalogRecord($org,$source,$row,$company);
+        foreach ($bills as $row) importBillRecord($org,$source,$row,$actor,$company);
+        query('INSERT INTO business_imports(org,company,author,source,row_count,created) VALUES(?,?,?,?,?,UTC_TIMESTAMP())',[$org,$company,$actor,$source,count($records)]);
         if ($records) advanceBusinessWorkspace($org);
-        if ($receipt!==null) query('INSERT INTO accounting_ingress(org,digest,received,row_count) VALUES(?,?,UTC_TIMESTAMP(),?)',[$org,$receipt,count($records)]);
+        if ($receipt!==null) query('INSERT INTO accounting_ingress(org,company,digest,received,row_count) VALUES(?,?,?,UTC_TIMESTAMP(),?)',[$org,$company,$receipt,count($records)]);
         return count($records);
     });
 }
@@ -310,19 +311,19 @@ function importAttributes(array $row): string {
     return $json;
 }
 
-function importCatalogRecord(int $org,string $source,array $row): void {
+function importCatalogRecord(int $org,string $source,array $row,int $company): void {
     if ($source==='tally' && in_array($row['kind'],['customer','vendor'],true) && $row['external_id']!==$row['name']) {
-        $keys=[$org,$row['kind'],$row['external_id']];
-        if (!one("SELECT id FROM business_catalog WHERE org=? AND kind=? AND source='tally' AND external_id=?",$keys)) {
-            query("UPDATE business_catalog SET external_id=? WHERE org=? AND kind=? AND source='tally' AND external_id=? AND name=?",
-                [$row['external_id'],$org,$row['kind'],$row['name'],$row['name']]);
+        $keys=[$org,$company,$row['kind'],$row['external_id']];
+        if (!one("SELECT id FROM business_catalog WHERE org=? AND company=? AND kind=? AND source='tally' AND external_id=?",$keys)) {
+            query("UPDATE business_catalog SET external_id=? WHERE org=? AND company=? AND kind=? AND source='tally' AND external_id=? AND name=?",
+                [$row['external_id'],$org,$company,$row['kind'],$row['name'],$row['name']]);
         }
     }
-    query('INSERT INTO business_catalog(org,kind,source,external_id,name,phone,email,details,attributes,updated) VALUES(?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE name=VALUES(name),phone=VALUES(phone),email=VALUES(email),details=VALUES(details),attributes=VALUES(attributes),updated=VALUES(updated)',
-        [$org,$row['kind'],$source,$row['external_id'],importText($row['name']??null,180,true),importText($row['phone']??null,60),importText($row['email']??null,254),importText($row['details']??null,4000),importAttributes($row)]);
+    query('INSERT INTO business_catalog(org,company,kind,source,external_id,name,phone,email,details,attributes,updated) VALUES(?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE name=VALUES(name),phone=VALUES(phone),email=VALUES(email),details=VALUES(details),attributes=VALUES(attributes),updated=VALUES(updated)',
+        [$org,$company,$row['kind'],$source,$row['external_id'],importText($row['name']??null,180,true),importText($row['phone']??null,60),importText($row['email']??null,254),importText($row['details']??null,4000),importAttributes($row)]);
 }
 
-function importBillRecord(int $org,string $source,array $row,?int $actor): void {
+function importBillRecord(int $org,string $source,array $row,?int $actor,int $company): void {
     $reference=$row['external_id'];
     $title=importText(($row['name']??'')?:($row['source_invoice_number']??$row['source_bill_number']??$reference),180,true);
     $currency=businessCurrency(importText($row['currency']??null,3));
@@ -336,20 +337,20 @@ function importBillRecord(int $org,string $source,array $row,?int $actor): void 
     if ($partyReference!=='') {
         $type=importText($row['party_kind']??'customer',12)?:'customer';
         $type=match(strtolower($type)) {'receivable','debtor','customer'=>'customer','payable','creditor','vendor','supplier'=>'vendor','contact'=>'contact',default=>fail('Invalid invoice party type.')};
-        $lookup=[$org,$type,$source,$partyReference];
-        $party=one('SELECT id FROM business_catalog WHERE org=? AND kind=? AND source=? AND external_id=?',$lookup);
+        $lookup=[$org,$company,$type,$source,$partyReference];
+        $party=one('SELECT id FROM business_catalog WHERE org=? AND company=? AND kind=? AND source=? AND external_id=?',$lookup);
         if (!$party && ($source==='tally' || ($row['party_name']??null)===$partyReference)) {
-            $matches=rows('SELECT id FROM business_catalog WHERE org=? AND kind=? AND source=? AND name=? LIMIT 2',$lookup);
+            $matches=rows('SELECT id FROM business_catalog WHERE org=? AND company=? AND kind=? AND source=? AND name=? LIMIT 2',$lookup);
             if (count($matches)>1) fail('Invoice '.$reference.' matches multiple parties. Supply the party’s external ID.');
             $party=$matches[0]??null;
         }
         if (!$party && !empty($row['party_name'])) {
-            importCatalogRecord($org,$source,['kind'=>$type,'external_id'=>$partyReference,'name'=>$row['party_name'],'phone'=>$row['party_phone']??'','email'=>$row['party_email']??'']);
-            $party=one('SELECT id FROM business_catalog WHERE org=? AND kind=? AND source=? AND external_id=?',$lookup);
+            importCatalogRecord($org,$source,['kind'=>$type,'external_id'=>$partyReference,'name'=>$row['party_name'],'phone'=>$row['party_phone']??'','email'=>$row['party_email']??''],$company);
+            $party=one('SELECT id FROM business_catalog WHERE org=? AND company=? AND kind=? AND source=? AND external_id=?',$lookup);
         }
         if (!$party) fail('Invoice '.$reference.' references a party that has not been imported.');
     }
-    $job=one("SELECT * FROM business_jobs WHERE org=? AND kind='bill' AND source=? AND external_id=?",[$org,$source,$reference]);
+    $job=one("SELECT * FROM business_jobs WHERE org=? AND company=? AND kind='bill' AND source=? AND external_id=?",[$org,$company,$source,$reference]);
     if ($job && !$balanceKnown) {
         $attributes=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
         unset($row['balance_unavailable']);
@@ -365,8 +366,8 @@ function importBillRecord(int $org,string $source,array $row,?int $actor): void 
     unset($attributes['balance_unavailable']);
     $fields=[$title,$party['id']??null,$currency,$amount,$balance,$due,$details?:($job['details']??''),importAttributes(array_replace($attributes,$row))];
     if (!$job) {
-        query("INSERT INTO business_jobs(org,kind,source,external_id,title,party,currency,amount,balance,due,details,attributes,state,created) VALUES(?,'bill',?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())",[$org,$source,$reference,...$fields,$balanceKnown?($balance?'Open':'Paid'):'Balance unknown']);
-        $job=['id'=>db()->lastInsertId(),'org'=>$org,'kind'=>'bill','title'=>$title];
+        query("INSERT INTO business_jobs(org,company,kind,source,external_id,title,party,currency,amount,balance,due,details,attributes,state,created) VALUES(?,?,'bill',?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())",[$org,$company,$source,$reference,...$fields,$balanceKnown?($balance?'Open':'Paid'):'Balance unknown']);
+        $job=['id'=>db()->lastInsertId(),'org'=>$org,'company'=>$company,'kind'=>'bill','title'=>$title];
         if ($balance) businessEvent($job,$actor,'Invoice imported');
         return;
     }

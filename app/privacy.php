@@ -103,7 +103,7 @@ function privacyCasePage(array $u,int $id): void {
     if ($phone && $case['phone_shared']) echo '<p>Grievance officer direct line <a href="tel:'.h($phone).'">'.h($phone).'</a></p>';
     panel('Conversation');
     $replies=rows('SELECT r.*,u.name,u.platform FROM privacy_replies r JOIN users u ON u.id=r.author WHERE r.case_id=? ORDER BY r.id',[$id]);
-    foreach ($replies as $reply) echo '<article><strong>'.h($reply['platform']?'Grievance officer':$reply['name']).'</strong><small>'.h($reply['created']).' UTC</small><p>'.nl2br(h($reply['body'])).'</p></article>';
+    foreach ($replies as $reply) echo '<article><strong>'.h($reply['platform']?'Grievance officer':$reply['name']).'</strong><small>'.h(indiaTime($reply['created'])).' IST</small><p>'.nl2br(h($reply['body'])).'</p></article>';
     form('privacy_reply',['case'=>$id]);
     if ($u['platform']) {
         selectBox('Case status','status',choices(PRIVACY_STATUSES),$case['status']);
@@ -120,7 +120,7 @@ function operationsPage(array $u): void {
     $incidents=rows('SELECT * FROM operational_incidents ORDER BY resolved IS NOT NULL,last_seen DESC LIMIT 100');
     if (!$incidents) emptyBox('No incidents recorded.');
     foreach ($incidents as $incident) {
-        echo '<article><strong>'.h($incident['component']).'</strong><small>'.h(($incident['resolved']?'Resolved':'Open').' · '.$incident['last_seen'].' UTC · '.$incident['occurrences'].' occurrences').'</small>';
+        echo '<article><strong>'.h($incident['component']).'</strong><small>'.h(($incident['resolved']?'Resolved':'Open').' · '.indiaTime($incident['last_seen']).' IST · '.$incident['occurrences'].' occurrences').'</small>';
         if (!$incident['resolved']) { form('resolve_incident',['fingerprint'=>$incident['fingerprint']]); endform('Resolve'); }
         echo '</article>';
     }

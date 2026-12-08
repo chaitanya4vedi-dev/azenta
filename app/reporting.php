@@ -53,7 +53,7 @@ function taskHistory(int $objective): void {
     $log=rows('SELECT h.*,t.title,u.name AS author_name,a.name AS assignee_name FROM task_history h JOIN tasks t ON t.id=h.task JOIN users u ON u.id=h.author JOIN users a ON a.id=h.assignee WHERE t.objective=? ORDER BY h.id DESC',[$objective]);
     if(!$log)return;
     drawer('Task activity · '.count($log));
-    foreach($log as $row)echo '<article class="explain"><strong>'.h($row['title']).'</strong><p>'.h($row['old_status']).' → '.h($row['new_status']).' · Assigned to '.h($row['assignee_name']).'</p><small>'.h($row['author_name']).' · '.h($row['created']).' UTC</small></article>';
+    foreach($log as $row)echo '<article class="explain"><strong>'.h($row['title']).'</strong><p>'.h($row['old_status']).' → '.h($row['new_status']).' · Assigned to '.h($row['assignee_name']).'</p><small>'.h($row['author_name']).' · '.h(indiaTime($row['created'])).' IST</small></article>';
     echo '</details>';
 }
 
@@ -81,10 +81,10 @@ function taskDiscussionPage(array $u,int $id): void {
     if ($task['instructions']) echo '<p>'.nl2br(h($task['instructions'])).'</p>';
     panel('Comments');
     foreach($discussion['comments'] as $comment) {
-        echo '<article><strong>'.h($comment['author_name']).'</strong><p>'.nl2br(h($comment['body'])).'</p><small>'.h($comment['created']).' UTC</small></article>';
+        echo '<article><strong>'.h($comment['author_name']).'</strong><p>'.nl2br(h($comment['body'])).'</p><small>'.h(indiaTime($comment['created'])).' IST</small></article>';
     }
     if (!$discussion['comments']) emptyBox('No comments yet.');
-    if ($u['expires']>=gmdate('Y-m-d')) {
+    if ($u['expires']>=indiaToday()) {
         form('task_comment',['task'=>$id]);
         area('Add a comment','body');
         endform('Post comment');

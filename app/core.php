@@ -14,6 +14,25 @@ $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
 final class InputError extends RuntimeException {}
 function fail(string $message): never { throw new InputError($message); }
 function h(mixed $value): string { return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE,'UTF-8'); }
+function indiaZone(): DateTimeZone {
+    static $zone;
+    return $zone??=new DateTimeZone('Asia/Kolkata');
+}
+function indiaToday(string $format='Y-m-d'): string {
+    return (new DateTimeImmutable('now',indiaZone()))->format($format);
+}
+function indiaTime(?string $utc,string $format='j M Y, g:i A'): string {
+    if (!$utc) return '—';
+    return (new DateTimeImmutable($utc,new DateTimeZone('UTC')))->setTimezone(indiaZone())->format($format);
+}
+function indiaDate(?string $date): string {
+    return $date?(new DateTimeImmutable($date,indiaZone()))->format('j M Y'):'—';
+}
+function localInputTime(string $value,string $zone): string {
+    $date=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$value,new DateTimeZone($zone));
+    if (!$date || $date->format('Y-m-d\TH:i')!==$value || (int)substr($value,0,4)<1000) fail('Enter a valid date and time.');
+    return $date->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+}
 function db(): PDO {
     static $conn;
     if (!$conn) {

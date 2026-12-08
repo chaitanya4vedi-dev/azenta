@@ -179,7 +179,9 @@ public final class NativeAlerts extends JobService {
             if (observer != null) observer.onActivity(latest, feed.optInt("unread", -1));
             if (events.length() == 50) refreshAsync(ctx);
             String token = prefs.getString("token", "");
-            if (token.isEmpty() || prefs.getString("bound", "").equals(user + ":" + token)) return true;
+            long boundAt = prefs.getLong("bound_at", 0);
+            boolean bound = prefs.getString("bound", "").equals(user + ":" + token);
+            if (token.isEmpty() || (bound && System.currentTimeMillis() - boundAt < 24 * 60 * 60 * 1000L)) return true;
             HttpURLConnection register = open("/", cookie);
             try {
                 register.setRequestMethod("POST");
@@ -192,7 +194,7 @@ public final class NativeAlerts extends JobService {
                 }
                 if (register.getResponseCode() != 204) return false;
                 synchronized (notifications) {
-                    if (cookie.equals(session(ctx))) prefs.edit().putString("bound", user + ":" + token).apply();
+                    if (cookie.equals(session(ctx))) prefs.edit().putString("bound", user + ":" + token).putLong("bound_at", System.currentTimeMillis()).apply();
                 }
                 return true;
             } finally {

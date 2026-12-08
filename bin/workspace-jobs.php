@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') exit(1);
-foreach (['core','notifications','business','push'] as $module) require dirname(__DIR__).'/app/'.$module.'.php';
+foreach (['core','notifications','business','companies','push'] as $module) require dirname(__DIR__).'/app/'.$module.'.php';
 if (!in_array('--release-only',$argv,true)) {
     query('DELETE FROM accounting_ingress WHERE received<UTC_TIMESTAMP()-INTERVAL 1 DAY');
     foreach (glob(folder().'/import-*')?:[] as $path) {
@@ -9,7 +9,7 @@ if (!in_array('--release-only',$argv,true)) {
     }
     $bills=rows("SELECT j.id,j.org FROM business_jobs j WHERE j.kind='bill' AND j.balance>0 AND
         ((j.promised<=UTC_TIMESTAMP() AND NOT EXISTS(SELECT 1 FROM business_reminders r WHERE r.job=j.id AND r.reminder='Promise due' AND r.target=j.promised))
-        OR (j.due<UTC_DATE() AND NOT EXISTS(SELECT 1 FROM business_reminders r WHERE r.job=j.id AND r.reminder='Invoice overdue' AND r.target=CONCAT(j.due,' 23:59:59'))))
+        OR (j.due<DATE(UTC_TIMESTAMP()+INTERVAL 330 MINUTE) AND NOT EXISTS(SELECT 1 FROM business_reminders r WHERE r.job=j.id AND r.reminder='Invoice overdue' AND r.target=CONCAT(j.due,' 23:59:59'))))
         ORDER BY j.id LIMIT 500");
     foreach ($bills as $candidate) {
         txn(function() use($candidate) {
@@ -18,7 +18,7 @@ if (!in_array('--release-only',$argv,true)) {
             if (!$job || !$job['balance']) return;
             $targets=['Promise due'=>$job['promised'],'Invoice overdue'=>$job['due']?$job['due'].' 23:59:59':null];
             foreach ($targets as $event=>$target) {
-                if (!$target || $target>gmdate('Y-m-d H:i:s')) continue;
+                if (!$target || ($event==='Invoice overdue'?$job['due']>=indiaToday():$target>gmdate('Y-m-d H:i:s'))) continue;
                 $added=query('INSERT IGNORE INTO business_reminders(job,reminder,target) VALUES(?,?,?)',[$job['id'],$event,$target])->rowCount();
                 if ($added) businessEvent($job,null,$event,'Scheduled reminder',$event==='Promise due'?$target:null);
             }

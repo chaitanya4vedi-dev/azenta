@@ -5,11 +5,12 @@ if ($argc!==2 || !is_readable($argv[1])) {
     fwrite(STDERR,"Usage: php bin/tally-workstation.php /path/to/private-tally-config.php\n");
     exit(1);
 }
-foreach (['core','business','imports','connectors','tally-ingress'] as $module) require dirname(__DIR__).'/app/'.$module.'.php';
+foreach (['core','business','companies','imports','connectors','tally-ingress'] as $module) require dirname(__DIR__).'/app/'.$module.'.php';
 try {
     $config=require $argv[1];
     $org=(int)($config['workspace']??0);
-    $key=$config['ingress_key']??'';
+    $key=$config['connector_key']??$config['ingress_key']??'';
+    $company=(int)($config['azenta_company']??0);
     if ($org<1 || !is_string($key) || strlen($key)<32 || empty($config['azenta_url'])) throw new RuntimeException('Configure the Azenta workspace, URL and ingress key.');
     $records=[];
     foreach (tallyBusinessRows($config) as $record) {
@@ -18,8 +19,13 @@ try {
     }
     $body=json_encode($records,JSON_THROW_ON_ERROR);
     $time=time();
-    $headers=['Content-Type: application/json','Accept: application/json','X-Azenta-Workspace: '.$org,'X-Azenta-Timestamp: '.$time,
-        'X-Azenta-Signature: '.tallyDeliverySignature($org,$time,$body,$key)];
+    $headers=['Content-Type: application/json','Accept: application/json','X-Azenta-Workspace: '.$org,'X-Azenta-Timestamp: '.$time];
+    if (isset($config['connector_key'])) {
+        $headers[]='X-Azenta-Company: '.$company;
+        $headers[]='X-Azenta-Connector-Key: '.$key;
+    } else {
+        $headers[]='X-Azenta-Signature: '.tallyDeliverySignature($org,$time,$body,$key);
+    }
     $response=json_decode(connectorRequest(rtrim($config['azenta_url'],'/').'/?p=tally_sync',$headers,$body),true,512,JSON_THROW_ON_ERROR);
     if (!isset($response['records'])) throw new RuntimeException('Unexpected Azenta response.');
     echo 'Azenta accepted '.(int)$response['records']." Tally records\n";

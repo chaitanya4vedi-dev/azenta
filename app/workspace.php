@@ -6,14 +6,14 @@ function workspacePage(array $u,string $p): void {
         case 'chat':
             chatPage($u); break;
         case 'meetings':
-            intro('Communication','Meetings','Workspace-wide agenda, meeting links and minutes. All times are UTC.');
-            if ($u['expires']>=gmdate('Y-m-d')) {
-                drawer('Schedule meeting'); form('meeting'); input('Meeting title','title'); input('Start time (UTC)','starts','datetime-local'); input('Meeting link','url','url',false); area('Agenda (optional)','agenda','',false); endform('Schedule meeting'); echo '</details>';
+            intro('Communication','Meetings','Workspace-wide agenda, meeting links and minutes. All times are in India Standard Time.');
+            if ($u['expires']>=indiaToday()) {
+                drawer('Schedule meeting'); form('meeting',['timezone'=>'Asia/Kolkata']); input('Meeting title','title'); input('Start time (IST)','starts','datetime-local'); input('Meeting link','url','url',false); area('Agenda (optional)','agenda','',false); endform('Schedule meeting'); echo '</details>';
             }
             $meetings=rows('SELECT m.*,u.name FROM meetings m JOIN users u ON u.id=m.host WHERE m.org=? ORDER BY starts DESC',[$u['org']]);
-            $nativeCalling=$u['expires']>=gmdate('Y-m-d')&&conferenceConfig()!==null&&is_readable(dirname(__DIR__).'/public/conference-sdk.js');
+            $nativeCalling=$u['expires']>=indiaToday()&&conferenceConfig()!==null&&is_readable(dirname(__DIR__).'/public/conference-sdk.js');
             if (!$meetings) emptyBox('No meetings scheduled.');
-            foreach($meetings as $m) { panel($m['title']); echo '<small>'.h($m['starts']).' UTC · '.h($m['name']).'</small><h3>Agenda</h3><p>'.nl2br(h($m['agenda'])).'</p>';
+            foreach($meetings as $m) { panel($m['title']); echo '<small>'.h(indiaTime($m['starts'])).' IST · '.h($m['name']).'</small><h3>Agenda</h3><p>'.nl2br(h($m['agenda'])).'</p>';
                 if ($nativeCalling) echo '<p><a href="/?p=conference&amp;id='.(int)$m['id'].'">Join Azenta call</a></p>';
                 if ($m['url']) echo '<a href="'.h($m['url']).'" target="_blank" rel="noopener noreferrer">Open meeting link</a>';
                 attendees($u,(int)$m['id']);
@@ -30,7 +30,7 @@ function workspacePage(array $u,string $p): void {
             drawer('Change password'); form('password'); input('Current password','current_password','password'); input('New password (12–72 bytes)','password','password'); endform('Change password'); echo '</details>';
             intro('Workspace','Account & license'); panel($u['name']); echo '<p>'.h($u['email']).'</p><small>'.h($u['role']).' · '.h($u['workspace']).'</small></section>'; panel('Workspace license');
             $used=one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
-            echo '<dl><dt>Plan</dt><dd>'.h($u['plan']).'</dd><dt>Valid through (UTC)</dt><dd>'.h($u['expires']).'</dd><dt>Seats used</dt><dd>'.h($used).' / '.h($u['seats']).'</dd></dl><p>Contact your license administrator to change the seat limit or renew access.</p></section>'; form('logout'); endform('Sign out'); break;
+            echo '<dl><dt>Plan</dt><dd>'.h($u['plan']).'</dd><dt>Valid through</dt><dd>'.h($u['expires']).'</dd><dt>Seats used</dt><dd>'.h($used).' / '.h($u['seats']).'</dd></dl><p>Contact your license administrator to change the seat limit or renew access.</p></section>'; form('logout'); endform('Sign out'); break;
         case 'activity':
             $unread=(int)one('SELECT COUNT(*) AS n FROM alerts WHERE user_id=? AND read_at IS NULL',[$u['id']])['n'];
             [$unreadOnly,$category,$filter]=activityScope();
@@ -45,7 +45,7 @@ function workspacePage(array $u,string $p): void {
             if (!$alerts) emptyBox($unreadOnly?'You’re caught up.':'New workspace activity will appear here.');
             if ($unread) { form('read_all_alerts'); endform('Mark all as read'); }
             foreach($alerts as $alert) {
-                echo '<a class="goalrow'.($alert['read_at']?'':' unread').'" href="'.h($alert['destination']).'"><strong>'.h($alert['kind']).'</strong>'.($alert['detail']?'<span>'.h($alert['detail']).'</span>':'').'<small>'.h(ALERT_CATEGORIES[$alert['category']]??'Workspace').' · '.h($alert['created']).' UTC · '.($alert['read_at']?'Read':'Unread').'</small></a>';
+                echo '<a class="goalrow'.($alert['read_at']?'':' unread').'" href="'.h($alert['destination']).'"><strong>'.h($alert['kind']).'</strong>'.($alert['detail']?'<span>'.h($alert['detail']).'</span>':'').'<small>'.h(ALERT_CATEGORIES[$alert['category']]??'Workspace').' · '.h(indiaTime($alert['created'])).' IST · '.($alert['read_at']?'Read':'Unread').'</small></a>';
                 if (!$alert['read_at']) { echo '<form method="post"><input type="hidden" name="csrf" value="'.h($_SESSION['csrf']).'"><input type="hidden" name="action" value="read_alert"><input type="hidden" name="alert" value="'.(int)$alert['id'].'"><button>Mark read</button></form>'; }
             }
             echo '</section>'; break;

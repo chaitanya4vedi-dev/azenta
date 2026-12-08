@@ -10,17 +10,29 @@ function tallyIngress(): never {
     $org=filter_var($_SERVER['HTTP_X_AZENTA_WORKSPACE']??'',FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $time=filter_var($_SERVER['HTTP_X_AZENTA_TIMESTAMP']??'',FILTER_VALIDATE_INT);
     $signature=$_SERVER['HTTP_X_AZENTA_SIGNATURE']??'';
+    $managedKey=$_SERVER['HTTP_X_AZENTA_CONNECTOR_KEY']??'';
+    $company=filter_var($_SERVER['HTTP_X_AZENTA_COMPANY']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>2147483647]]);
     $path=dirname(__DIR__).'/config.php';
     $config=is_readable($path)?require $path:[];
-    $key=$org?($config['accounting'][$org]['tally']['ingress_key']??''):'';
-    if ($_SERVER['REQUEST_METHOD']!=='POST' || !$org || !$time || abs(time()-$time)>300 ||
-        !is_string($key) || strlen($key)<32 || !preg_match('/^[a-f0-9]{64}$/D',$signature)) {
+    if ($_SERVER['REQUEST_METHOD']!=='POST' || !$org || $company===false || !$time || abs(time()-$time)>300) {
         http_response_code(401); echo '{"error":"Invalid connector authentication."}'; exit;
     }
     $limit=8*1024*1024;
     if ((int)($_SERVER['CONTENT_LENGTH']??0)>$limit) { http_response_code(413); echo '{"error":"Accounting payload too large."}'; exit; }
     $body=file_get_contents('php://input',false,null,0,$limit+1);
-    if (!is_string($body) || strlen($body)>$limit || !hash_equals(tallyDeliverySignature($org,$time,$body,$key),$signature)) {
+    $authorized=false;
+    if (is_string($body) && strlen($body)<=$limit) {
+        if ($managedKey!=='') {
+            $binding=one('SELECT tally_key_hash FROM business_companies WHERE org=? AND company=?',[$org,$company]);
+            $hash=$binding['tally_key_hash']??null;
+            $authorized=is_string($hash) && preg_match('/^[a-f0-9]{64}$/D',$managedKey) && hash_equals($hash,hash('sha256',$managedKey));
+            $signature=hash('sha256',$org.'|'.$company.'|'.$time.'|'.hash('sha256',$body));
+        } elseif ($company===0) {
+            $key=$config['accounting'][$org]['tally']['ingress_key']??'';
+            $authorized=is_string($key) && strlen($key)>=32 && hash_equals(tallyDeliverySignature($org,$time,$body,$key),$signature);
+        }
+    }
+    if (!$authorized) {
         http_response_code(401); echo '{"error":"Invalid connector authentication."}'; exit;
     }
     session_write_close();
@@ -31,8 +43,8 @@ function tallyIngress(): never {
     }
     if (!is_array($records) || !array_is_list($records)) fail('Invalid accounting records.');
     $workspace=one('SELECT expires FROM organizations WHERE id=?',[$org]);
-    if (!$workspace || $workspace['expires']<gmdate('Y-m-d')) fail('The workspace is read-only.');
-    $count=importBusinessRows($org,null,'tally',$records,true,$signature);
+    if (!$workspace || $workspace['expires']<indiaToday()) fail('The workspace is read-only.');
+    $count=importBusinessRows($org,null,'tally',$records,true,$signature,$company);
     register_shutdown_function('dispatchAfterResponse',$org);
     echo json_encode(['records'=>$count],JSON_THROW_ON_ERROR);
     exit;

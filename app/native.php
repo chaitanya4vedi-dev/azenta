@@ -29,11 +29,11 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         $tasks=rows("SELECT t.id,t.objective,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? ORDER BY t.due,t.id LIMIT 100",[$u['org'],$u['id']]);
         $alerts=rows('SELECT id,kind,category,detail,destination,created,read_at FROM alerts WHERE user_id=? ORDER BY id DESC LIMIT 6',[$u['id']]);
         $done=count(array_filter($gs,fn($g)=>$g['achieved']>=$g['target']));
-        echo json_encode($base+['date'=>gmdate('l, j F Y'),'metrics'=>['active'=>count($gs)-$done,'late'=>count(array_filter($gs,fn($g)=>$g['due']<gmdate('Y-m-d')&&$g['achieved']<$g['target'])),'complete'=>$done,'openTasks'=>count(array_filter($tasks,fn($t)=>$t['status']!=='Done'))],'objectives'=>array_slice($gs,0,5),'tasks'=>array_slice($tasks,0,6),'activity'=>$alerts],JSON_THROW_ON_ERROR); exit;
+        echo json_encode($base+['date'=>indiaToday('l, j F Y'),'metrics'=>['active'=>count($gs)-$done,'late'=>count(array_filter($gs,fn($g)=>$g['due']<indiaToday()&&$g['achieved']<$g['target'])),'complete'=>$done,'openTasks'=>count(array_filter($tasks,fn($t)=>$t['status']!=='Done'))],'objectives'=>array_slice($gs,0,5),'tasks'=>array_slice($tasks,0,6),'activity'=>$alerts],JSON_THROW_ON_ERROR); exit;
     }
     if ($view==='objectives') {echo json_encode($base+['items'=>goals($u)],JSON_THROW_ON_ERROR);exit;}
     if ($view==='task_discussion') {
-        echo json_encode($base+taskDiscussion($u,$id)+['readOnly'=>$u['expires']<gmdate('Y-m-d')],JSON_THROW_ON_ERROR);
+        echo json_encode($base+taskDiscussion($u,$id)+['readOnly'=>$u['expires']<indiaToday()],JSON_THROW_ON_ERROR);
         exit;
     }
     if ($view==='tasks') {
@@ -43,7 +43,7 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
             $marks=implode(',',array_fill(0,count($visible),'?'));
             $tasks=rows("SELECT t.id,t.objective,t.owner,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title,u.name AS owner_name FROM tasks t JOIN objectives o ON o.id=t.objective JOIN users u ON u.id=t.owner WHERE o.org=? AND t.objective IN ($marks) ORDER BY t.due,t.id LIMIT 300",array_merge([$u['org']],$visible));
         }
-        echo json_encode($base+['today'=>gmdate('Y-m-d'),'items'=>$tasks],JSON_THROW_ON_ERROR);exit;
+        echo json_encode($base+['today'=>indiaToday(),'items'=>$tasks],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='inbox') {
         [$unreadOnly,$category,$scope]=activityScope();
@@ -56,11 +56,11 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
     if ($view==='chat') {
         $person=validatePeer($u,$peer);
         $directory=rows('SELECT id,name,role FROM users WHERE org=? AND id<>? AND enabled=1 ORDER BY name',[$u['org'],$u['id']]);
-        echo json_encode($base+chatBatch($u,$peer,$after,$before,$after>0)+['peer'=>$peer,'peerName'=>$person['name']??'Workspace','directory'=>$directory,'readOnly'=>$u['expires']<gmdate('Y-m-d')],JSON_THROW_ON_ERROR);exit;
+        echo json_encode($base+chatBatch($u,$peer,$after,$before,$after>0)+['peer'=>$peer,'peerName'=>$person['name']??'Workspace','directory'=>$directory,'readOnly'=>$u['expires']<indiaToday()],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='meetings') {
         $items=rows('SELECT m.id,m.title,m.starts,m.url,m.agenda,m.minutes,u.name AS host_name,a.response FROM meetings m JOIN users u ON u.id=m.host LEFT JOIN attendance a ON a.meeting=m.id AND a.member_id=? WHERE m.org=? ORDER BY m.starts DESC LIMIT 100',[$u['id'],$u['org']]);
-        echo json_encode($base+['items'=>$items,'readOnly'=>$u['expires']<gmdate('Y-m-d'),'nativeCalling'=>$u['expires']>=gmdate('Y-m-d')&&conferenceConfig()!==null],JSON_THROW_ON_ERROR);exit;
+        echo json_encode($base+['items'=>$items,'readOnly'=>$u['expires']<indiaToday(),'nativeCalling'=>$u['expires']>=indiaToday()&&conferenceConfig()!==null],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='team') {echo json_encode($base+['items'=>people($u)],JSON_THROW_ON_ERROR);exit;}
     if ($view==='account') {
@@ -82,6 +82,6 @@ function bindDevice(array $u): never {
     $cursor=field('cursor',20,true);
     if ($cursor!=='' && !ctype_digit($cursor)) fail('Invalid inbox cursor.');
     $baseline=$cursor===''?$latest:min($latest,(int)$cursor);
-    query("INSERT INTO devices(token_hash,device_token,user_id,delivered) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE delivered=IF(user_id=VALUES(user_id),GREATEST(delivered,VALUES(delivered)),VALUES(delivered)),retry_at=IF(user_id=VALUES(user_id),retry_at,'1970-01-01 00:00:00'),user_id=VALUES(user_id)",[$hash,$token,$u['id'],$baseline]);
+    query("INSERT INTO devices(token_hash,device_token,user_id,delivered) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE delivered=IF(user_id=VALUES(user_id),GREATEST(delivered,VALUES(delivered)),VALUES(delivered)),retry_at=IF(user_id=VALUES(user_id),retry_at,'1970-01-01 00:00:00'),last_push_at=IF(user_id=VALUES(user_id),last_push_at,NULL),last_push_code=IF(user_id=VALUES(user_id),last_push_code,NULL),user_id=VALUES(user_id)",[$hash,$token,$u['id'],$baseline]);
     http_response_code(204); exit;
 }

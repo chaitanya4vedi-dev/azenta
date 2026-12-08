@@ -273,6 +273,10 @@ public final class WorkspaceActivity extends Activity {
         menu.getMenu().add("Meetings & agenda").setOnMenuItemClickListener(i->{open("meetings");return true;});
         if (cookie() != null && currentData != null && currentData.has("user")) {
             menu.getMenu().add("Outstanding bills").setOnMenuItemClickListener(i -> { openBusiness("/?p=bills"); return true; });
+            if ("Admin".equals(user().optString("role"))) {
+                menu.getMenu().add("Accounting imports").setOnMenuItemClickListener(i -> { openBusiness("/?p=imports"); return true; });
+                menu.getMenu().add("Companies").setOnMenuItemClickListener(i -> { openBusiness("/?p=companies"); return true; });
+            }
             menu.getMenu().add("Quotations").setOnMenuItemClickListener(i -> { openBusiness("/?p=quotes"); return true; });
             menu.getMenu().add("Privacy & grievances").setOnMenuItemClickListener(i -> { openBusiness("/?p=privacy_cases"); return true; });
             if (user().optBoolean("platform")) {
@@ -492,10 +496,47 @@ public final class WorkspaceActivity extends Activity {
     }
     private String first(String name){String[] s=name.trim().split("\\s+");return s.length==0?name:s[0];}
     private void empty(LinearLayout parent,String message){TextView e=txt(message,13,MUTED,false);e.setPadding(0,dp(8),0,dp(5));parent.addView(e);}
-    private void objectiveRow(LinearLayout parent,JSONObject o){LinearLayout c=inlineCard(parent);TextView t=txt(o.optString("title"),15,INK,true);c.addView(t);c.addView(txt(o.optString("owner_name")+" · Due "+o.optString("due"),12,MUTED,false));int id=o.optInt("id");c.setOnClickListener(v->{objectiveId=id;open("objective");});}
-    private void taskRow(LinearLayout parent,JSONObject t){LinearLayout c=inlineCard(parent);LinearLayout r=row();TextView name=txt(t.optString("title"),15,INK,true);r.addView(name,new LinearLayout.LayoutParams(0,-2,1));TextView status=txt(t.optString("status"),11,GREEN,true);status.setPadding(dp(8),dp(5),dp(8),dp(5));status.setBackground(bg(PALE,14));r.addView(status);c.addView(r);c.addView(txt(t.optString("objective_title")+" · Due "+t.optString("due"),12,MUTED,false));c.setOnClickListener(v->{objectiveId=t.optInt("objective");open("objective");});}
+    private static final ZoneId INDIA_TIME = ZoneId.of("Asia/Kolkata");
+
+    private String displayIndiaTime(String utc) {
+        try {
+            return LocalDateTime.parse(utc.replace(' ', 'T')).atOffset(ZoneOffset.UTC)
+                    .atZoneSameInstant(INDIA_TIME).format(DateTimeFormatter.ofPattern("d MMM uuuu, h:mm a", Locale.ENGLISH)) + " IST";
+        } catch (DateTimeException error) {
+            return utc;
+        }
+    }
+
+    private String displayDate(String iso) {
+        try { return LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH)); }
+        catch (DateTimeException error) { return iso; }
+    }
+
+    private Button dateInput(LinearLayout form, String label, String initial) {
+        LocalDate date;
+        try { date = LocalDate.parse(initial); }
+        catch (DateTimeException error) { date = LocalDate.now(INDIA_TIME); }
+        Button field = new Button(this);
+        field.setAllCaps(false);
+        field.setMinHeight(dp(48));
+        field.setTag(date);
+        field.setText(label + " · " + displayDate(date.toString()));
+        field.setOnClickListener(view -> {
+            LocalDate selected = (LocalDate) field.getTag();
+            new DatePickerDialog(this, (dialog, year, month, day) -> {
+                LocalDate chosen = LocalDate.of(year, month + 1, day);
+                field.setTag(chosen);
+                field.setText(label + " · " + displayDate(chosen.toString()));
+            }, selected.getYear(), selected.getMonthValue() - 1, selected.getDayOfMonth()).show();
+        });
+        form.addView(field, lp(-1, -2));
+        return field;
+    }
+
+    private void objectiveRow(LinearLayout parent,JSONObject o){LinearLayout c=inlineCard(parent);TextView t=txt(o.optString("title"),15,INK,true);c.addView(t);c.addView(txt(o.optString("owner_name")+" · Due "+displayDate(o.optString("due")),12,MUTED,false));int id=o.optInt("id");c.setOnClickListener(v->{objectiveId=id;open("objective");});}
+    private void taskRow(LinearLayout parent,JSONObject t){LinearLayout c=inlineCard(parent);LinearLayout r=row();TextView name=txt(t.optString("title"),15,INK,true);r.addView(name,new LinearLayout.LayoutParams(0,-2,1));TextView status=txt(t.optString("status"),11,GREEN,true);status.setPadding(dp(8),dp(5),dp(8),dp(5));status.setBackground(bg(PALE,14));r.addView(status);c.addView(r);c.addView(txt(t.optString("objective_title")+" · Due "+displayDate(t.optString("due")),12,MUTED,false));c.setOnClickListener(v->{objectiveId=t.optInt("objective");open("objective");});}
     private void objectives(JSONObject d){title("Targets","Objectives","Measurable outcomes and deadlines across your reporting line.");addAction("＋  Create objective",()->createObjective());JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"Create a measurable objective and assign an accountable owner.");return;}for(int i=0;i<items.length();i++){JSONObject o=items.optJSONObject(i);LinearLayout c=card();objectiveRow(c,o);int achieved=o.optInt("achieved"),target=Math.max(1,o.optInt("target"));TextView measure=txt(achieved+" / "+o.optInt("target")+" "+o.optString("unit")+"   ·   "+o.optString("owner_name"),12,MUTED,false);c.addView(measure);ProgressBar p=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);p.setMax(target);p.setProgress(achieved);p.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));LinearLayout.LayoutParams pp=lp(-1,7);pp.topMargin=dp(7);c.addView(p,pp);}}
-    private void createObjective(){LinearLayout f=col();EditText name=new EditText(this);name.setHint("Objective title");f.addView(name);Spinner owner=memberPicker(f,currentData.optJSONArray("people"),user().optInt("id"));EditText target=new EditText(this);target.setHint("Target quantity");target.setInputType(InputType.TYPE_CLASS_NUMBER);f.addView(target);EditText unit=new EditText(this);unit.setHint("Unit, e.g. signed contracts");f.addView(unit);EditText due=new EditText(this);due.setHint("Deadline (YYYY-MM-DD)");f.addView(due);new AlertDialog.Builder(this).setTitle("Create objective").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Create",(d,w)->{Map<String,String>x=fields("objective");x.put("title",name.getText().toString());x.put("owner",String.valueOf(selectedMember(owner)));x.put("target",target.getText().toString());x.put("unit",unit.getText().toString());x.put("due",due.getText().toString());post(x,null);}).show();}
+    private void createObjective(){LinearLayout f=col();EditText name=new EditText(this);name.setHint("Objective title");f.addView(name);Spinner owner=memberPicker(f,currentData.optJSONArray("people"),user().optInt("id"));EditText target=new EditText(this);target.setHint("Target quantity");target.setInputType(InputType.TYPE_CLASS_NUMBER);f.addView(target);EditText unit=new EditText(this);unit.setHint("Unit, e.g. signed contracts");f.addView(unit);Button due=dateInput(f,"Deadline","");new AlertDialog.Builder(this).setTitle("Create objective").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Create",(d,w)->{Map<String,String>x=fields("objective");x.put("title",name.getText().toString());x.put("owner",String.valueOf(selectedMember(owner)));x.put("target",target.getText().toString());x.put("unit",unit.getText().toString());x.put("due",due.getTag().toString());post(x,null);}).show();}
     private void tasks(JSONObject d){title("My work","Tasks","Search, filter, update status, and open the objective behind each task.");EditText search=new EditText(this);search.setSingleLine();search.setHint("Search tasks and objectives");search.setTextSize(14);search.setBackground(bg(WHITE,2));body.addView(search,lp(-1,48));String[] filters={"Open","Today","Overdue","Urgent","Blocked","Done","All"};LinearLayout list=col();Runnable draw=()->{list.removeAllViews();JSONArray items=d.optJSONArray("items");String term=search.getText().toString().toLowerCase(Locale.ROOT);for(int i=0;items!=null&&i<items.length();i++){JSONObject t=items.optJSONObject(i);String status=t.optString("status"),due=t.optString("due");LocalDate day;try{day=LocalDate.parse(due);}catch(Exception e){day=LocalDate.MAX;}LocalDate today=LocalDate.parse(d.optString("today",LocalDate.now().toString()));boolean show=switch(taskFilter){case "Open"->!status.equals("Done")&&t.optInt("owner")==user().optInt("id");case "Today"->day.equals(today);case "Overdue"->day.isBefore(today)&&!status.equals("Done");case "Urgent"->"Urgent".equals(t.optString("priority"))&&!status.equals("Done");case "Blocked"->status.equals("Blocked");case "Done"->status.equals("Done");default->true;};if(!show||!(t.optString("title")+" "+t.optString("objective_title")+" "+t.optString("owner_name")+" "+t.optString("instructions")).toLowerCase(Locale.ROOT).contains(term))continue;taskCard(list,t);}if(list.getChildCount()==0){LinearLayout c=inlineCard(list);empty(c,"Nothing matches this filter. Try another status or search term.");}};chipRow(filters,taskFilter,x->{taskFilter=x;fetch("tasks",false);});body.addView(list);search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){draw.run();}public void afterTextChanged(android.text.Editable e){}});draw.run();}
     private void addDiscussionButton(LinearLayout parent, JSONObject task) {
         LinearLayout.LayoutParams layout = lp(-1, 48);
@@ -511,7 +552,7 @@ public final class WorkspaceActivity extends Activity {
         JSONObject task = data.optJSONObject("task");
         if (task == null) return;
         title("Task discussion", task.optString("title"),
-                task.optString("priority", "Normal") + " priority · Due " + task.optString("due"));
+                task.optString("priority", "Normal") + " priority · Due " + displayDate(task.optString("due")));
         if (!task.isNull("instructions")) label(task.optString("instructions"), 15);
         addAction("Refresh discussion", () -> fetch("task_discussion", false));
         JSONArray comments = data.optJSONArray("comments");
@@ -522,7 +563,7 @@ public final class WorkspaceActivity extends Activity {
             LinearLayout item = card();
             item.addView(txt(comment.optString("author_name"), 14, GREEN, true));
             item.addView(txt(comment.optString("body"), 15, INK, false));
-            item.addView(txt(comment.optString("created") + " UTC", 12, MUTED, false));
+            item.addView(txt(displayIndiaTime(comment.optString("created")), 12, MUTED, false));
         }
         if (data.optBoolean("readOnly")) return;
         EditText comment = edit("Add a comment", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -540,14 +581,14 @@ public final class WorkspaceActivity extends Activity {
         });
     }
 
-    private void taskCard(LinearLayout parent,JSONObject t){LinearLayout c=inlineCard(parent);TextView h=txt(t.optString("title"),16,INK,true);c.addView(h);c.addView(txt(t.optString("objective_title")+" · "+t.optString("priority","Normal"),12,MUTED,false));LinearLayout r=row();r.addView(txt("Due "+t.optString("due"),12,MUTED,false),new LinearLayout.LayoutParams(0,-2,1));TextView s=txt(t.optString("status"),11,GREEN,true);r.addView(s);c.addView(r);LinearLayout buttons=row();Button open=action("Open objective",()->{objectiveId=t.optInt("objective");open("objective");});buttons.addView(open,lp(-2,40));Button update=action("Update status",()->chooseStatus(t));LinearLayout.LayoutParams up=lp(-2,40);up.leftMargin=dp(7);buttons.addView(update,up);c.addView(buttons);addDiscussionButton(c,t); }
+    private void taskCard(LinearLayout parent,JSONObject t){LinearLayout c=inlineCard(parent);TextView h=txt(t.optString("title"),16,INK,true);c.addView(h);c.addView(txt(t.optString("objective_title")+" · "+t.optString("priority","Normal"),12,MUTED,false));LinearLayout r=row();r.addView(txt("Due "+displayDate(t.optString("due")),12,MUTED,false),new LinearLayout.LayoutParams(0,-2,1));TextView s=txt(t.optString("status"),11,GREEN,true);r.addView(s);c.addView(r);LinearLayout buttons=row();Button open=action("Open objective",()->{objectiveId=t.optInt("objective");open("objective");});buttons.addView(open,lp(-2,40));Button update=action("Update status",()->chooseStatus(t));LinearLayout.LayoutParams up=lp(-2,40);up.leftMargin=dp(7);buttons.addView(update,up);c.addView(buttons);addDiscussionButton(c,t); }
     private void chooseStatus(JSONObject t){String[] states={"Planned","In progress","Blocked","Done"};new AlertDialog.Builder(this).setTitle("Update task").setItems(states,(d,n)->{Map<String,String>f=fields("status");f.put("objective",t.optString("objective"));f.put("task",t.optString("id"));f.put("status",states[n]);post(f,null);}).show();}
-    private void objective(JSONObject d){JSONObject o=d.optJSONObject("item");if(o==null){title("Targets","Objective unavailable","Refresh the workspace and try again.");return;}title("Objective",o.optString("title"),o.optString("owner_name")+" · Due "+o.optString("due"));LinearLayout progress=card();progress.addView(txt("Progress   "+o.optString("achieved")+" / "+o.optString("target")+" "+o.optString("unit"),18,INK,true));ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(Math.max(1,o.optInt("target")));bar.setProgress(o.optInt("achieved"));bar.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));progress.addView(bar,lp(-1,8));if(d.optBoolean("canManage")){addAction("Edit objective",()->editObjective(o));addAction("Record progress",()->recordProgress(o));addAction("Assign a task",()->assignTask(o));}
+    private void objective(JSONObject d){JSONObject o=d.optJSONObject("item");if(o==null){title("Targets","Objective unavailable","Refresh the workspace and try again.");return;}title("Objective",o.optString("title"),o.optString("owner_name")+" · Due "+displayDate(o.optString("due")));LinearLayout progress=card();progress.addView(txt("Progress   "+o.optString("achieved")+" / "+o.optString("target")+" "+o.optString("unit"),18,INK,true));ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(Math.max(1,o.optInt("target")));bar.setProgress(o.optInt("achieved"));bar.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));progress.addView(bar,lp(-1,8));if(d.optBoolean("canManage")){addAction("Edit objective",()->editObjective(o));addAction("Record progress",()->recordProgress(o));addAction("Assign a task",()->assignTask(o));}
         LinearLayout tasks=card();tasks.addView(txt("Tasks",18,INK,true));JSONArray ta=d.optJSONArray("tasks");if(ta==null||ta.length()==0)empty(tasks,"No tasks on this objective yet.");else for(int i=0;i<ta.length();i++){JSONObject t=ta.optJSONObject(i);LinearLayout c=inlineCard(tasks);c.addView(txt(t.optString("title"),15,INK,true));c.addView(txt(t.optString("owner_name")+" · "+t.optString("status")+" · "+t.optString("due")+" · "+t.optString("priority","Normal"),12,MUTED,false));if(d.optBoolean("canManage"))c.addView(action("Edit task details",()->taskEditor(o,t)));if(d.optBoolean("canManage")||t.optInt("owner")==user().optInt("id"))c.addView(action("Change status",()->chooseStatus(t)));addDiscussionButton(c,t); }
         LinearLayout docs=card();docs.addView(txt("Documents & reviews",18,INK,true));JSONArray da=d.optJSONArray("documents");addInlineAction(docs,"＋  Upload a document",()->pickUpload(0,""));if(da==null||da.length()==0)empty(docs,"Objective files and review decisions appear here.");else for(int i=0;i<da.length();i++){JSONObject f=da.optJSONObject(i);LinearLayout c=inlineCard(docs);c.addView(txt(f.optString("title"),15,INK,true));c.addView(txt(f.optString("filename")+" · "+f.optString("review"),12,MUTED,false));if(!f.optString("feedback").isEmpty())c.addView(txt("Reviewer: "+f.optString("feedback"),12,MUTED,false));LinearLayout documentActions=row();c.addView(documentActions);if(f.has("version_id")){Button a=action("Download",()->download("/?p=file&id="+f.optInt("version_id"),f.optString("filename")));documentActions.addView(a,lp(-2,38));if(d.optBoolean("canManage")){Button review=action("Review",()->reviewDocument(f));LinearLayout.LayoutParams vp=lp(-2,38);vp.leftMargin=dp(7);documentActions.addView(review,vp);}}Button revision=action("Upload revision",()->pickUpload(f.optInt("id"),f.optString("title")));LinearLayout.LayoutParams rp=lp(-2,38);rp.leftMargin=dp(7);documentActions.addView(revision,rp);}
-        LinearLayout history=card();history.addView(txt("Progress history",18,INK,true));JSONArray updates=d.optJSONArray("updates");if(updates==null||updates.length()==0)empty(history,"No progress updates recorded yet.");else for(int i=0;i<updates.length();i++){JSONObject u=updates.optJSONObject(i);LinearLayout c=inlineCard(history);c.addView(txt(u.optString("amount")+" · "+u.optString("author_name"),14,INK,true));c.addView(txt(u.optString("note")+" · "+u.optString("created"),12,MUTED,false));}}
+        LinearLayout history=card();history.addView(txt("Progress history",18,INK,true));JSONArray updates=d.optJSONArray("updates");if(updates==null||updates.length()==0)empty(history,"No progress updates recorded yet.");else for(int i=0;i<updates.length();i++){JSONObject u=updates.optJSONObject(i);LinearLayout c=inlineCard(history);c.addView(txt(u.optString("amount")+" · "+u.optString("author_name"),14,INK,true));c.addView(txt(u.optString("note")+" · "+displayIndiaTime(u.optString("created")),12,MUTED,false));}}
     private void recordProgress(JSONObject o){LinearLayout f=col();EditText amount=new EditText(this);amount.setHint("Total achieved");amount.setInputType(InputType.TYPE_CLASS_NUMBER);f.addView(amount);EditText note=new EditText(this);note.setHint("What changed?");f.addView(note);new AlertDialog.Builder(this).setTitle("Record progress").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{Map<String,String>x=fields("update");x.put("objective",String.valueOf(objectiveId));x.put("amount",amount.getText().toString());x.put("note",note.getText().toString());post(x,null);}).show();}
-    private void editObjective(JSONObject o){LinearLayout f=col();EditText name=new EditText(this);name.setHint("Objective title");name.setText(o.optString("title"));f.addView(name);Spinner owner=memberPicker(f,currentData.optJSONArray("people"),o.optInt("owner"));EditText target=new EditText(this);target.setHint("Target quantity");target.setInputType(InputType.TYPE_CLASS_NUMBER);target.setText(o.optString("target"));f.addView(target);EditText unit=new EditText(this);unit.setHint("Unit");unit.setText(o.optString("unit"));f.addView(unit);EditText due=new EditText(this);due.setHint("Deadline (YYYY-MM-DD)");due.setText(o.optString("due"));f.addView(due);new AlertDialog.Builder(this).setTitle("Edit objective").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Save",(dialog,which)->{Map<String,String>x=fields("edit_goal");x.put("objective",String.valueOf(objectiveId));x.put("title",name.getText().toString());x.put("owner",String.valueOf(selectedMember(owner)));x.put("target",target.getText().toString());x.put("unit",unit.getText().toString());x.put("due",due.getText().toString());post(x,null);}).show();}
+    private void editObjective(JSONObject o){LinearLayout f=col();EditText name=new EditText(this);name.setHint("Objective title");name.setText(o.optString("title"));f.addView(name);Spinner owner=memberPicker(f,currentData.optJSONArray("people"),o.optInt("owner"));EditText target=new EditText(this);target.setHint("Target quantity");target.setInputType(InputType.TYPE_CLASS_NUMBER);target.setText(o.optString("target"));f.addView(target);EditText unit=new EditText(this);unit.setHint("Unit");unit.setText(o.optString("unit"));f.addView(unit);Button due=dateInput(f,"Deadline",o.optString("due"));new AlertDialog.Builder(this).setTitle("Edit objective").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Save",(dialog,which)->{Map<String,String>x=fields("edit_goal");x.put("objective",String.valueOf(objectiveId));x.put("title",name.getText().toString());x.put("owner",String.valueOf(selectedMember(owner)));x.put("target",target.getText().toString());x.put("unit",unit.getText().toString());x.put("due",due.getTag().toString());post(x,null);}).show();}
     private void reviewDocument(JSONObject file){LinearLayout f=col();Spinner decision=new Spinner(this);decision.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Approved","Changes requested"}));f.addView(decision);EditText feedback=new EditText(this);feedback.setHint("Reviewer feedback");feedback.setMinLines(2);f.addView(feedback);new AlertDialog.Builder(this).setTitle("Review document").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Save review",(dialog,which)->{Map<String,String>x=fields("review");x.put("objective",String.valueOf(objectiveId));x.put("version",file.optString("version_id"));x.put("review",decision.getSelectedItem().toString());x.put("feedback",feedback.getText().toString());post(x,null);}).show();}
     private Spinner memberPicker(LinearLayout parent,JSONArray people,int selected){List<String> labels=new ArrayList<>();List<Integer> ids=new ArrayList<>();for(int i=0;people!=null&&i<people.length();i++){JSONObject person=people.optJSONObject(i);labels.add(person.optString("name")+" · "+person.optString("role"));ids.add(person.optInt("id"));}if(labels.isEmpty()){labels.add(user().optString("name"));ids.add(user().optInt("id"));}Spinner picker=new Spinner(this);picker.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels));picker.setTag(ids);picker.setSelection(Math.max(0,ids.indexOf(selected)));parent.addView(picker,lp(-1,48));return picker;}
     @SuppressWarnings("unchecked") private int selectedMember(Spinner picker){List<Integer> ids=(List<Integer>)picker.getTag();return ids.get(Math.max(0,picker.getSelectedItemPosition()));}
@@ -574,11 +615,7 @@ public final class WorkspaceActivity extends Activity {
         form.addView(instructions);
 
         Spinner owner = editing ? null : memberPicker(form, currentData.optJSONArray("people"), objective.optInt("owner"));
-        EditText due = new EditText(this);
-        due.setHint("Due date (YYYY-MM-DD)");
-        due.setSingleLine(true);
-        due.setText(editing ? task.optString("due") : objective.optString("due"));
-        form.addView(due);
+        Button due = dateInput(form, "Due date", editing ? task.optString("due") : objective.optString("due"));
 
         String[] priorities = {"Low", "Normal", "High", "Urgent"};
         Spinner priority = new Spinner(this);
@@ -599,7 +636,7 @@ public final class WorkspaceActivity extends Activity {
                     fields.put("objective", objective.optString("id"));
                     fields.put("title", name.getText().toString());
                     fields.put("instructions", instructions.getText().toString());
-                    fields.put("due", due.getText().toString());
+                    fields.put("due", due.getTag().toString());
                     fields.put("priority", priorities[priority.getSelectedItemPosition()]);
                     if (editing) fields.put("task", task.optString("id"));
                     else fields.put("owner", String.valueOf(selectedMember(owner)));
@@ -657,7 +694,7 @@ public final class WorkspaceActivity extends Activity {
         label.addView(txt(alert.optString("kind"), 15, INK, unread));
         String detail = alert.optString("detail");
         if (!detail.isEmpty()) label.addView(txt(detail, 13, INK, false));
-        label.addView(txt(alert.optString("created") + " UTC" + (unread ? " · Unread" : ""), 12, MUTED, false));
+        label.addView(txt(displayIndiaTime(alert.optString("created")) + (unread ? " · Unread" : ""), 12, MUTED, false));
         tile.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         tile.addView(new WorkspaceIcon(this, "next", GREEN), lp(20, 20));
         LinearLayout.LayoutParams layout = lp(-1, -2);
@@ -852,7 +889,7 @@ public final class WorkspaceActivity extends Activity {
             TextView content = txt(message.optString("body"), 15, INK, false);
             content.setTextIsSelectable(true);
             bubble.addView(content);
-            bubble.addView(txt(message.optString("created") + " UTC", 11, MUTED, false));
+            bubble.addView(txt(displayIndiaTime(message.optString("created")), 11, MUTED, false));
             LinearLayout.LayoutParams layout = lp(-1, -2);
             layout.bottomMargin = dp(8);
             if (mine) layout.leftMargin = dp(32);
@@ -936,14 +973,7 @@ public final class WorkspaceActivity extends Activity {
             if (meeting == null) continue;
             LinearLayout panel = card();
             panel.addView(txt(meeting.optString("title"), 18, INK, true));
-            String starts = meeting.optString("starts");
-            try {
-                starts = LocalDateTime.parse(starts.replace(' ', 'T')).atZone(ZoneOffset.UTC)
-                        .withZoneSameInstant(ZoneId.systemDefault())
-                        .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT));
-            } catch (DateTimeException ignored) {
-                starts += " UTC";
-            }
+            String starts = displayIndiaTime(meeting.optString("starts"));
             panel.addView(txt(starts + " · " + meeting.optString("host_name"), 13, MUTED, false));
             if (!meeting.optString("agenda").isEmpty()) panel.addView(txt(meeting.optString("agenda"), 14, INK, false));
             if (!meeting.optString("minutes").isEmpty()) {
@@ -979,7 +1009,7 @@ public final class WorkspaceActivity extends Activity {
         panel.addView(action(label, callback), layout);
     }
     private void createMeeting() {
-        ZoneId zone = ZoneId.systemDefault();
+        ZoneId zone = INDIA_TIME;
         LocalDateTime suggested = LocalDateTime.now(zone).plusHours(1).withMinute(0).withSecond(0).withNano(0);
         LocalDate[] date = {suggested.toLocalDate()};
         LocalTime[] time = {suggested.toLocalTime()};
@@ -988,7 +1018,7 @@ public final class WorkspaceActivity extends Activity {
         LinearLayout form = col();
         form.setPadding(dp(24), dp(12), dp(24), dp(10));
         EditText name = meetingField(form, "Meeting title", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        form.addView(txt("Start time · " + TimeZone.getDefault().getDisplayName(false, TimeZone.SHORT), 13, MUTED, true));
+        form.addView(txt("Start time · " + "India Standard Time (IST)", 13, MUTED, true));
         LinearLayout pickers = row();
         form.addView(pickers);
         Button pickDate = new Button(this);
@@ -1037,7 +1067,8 @@ public final class WorkspaceActivity extends Activity {
             ZonedDateTime starts = selected.atZone(zone);
             Map<String, String> request = fields("meeting");
             request.put("title", name.getText().toString());
-            request.put("starts", starts.withZoneSameInstant(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm", Locale.ROOT)));
+            request.put("timezone", "Asia/Kolkata");
+            request.put("starts", starts.format(DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm", Locale.ROOT)));
             request.put("agenda", agenda.getText().toString());
             request.put("url", url.getText().toString());
             schedule.setEnabled(false);

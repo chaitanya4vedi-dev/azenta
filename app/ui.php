@@ -70,7 +70,7 @@ function navShell(array $u,string $p): void {
         'notifications'=>'account',
         default=>$p,
     };
-    $mobileActive=in_array($p,['bill','quotes','quote','catalog','catalog_item','imports'],true)?'bills':$active;
+    $mobileActive=in_array($p,['bill','quotes','quote','catalog','catalog_item','imports','companies'],true)?'bills':$active;
     foreach ($items as $key=>[$label,$symbol]) {
         echo '<a '.(isset($quick[$key])?'data-quick ':'').($key===$active?'aria-current="page" ':'').'href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
     }
@@ -79,7 +79,7 @@ function navShell(array $u,string $p): void {
         echo '<a '.($mobileActive===$key?'aria-current="page" ':'').'href="/?p='.$key.'"><span aria-hidden="true">'.$items[$key][1].'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
     }
     echo '</nav><main class="content">';
-    androidDownload();
+    if ($p==='account') androidDownload();
 }
 function goalList(array $goals): void {
     if (!$goals) { emptyBox('No objectives yet. Create one to set an owner, deadline and measurable target.'); return; }
@@ -91,10 +91,10 @@ function goalList(array $goals): void {
 function goalForm(array $u): void { drawer('Create objective'); form('objective'); input('Objective title','title'); selectBox('Accountable owner','owner',ownerOptions($u),$u['id']); echo '<div class="pair">'; input('Target quantity','target','number'); input('Unit (e.g. signed contracts)','unit'); echo '</div>'; input('Deadline','due','date'); endform('Create objective'); echo '</details>'; }
 function overview(array $u,bool $home): void {
     $goals=goals($u);
-    intro($u['workspace'],$home?'Work overview':'Objectives',$home?gmdate('l, j F Y').' · UTC':'Targets and deadlines across your reporting line.');
+    intro($u['workspace'],$home?'Work overview':'Objectives',$home?indiaToday('l, j F Y').' · IST':'Targets and deadlines across your reporting line.');
     if ($home) {
         $done=count(array_filter($goals,fn($g)=>$g['achieved']>=$g['target']));
-        $late=count(array_filter($goals,fn($g)=>$g['due']<gmdate('Y-m-d') && $g['achieved']<$g['target']));
+        $late=count(array_filter($goals,fn($g)=>$g['due']<indiaToday() && $g['achieved']<$g['target']));
         echo '<div class="metrics">'; foreach(['Active objectives'=>count($goals)-$done,'Past deadline'=>$late,'Target reached'=>$done] as $key=>$n) echo '<div><span>'.h($key).'</span><b>'.$n.'</b></div>'; echo '</div>';
     }
     goalForm($u);
@@ -110,7 +110,7 @@ function overview(array $u,bool $home): void {
             $complete=$goal['achieved'] >= $goal['target'];
             return match($state) {
                 'open'=>!$complete,
-                'late'=>!$complete && $goal['due']<gmdate('Y-m-d'),
+                'late'=>!$complete && $goal['due']<indiaToday(),
                 'complete'=>$complete,
                 default=>true,
             };
@@ -141,7 +141,7 @@ function objectivePage(array $u,int $id): void {
     foreach($tasks as $t){ echo '<article><h3>'.h($t['title']).'</h3><small>'.h($t['name']).' · Due '.h($t['due']).' · '.h($t['status']).'</small>';
         echo '<p class="tag">'.h($t['priority']).' priority</p>';
         if ($t['instructions']) echo '<p>'.nl2br(h($t['instructions'])).'</p>';
-        if ($lead && $u['expires']>=gmdate('Y-m-d')) {
+        if ($lead && $u['expires']>=indiaToday()) {
             drawer('Edit task details');
             form('edit_task',$ctx+['task'=>$t['id']]);
             input('Task title','title','text',true,$t['title']);
@@ -159,7 +159,7 @@ function objectivePage(array $u,int $id): void {
         echo '<article><h3>'.h($d['title']).'</h3>';
         $versions=rows('SELECT v.*,u.name FROM versions v JOIN users u ON u.id=v.author WHERE document=? ORDER BY v.id DESC',[$d['id']]);
         foreach($versions as $idx=>$v){
-            echo '<p><a href="/?p=file&amp;id='.(int)$v['id'].'">'.h($v['filename']).'</a> · v'.(count($versions)-$idx).'</p><small>'.h($v['name']).' · '.h($v['created']).' UTC · '.h($v['review']).'</small>';
+            echo '<p><a href="/?p=file&amp;id='.(int)$v['id'].'">'.h($v['filename']).'</a> · v'.(count($versions)-$idx).'</p><small>'.h($v['name']).' · '.h(indiaTime($v['created'])).' IST · '.h($v['review']).'</small>';
             if ($v['feedback']!=='') echo '<p>'.nl2br(h($v['feedback'])).'</p>';
             if ($lead && $idx===0) { drawer('Review version'); form('review',$ctx+['version'=>$v['id']]); selectBox('Decision','review',choices(['Approved','Changes requested'])); area('Feedback','feedback'); endform('Save decision'); echo '</details>'; }
         } drawer('Upload revision'); form('upload',$ctx+['document'=>$d['id']],true); input('File (up to 8 MB)','file','file'); endform('Upload revision'); echo '</details></article>';
@@ -167,6 +167,6 @@ function objectivePage(array $u,int $id): void {
     drawer('Add document'); form('upload',$ctx+['document'=>0],true); input('Document title','title'); input('File (up to 8 MB)','file','file'); endform('Upload document'); echo '</details></section>';
     panel('Progress history'); $log=rows('SELECT a.*,u.name FROM updates a JOIN users u ON u.id=a.author WHERE objective=? ORDER BY a.id DESC',[$id]);
     if (!$log) emptyBox('Progress notes will appear here.');
-    foreach($log as $a) echo '<article><strong>'.h($a['amount']).' '.h($g['unit']).'</strong><p>'.nl2br(h($a['note'])).'</p><small>'.h($a['name']).' · '.h($a['created']).' UTC</small></article>'; echo '</section>';
+    foreach($log as $a) echo '<article><strong>'.h($a['amount']).' '.h($g['unit']).'</strong><p>'.nl2br(h($a['note'])).'</p><small>'.h($a['name']).' · '.h(indiaTime($a['created'])).' IST</small></article>'; echo '</section>';
 }
 

@@ -8,6 +8,7 @@ const ALERT_CATEGORIES = [
 ];
 
 function addAlerts(array $ids,string $category,string $kind,string $destination,string $detail=''): void {
+    $detail=preg_match('/^.{0,200}/us',$detail,$match)?$match[0]:'';
     foreach (array_chunk(array_unique($ids),200) as $batch) {
         $params=[];
         foreach ($batch as $id) array_push($params,$id,$kind,$category,$destination,$detail);
@@ -31,6 +32,16 @@ function notificationPage(array $u): void {
         echo '<label class="check"><input type="checkbox" name="categories[]" value="'.h($key).'"'.(($settings[$key]??true)?' checked':'').'>'.h($label).'</label>';
     }
     endform('Save notification settings'); echo '</section>';
+    panel('Test phone delivery');
+    $devices=rows('SELECT last_push_at,last_push_code FROM devices WHERE user_id=? ORDER BY last_push_at DESC',[$u['id']]);
+    if (!$devices) emptyBox('No Android device is registered for this account. Open the Android app and allow its notifications.');
+    else {
+        echo '<p>'.count($devices).' registered Android '.(count($devices)===1?'device':'devices').'.</p>';
+        if ($devices[0]['last_push_at']) echo '<p>Last accepted by Firebase '.h(indiaTime($devices[0]['last_push_at'])).' IST</p>';
+        if ((int)($devices[0]['last_push_code']??200)!==200) echo '<p class="business-warning">The most recent delivery attempt needs a retry.</p>';
+        form('notification_test'); endform('Send test notification');
+    }
+    echo '<p>Workspace chat alerts go to other members. Direct chat alerts go to the recipient.</p></section>';
 }
 
 function saveNotificationSettings(array $u): never {
@@ -42,6 +53,45 @@ function saveNotificationSettings(array $u): never {
         }
     });
     notice('Notification settings saved.'); jump('notifications');
+}
+
+function sendTestNotification(array $u): never {
+    throttle('notification-test-'.$u['id']);
+    $last=one("SELECT id FROM alerts WHERE user_id=? AND kind='Push delivery test' AND created>=UTC_TIMESTAMP()-INTERVAL 1 MINUTE LIMIT 1",[$u['id']]);
+    if ($last) fail('Wait a minute before sending another test.');
+    if (!pushCredential() || !one('SELECT token_hash FROM devices WHERE user_id=? LIMIT 1',[$u['id']])) fail('Open your signed-in Android app and enable notifications before sending a test.');
+    $allowed=one("SELECT device_enabled FROM notification_preferences WHERE user_id=? AND category='chat'",[$u['id']]);
+    if ($allowed && !(int)$allowed['device_enabled']) fail('Enable Chat notifications before sending the test.');
+    addAlerts([(int)$u['id']],'chat','Push delivery test','/?p=notifications','Azenta notification settings');
+    register_shutdown_function('dispatchAfterResponse',(int)$u['org'],(int)$u['id']);
+    notice('Test queued. Check your Android notification tray.');
+    jump('notifications');
+}
+
+function businessNotificationPanel(array $u,string $page,int $company): void {
+    $category=$page==='quotes'?'quotations':'collections';
+    $from=" FROM alerts a JOIN business_jobs j
+        ON j.id=CAST(SUBSTRING_INDEX(a.destination,'&id=',-1) AS UNSIGNED)
+        AND a.destination=CONCAT('/?p=',j.kind,'&id=',j.id)
+        WHERE a.user_id=? AND a.category=? AND j.org=? AND j.company=?";
+    $scope=[$u['id'],$category,$u['org'],$company];
+    $alerts=rows('SELECT a.kind,a.detail,a.destination,a.created,a.read_at'.$from.' ORDER BY a.id DESC LIMIT 5',$scope);
+    $unread=(int)one('SELECT COUNT(*) AS total'.$from.' AND a.read_at IS NULL',$scope)['total'];
+    echo '<details class="business-inbox" data-refresh-section="business-inbox"><summary><strong>Notifications</strong> <span class="inbox-indicator">'.($unread?$unread.' unread':'Up to date').'</span></summary>';
+    echo '<div class="business-inbox-content">';
+    if (!$alerts) echo '<p>No '.h(strtolower(ALERT_CATEGORIES[$category])).' notifications yet.</p>';
+    foreach ($alerts as $alert) {
+        echo '<a class="business-inbox-row" href="'.h($alert['destination']).'"><strong>'.h($alert['kind']).'</strong><small>'.h(($alert['detail']?$alert['detail'].' · ':'').indiaTime($alert['created']).' IST').'</small></a>';
+    }
+    echo '<a href="/?p=activity&amp;category='.h($category).'">All workspace notifications</a><a href="/?p=notifications">Notification settings</a></div></details>';
+}
+
+function notifyObjectiveActivity(array $u,int $objective,string $kind,int $task=0): void {
+    $ids=array_column(rows('SELECT owner FROM objectives WHERE id=? UNION SELECT owner FROM tasks WHERE objective=?',[$objective,$objective]),'owner');
+    $members=array_column(rows('SELECT id FROM users WHERE org=? AND enabled=1',[$u['org']]),'id');
+    $ids=array_diff(array_intersect($ids,$members),[$u['id']]);
+    addAlerts($ids,'work',$kind,$task?'/?p=task_discussion&id='.$task:'/?p=objective&id='.$objective);
+    register_shutdown_function('dispatchAfterResponse',(int)$u['org']);
 }
 
 function platformRecipients(): array {
