@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require dirname(__DIR__).'/app/core.php';
 require dirname(__DIR__).'/app/notifications.php';
+require dirname(__DIR__).'/app/releases.php';
 require dirname(__DIR__).'/app/business.php';
 require dirname(__DIR__).'/app/companies.php';
 require dirname(__DIR__).'/app/imports.php';
@@ -24,6 +25,7 @@ $p=(string)($_GET['p']??'home'); $id=(int)($_GET['id']??0);
 ob_start();
 try {
     if ($p==='tally_sync') tallyIngress();
+    if ($p==='release_dispatch') androidReleaseDispatch();
     if ($_SERVER['REQUEST_METHOD']==='POST') action();
     if ($p==='health') { query('SELECT id,category FROM alerts LIMIT 1'); query('SELECT id FROM business_jobs LIMIT 1'); header('Content-Type: application/json'); echo '{"ok":true}'; exit; }
     $u=me();

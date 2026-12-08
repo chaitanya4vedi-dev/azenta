@@ -4,13 +4,16 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '*/5 * * * *'
 permissions:
   contents: read
 concurrency:
-  group: azenta-${{ github.ref }}
+  group: azenta-${{ github.event_name == 'schedule' && 'release-retry' || github.ref }}
   cancel-in-progress: false
 jobs:
   web:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -41,6 +44,7 @@ jobs:
           php -S 127.0.0.1:8890 -t public >/tmp/azenta-php.log 2>&1 &
           python3 tests/workspace.py
   android:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -109,7 +113,7 @@ jobs:
         with: {name: android-release-verification, path: play/}
   deploy:
     needs: [web, android]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -136,10 +140,12 @@ jobs:
           LIVEKIT_URL: ${{ secrets.AZENTA_LIVEKIT_URL }}
           LIVEKIT_KEY: ${{ secrets.AZENTA_LIVEKIT_KEY }}
           LIVEKIT_SECRET: ${{ secrets.AZENTA_LIVEKIT_SECRET }}
+          RELEASE_DISPATCH_KEY: ${{ secrets.AZENTA_RELEASE_DISPATCH_KEY }}
         run: |
           set -euo pipefail
           test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS"
           test -n "$FIREBASE_SERVICE_ACCOUNT" || { echo 'Configure AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON to enable server push delivery'; exit 1; }
+          printf '%s' "$RELEASE_DISPATCH_KEY" | grep -Eq '^[0-9a-f]{64}$' || { echo 'Configure AZENTA_RELEASE_DISPATCH_KEY'; exit 1; }
           install -d -m 700 ~/.ssh
           printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
@@ -153,7 +159,9 @@ jobs:
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/azenta-firebase-service-account.json"
           chmod 600 "$RUNNER_TEMP/azenta-firebase-service-account.json"
           jq -e '.type == "service_account" and .project_id == "azenta-2c243" and (.private_key | type == "string") and (.client_email | type == "string")' "$RUNNER_TEMP/azenta-firebase-service-account.json" >/dev/null
-          private_files=(azenta-firebase-service-account.json)
+          umask 077
+          printf '%s' "$RELEASE_DISPATCH_KEY" | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/azenta-release-dispatch.hash"
+          private_files=(azenta-firebase-service-account.json azenta-release-dispatch.hash)
           if [ -n "$LIVEKIT_URL$LIVEKIT_KEY$LIVEKIT_SECRET" ]; then
             test -n "$LIVEKIT_URL" && test -n "$LIVEKIT_KEY" && test -n "$LIVEKIT_SECRET" || {
               echo 'Set all three Azenta LiveKit production secrets'; exit 1;
@@ -163,8 +171,22 @@ jobs:
             jq -n '{url:env.LIVEKIT_URL,key:env.LIVEKIT_KEY,secret:env.LIVEKIT_SECRET}' > "$RUNNER_TEMP/azenta-conference.json"
             private_files+=(azenta-conference.json)
           fi
-          trap 'rm -f "$RUNNER_TEMP/azenta-firebase-service-account.json" "$RUNNER_TEMP/azenta-conference.json"' EXIT
+          trap 'rm -f "$RUNNER_TEMP/azenta-firebase-service-account.json" "$RUNNER_TEMP/azenta-conference.json" "$RUNNER_TEMP/azenta-release-dispatch.hash"' EXIT
           release="r-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           tar czf - app bin public database -C "$RUNNER_TEMP" "${private_files[@]}" | ssh -o BatchMode=yes "$remote" "$release"
           curl --fail --retry 3 https://azenta.ashki.in/?p=health
+          curl --fail --retry 3 --max-time 40 -X POST -H "X-Azenta-Release-Key: $RELEASE_DISPATCH_KEY" 'https://azenta.ashki.in/?p=release_dispatch'
+
+  release-push-retry:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Retry pending Android notifications
+        env:
+          RELEASE_DISPATCH_KEY: ${{ secrets.AZENTA_RELEASE_DISPATCH_KEY }}
+        run: |
+          set -eu
+          test -n "$RELEASE_DISPATCH_KEY"
+          curl --fail --retry 3 --max-time 40 -X POST -H "X-Azenta-Release-Key: $RELEASE_DISPATCH_KEY" 'https://azenta.ashki.in/?p=release_dispatch'
 

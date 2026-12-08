@@ -443,6 +443,8 @@ android_dir = Path("public/android")
 manifest = android_dir / "release.json"
 fixture = android_dir / "azenta-99.apk"
 android_dir.mkdir(exist_ok=True)
+Browser().request("/?p=release_dispatch", expected=405)
+Browser().request("/?p=release_dispatch", {"probe":"1"}, expected=401)
 if not manifest.exists() and not fixture.exists():
     try:
         manifest.write_text(json.dumps({"versionCode": 99, "versionName": "1.99", "delivery": "review"}))
