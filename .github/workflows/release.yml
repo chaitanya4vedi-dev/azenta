@@ -76,7 +76,7 @@ jobs:
           printf '%s' "$KEY_B64" | base64 -d > "$AZENTA_KEYSTORE"
           if [ -n "$FIREBASE_XML" ]; then printf '%s' "$FIREBASE_XML" | base64 -d > android/firebase-config.xml; fi
           export AZENTA_VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))
-          gradle -p android assembleRelease bundleRelease
+          gradle -p android assembleRelease bundleRelease --no-build-cache --stacktrace
           if [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
             sdkmanager "build-tools;35.0.0"
           fi
