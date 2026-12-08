@@ -175,7 +175,9 @@ jobs:
           release="r-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           tar czf - app bin public database -C "$RUNNER_TEMP" "${private_files[@]}" | ssh -o BatchMode=yes "$remote" "$release"
           curl --fail --retry 3 https://azenta.ashki.in/?p=health
-          curl --fail-with-body --retry 4 --retry-all-errors --retry-delay 3 --max-time 40 +            -H 'Accept: application/json' -H "X-Azenta-Release-Key: $RELEASE_DISPATCH_KEY" +            --data 'dispatch=1' 'https://azenta.ashki.in/?p=release_dispatch'
+          curl --fail-with-body --retry 4 --retry-all-errors --retry-delay 3 --max-time 40 \
+            -H 'Accept: application/json' -H "X-Azenta-Release-Key: $RELEASE_DISPATCH_KEY" \
+            --data 'dispatch=1' 'https://azenta.ashki.in/?p=release_dispatch'
 
   release-push-retry:
     if: github.event_name == 'schedule'
@@ -188,5 +190,7 @@ jobs:
         run: |
           set -eu
           test -n "$RELEASE_DISPATCH_KEY"
-          curl --fail-with-body --retry 3 --retry-all-errors --max-time 40 +            -H 'Accept: application/json' -H "X-Azenta-Release-Key: $RELEASE_DISPATCH_KEY" +            --data 'dispatch=1' 'https://azenta.ashki.in/?p=release_dispatch'
+          curl --fail-with-body --retry 3 --retry-all-errors --max-time 40 \
+            -H 'Accept: application/json' -H "X-Azenta-Release-Key: $RELEASE_DISPATCH_KEY" \
+            --data 'dispatch=1' 'https://azenta.ashki.in/?p=release_dispatch'
 
