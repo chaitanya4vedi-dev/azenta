@@ -82,6 +82,26 @@ function bindDevice(array $u): never {
     $cursor=field('cursor',20,true);
     if ($cursor!=='' && !ctype_digit($cursor)) fail('Invalid inbox cursor.');
     $baseline=$cursor===''?$latest:min($latest,(int)$cursor);
-    query("INSERT INTO devices(token_hash,device_token,user_id,delivered) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE delivered=IF(user_id=VALUES(user_id),GREATEST(delivered,VALUES(delivered)),VALUES(delivered)),retry_at=IF(user_id=VALUES(user_id),retry_at,'1970-01-01 00:00:00'),last_push_at=IF(user_id=VALUES(user_id),last_push_at,NULL),last_push_code=IF(user_id=VALUES(user_id),last_push_code,NULL),user_id=VALUES(user_id)",[$hash,$token,$u['id'],$baseline]);
+    $appVersion=isset($_POST['app_version'])?number('app_version'):null;
+    $channel=isset($_POST['release_channel'])?(int)choice('release_channel',['0','1']):null;
+    $alert=field('release_alert',20,true);
+    if ($alert!=='' && !ctype_digit($alert)) fail('Invalid release alert.');
+    $acknowledged=$alert!==''?(int)(one("SELECT id FROM alerts WHERE id=? AND user_id=? AND category='updates'",[$alert,$u['id']])['id']??0):0;
+    txn(function() use($hash,$token,$u,$baseline,$appVersion,$channel,$acknowledged) {
+        query("INSERT INTO devices(token_hash,device_token,user_id,delivered,seen_at) VALUES(?,?,?,?,UTC_TIMESTAMP())
+            ON DUPLICATE KEY UPDATE delivered=IF(user_id=VALUES(user_id),GREATEST(delivered,VALUES(delivered)),VALUES(delivered)),
+            retry_at=IF(user_id=VALUES(user_id),retry_at,'1970-01-01 00:00:00'),
+            last_push_at=IF(user_id=VALUES(user_id),last_push_at,NULL),last_push_code=IF(user_id=VALUES(user_id),last_push_code,NULL),
+            app_version=IF(user_id=VALUES(user_id),app_version,NULL),release_channel=IF(user_id=VALUES(user_id),release_channel,NULL),
+            last_release_alert=IF(user_id=VALUES(user_id),last_release_alert,NULL),last_release_post_at=IF(user_id=VALUES(user_id),last_release_post_at,NULL),
+            seen_at=VALUES(seen_at),user_id=VALUES(user_id)",[$hash,$token,$u['id'],$baseline]);
+        if ($appVersion!==null && $channel!==null) {
+            query('UPDATE devices SET app_version=?,release_channel=? WHERE token_hash=? AND user_id=?',[$appVersion,$channel,$hash,$u['id']]);
+        }
+        if ($acknowledged) {
+            query('UPDATE devices SET last_release_alert=?,last_release_post_at=UTC_TIMESTAMP() WHERE token_hash=? AND user_id=?
+                AND (last_release_alert IS NULL OR last_release_alert<?)',[$acknowledged,$hash,$u['id'],$acknowledged]);
+        }
+    });
     http_response_code(204); exit;
 }

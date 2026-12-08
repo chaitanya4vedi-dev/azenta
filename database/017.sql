@@ -1,0 +1,6 @@
+ALTER TABLE devices
+ ADD COLUMN app_version INT UNSIGNED NULL,
+ ADD COLUMN seen_at DATETIME NULL,
+ ADD COLUMN release_channel TINYINT NULL,
+ ADD COLUMN last_release_alert BIGINT UNSIGNED NULL,
+ ADD COLUMN last_release_post_at DATETIME NULL;

@@ -454,6 +454,11 @@ if not manifest.exists() and not fixture.exists():
         updates = json.loads(admin.request("/?p=api&view=inbox&category=updates"))
         assert sum(row["destination"] == "/?p=app_update&id=99" for row in updates["items"]) == 1
         assert "azenta-99.apk" in Browser().request("/?p=app_update")
+        alert_id = next(row["id"] for row in updates["items"] if row["destination"] == "/?p=app_update&id=99")
+        admin.request("/", {"action":"device","csrf":updates["csrf"],"token":"report-fixture-" + suffix,
+                           "app_version":98,"release_channel":0,"release_alert":alert_id}, expected=204)
+        diagnostics = admin.request("/?p=notifications")
+        assert "Blocked on device" in diagnostics and "Release alert posted" in diagnostics
     finally:
         fixture.unlink(missing_ok=True)
         manifest.unlink(missing_ok=True)

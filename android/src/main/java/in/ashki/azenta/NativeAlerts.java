@@ -103,7 +103,8 @@ public final class NativeAlerts extends JobService {
 
     static void clearAccount(Context ctx) {
         synchronized (notifications) {
-            inbox(ctx).edit().remove("user").remove("cursor").remove("bound").remove("posted_push").apply();
+            inbox(ctx).edit().remove("user").remove("cursor").remove("bound").remove("posted_push")
+                    .remove("last_release_posted").remove("reported_device_state").apply();
             ctx.getSystemService(NotificationManager.class).cancelAll();
         }
     }
@@ -157,7 +158,7 @@ public final class NativeAlerts extends JobService {
                 SharedPreferences.Editor update = prefs.edit();
                 if (user != previous) {
                     cursor = latest;
-                    update.remove("posted_push").remove("bound");
+                    update.remove("posted_push").remove("bound").remove("last_release_posted").remove("reported_device_state");
                     ctx.getSystemService(NotificationManager.class).cancelAll();
                 } else {
                     Set<String> posted = new HashSet<>(prefs.getStringSet("posted_push", Collections.emptySet()));
@@ -181,20 +182,27 @@ public final class NativeAlerts extends JobService {
             String token = prefs.getString("token", "");
             long boundAt = prefs.getLong("bound_at", 0);
             boolean bound = prefs.getString("bound", "").equals(user + ":" + token);
-            if (token.isEmpty() || (bound && System.currentTimeMillis() - boundAt < 24 * 60 * 60 * 1000L)) return true;
+            int appVersion = AppUpdate.installedVersion(ctx);
+            int releaseEnabled = releaseNotificationsEnabled(ctx) ? 1 : 0;
+            long releaseAlert = prefs.getLong("last_release_posted", 0);
+            String reported = appVersion + ":" + releaseEnabled + ":" + releaseAlert;
+            boolean reportCurrent = reported.equals(prefs.getString("reported_device_state", ""));
+            if (token.isEmpty() || (bound && reportCurrent && System.currentTimeMillis() - boundAt < 24 * 60 * 60 * 1000L)) return true;
             HttpURLConnection register = open("/", cookie);
             try {
                 register.setRequestMethod("POST");
                 register.setDoOutput(true);
                 register.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
                 String body = "action=device&csrf=" + feed.getString("csrf") + "&cursor=" + cursor
-                        + "&token=" + URLEncoder.encode(token, "UTF-8");
+                        + "&token=" + URLEncoder.encode(token, "UTF-8") + "&app_version=" + appVersion
+                        + "&release_channel=" + releaseEnabled + "&release_alert=" + releaseAlert;
                 try (OutputStream out = register.getOutputStream()) {
                     out.write(body.getBytes(StandardCharsets.UTF_8));
                 }
                 if (register.getResponseCode() != 204) return false;
                 synchronized (notifications) {
-                    if (cookie.equals(session(ctx))) prefs.edit().putString("bound", user + ":" + token).putLong("bound_at", System.currentTimeMillis()).apply();
+                    if (cookie.equals(session(ctx))) prefs.edit().putString("bound", user + ":" + token)
+                            .putString("reported_device_state", reported).putLong("bound_at", System.currentTimeMillis()).apply();
                 }
                 return true;
             } finally {
@@ -226,6 +234,15 @@ public final class NativeAlerts extends JobService {
             return result.toString();
         }
     }
+
+    static boolean releaseNotificationsEnabled(Context ctx) {
+        if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false;
+        NotificationManager manager = ctx.getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager.getNotificationChannel(UPDATES_CHANNEL);
+        return manager.areNotificationsEnabled() && channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+
+    static String releaseNotificationChannel() { return UPDATES_CHANNEL; }
 
     private static boolean show(Context ctx, long id, String kind, String destination, String category, String message) {
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false;
@@ -269,6 +286,10 @@ public final class NativeAlerts extends JobService {
                 .setContentIntent(intent).setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build();
         manager.notify("workspace-alert-" + id, 1, notification);
+        if ("updates".equals(category)) {
+            SharedPreferences prefs = inbox(ctx);
+            if (id > prefs.getLong("last_release_posted", 0)) prefs.edit().putLong("last_release_posted", id).apply();
+        }
         return true;
     }
 }

@@ -33,7 +33,7 @@ function notificationPage(array $u): void {
     }
     endform('Save notification settings'); echo '</section>';
     panel('Test phone delivery');
-    $devices=rows('SELECT last_push_at,last_push_code FROM devices WHERE user_id=? ORDER BY last_push_at DESC',[$u['id']]);
+    $devices=rows('SELECT last_push_at,last_push_code,app_version,seen_at,release_channel,last_release_post_at FROM devices WHERE user_id=? ORDER BY last_push_at DESC',[$u['id']]);
     if (!$devices) emptyBox('No Android device is registered for this account. Open the Android app and allow its notifications.');
     else echo '<p>'.count($devices).' registered Android '.(count($devices)===1?'device':'devices').'.</p>';
     $configured=pushCredential()!==null;
@@ -49,6 +49,16 @@ function notificationPage(array $u): void {
             }
             form('notification_test',['category'=>$category]); endform($label);
         }
+    }
+    if ($devices) {
+        echo '<div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Android build</th><th scope="col">Release channel</th><th scope="col">Last check-in (IST)</th><th scope="col">Release alert posted (IST)</th></tr></thead><tbody>';
+        foreach ($devices as $device) {
+            $channel=$device['release_channel']===null?'Awaiting device report':((int)$device['release_channel']?'Enabled':'Blocked on device');
+            echo '<tr><td>'.h($device['app_version']?(string)$device['app_version']:'Unknown').'</td><td>'.h($channel).'</td><td>'.
+                h($device['seen_at']?indiaTime($device['seen_at']):'—').'</td><td>'.
+                h($device['last_release_post_at']?indiaTime($device['last_release_post_at']):'—').'</td></tr>';
+        }
+        echo '</tbody></table></div>';
     }
     echo '<p>Workspace chat alerts go to other members. Direct chat alerts go to the recipient.</p></section>';
 }

@@ -1394,8 +1394,50 @@ public final class WorkspaceActivity extends Activity {
     private void chooseRsvp(JSONObject meeting){String[] choices={"Going","Tentative","Declined"};new AlertDialog.Builder(this).setTitle("Your meeting response").setItems(choices,(dialog,index)->rsvp(meeting,choices[index])).show();}
     private void calendar(JSONObject m){try{long start=LocalDateTime.parse(m.optString("starts").replace(' ','T')).toInstant(ZoneOffset.UTC).toEpochMilli();Intent i=new Intent(Intent.ACTION_INSERT,android.provider.CalendarContract.Events.CONTENT_URI).putExtra("title",m.optString("title")).putExtra("description",m.optString("agenda")).putExtra("beginTime",start).putExtra("endTime",start+3600000);startActivity(i);}catch(Exception e){toast("Meeting time could not be added to the calendar.");}}
     private void team(JSONObject d){title("Workspace","People","Your visible reporting line and workspace roles.");JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"No teammates are visible yet.");return;}for(int i=0;i<items.length();i++){JSONObject p=items.optJSONObject(i);LinearLayout c=card();c.addView(txt(p.optString("name"),16,INK,true));c.addView(txt(p.optString("role")+" · "+p.optString("email"),12,MUTED,false));}}
-    private void account(JSONObject d){JSONObject u=d.optJSONObject("user"),lic=d.optJSONObject("license");title("Settings","Account & license",u==null?"":u.optString("workspace"));LinearLayout c=card();c.addView(txt(u==null?"":u.optString("name"),17,INK,true));c.addView(txt((u==null?"":u.optString("email"))+" · "+(u==null?"":u.optString("role")),13,MUTED,false));LinearLayout l=card();l.addView(txt("Workspace plan",17,INK,true));if(lic!=null){l.addView(txt(lic.optString("plan")+" · Valid through "+lic.optString("expires"),13,MUTED,false));l.addView(txt("Seats in use: "+lic.optInt("used")+" / "+lic.optInt("seats"),13,MUTED,false));}LinearLayout n=card();n.addView(txt("Native notifications",16,INK,true));n.addView(txt(d.optBoolean("pushConfigured")?"Background push relay is configured. Control sound and visibility under Android Settings → Notifications → Azenta.":"Notifications are available while Azenta is open. Background push setup needs administrator attention.",12,MUTED,false));addAction("Workspace notification preferences", () -> openBusiness("/?p=notifications"));addAction("Privacy notice", () -> openBusiness("/?p=privacy"));addAction("Android notification settings",()->{Intent settings=new Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE",getPackageName());startActivity(settings);});addAction("Check for app updates",()->checkUpdate(true));addAction("Sign out", this::signOut);}
+    private void account(JSONObject data) {
+        JSONObject person = data.optJSONObject("user");
+        JSONObject licence = data.optJSONObject("license");
+        title("Settings", "Account & license", person == null ? "" : person.optString("workspace"));
+        LinearLayout profile = card();
+        if (person != null) {
+            profile.addView(txt(person.optString("name"), 19, INK, true));
+            profile.addView(txt(person.optString("email") + " · " + person.optString("role"), 13, MUTED, false));
+        }
+        LinearLayout plan = card();
+        plan.addView(txt("Workspace plan", 18, INK, true));
+        if (licence != null) {
+            plan.addView(txt(licence.optString("plan") + " · Valid through " + licence.optString("expires"), 14, MUTED, false));
+            plan.addView(txt("Seats in use: " + licence.optInt("used") + " / " + licence.optInt("seats"), 13, MUTED, false));
+        }
 
+        LinearLayout releases = card();
+        releases.addView(txt("Android releases", 18, INK, true));
+        try {
+            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (version != null) releases.addView(txt("Installed version " + version, 14, MUTED, false));
+        } catch (PackageManager.NameNotFoundException ignored) {}
+        releases.addView(txt(NativeAlerts.releaseNotificationsEnabled(this)
+                ? "Release notifications are enabled on this device."
+                : "Release notifications are blocked in Android settings.", 14, INK, false));
+        releases.addView(txt(data.optBoolean("pushConfigured")
+                ? "Firebase relay is configured."
+                : "The server notification relay needs administrator attention.", 13, MUTED, false));
+        meetingAction(releases, "Check for app update", () -> checkUpdate(true));
+        meetingAction(releases, "Android release notification settings", this::openReleaseNotificationSettings);
+        meetingAction(releases, "Notification preferences and delivery test", () -> openBusiness("/?p=notifications"));
+        addAction("Privacy notice", () -> openBusiness("/?p=privacy"));
+        addAction("Sign out", this::signOut);
+    }
+
+    private void openReleaseNotificationSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName())
+                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, NativeAlerts.releaseNotificationChannel()));
+        } catch (ActivityNotFoundException error) {
+            toast("Open Android Settings and select Azenta notifications.");
+        }
+    }
     private void signOut() {
         Map<String, String> request = fields("logout");
         request.put("token", getSharedPreferences("inbox", 0).getString("token", ""));
