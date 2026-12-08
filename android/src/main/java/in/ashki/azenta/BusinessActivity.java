@@ -18,7 +18,6 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -32,13 +31,13 @@ import java.util.Set;
 public final class BusinessActivity extends Activity {
     private static final int PICK_FILE = 701;
     private static final Set<String> PAGES = new HashSet<>(Arrays.asList(
-            "bills", "bill", "quotes", "quote", "quote_document", "quote_logo",
+            "business", "bills", "bill", "quotes", "quote", "quote_document", "quote_logo", "team",
             "catalog", "catalog_item", "imports", "import_template", "companies", "activity", "privacy",
             "privacy_cases", "privacy_case", "privacy_queue", "notifications", "operations", "platform"));
     private static final Set<String> NATIVE_DESTINATIONS = new HashSet<>(Arrays.asList(
             "chat", "objective", "task_discussion", "meetings", "app_update"));
     private WebView web;
-    private Button print;
+    private View print;
     private ValueCallback<Uri[]> upload;
 
     static boolean supports(String path) {
@@ -84,14 +83,12 @@ public final class BusinessActivity extends Activity {
         title.setCompoundDrawablesRelative(mark, null, null, null);
         title.setCompoundDrawablePadding(dp(6));
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        print = new Button(this);
-        print.setText("Print / save PDF");
-        print.setVisibility(View.GONE);
-        print.setOnClickListener(v -> {
+        print = WorkspaceIcon.toolbarButton(this, "print", "Print or save PDF", () -> {
             PrintManager manager = getSystemService(PrintManager.class);
             manager.print("Azenta quotation", web.createPrintDocumentAdapter("Azenta quotation"), null);
         });
-        bar.addView(print);
+        print.setVisibility(View.GONE);
+        bar.addView(print, new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(bar);
 
         web = new WebView(this);
@@ -109,8 +106,21 @@ public final class BusinessActivity extends Activity {
                     catch (ActivityNotFoundException ignored) { Toast.makeText(BusinessActivity.this, "No app can open this contact.", Toast.LENGTH_SHORT).show(); }
                     return true;
                 }
+                boolean userNavigation = request.isForMainFrame() && request.hasGesture();
+                if (userNavigation && "https".equals(scheme) && "wa.me".equals(target.getHost())
+                        && isStandardHttpsAuthority(target)) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, target)); }
+                    catch (ActivityNotFoundException ignored) {
+                        Toast.makeText(BusinessActivity.this, "Copy the link to share it in another app.", Toast.LENGTH_SHORT).show();
+                    }
+                    return true;
+                }
                 if (!sameOrigin(target) || !"/".equals(target.getPath())) return true;
                 String page = target.getQueryParameter("p");
+                if ("quote_share_android".equals(page)) {
+                    if (userNavigation && cookie != null) shareQuotation(target.getQueryParameter("key"));
+                    return true;
+                }
                 if (page == null || !PAGES.contains(page)) {
                     if (request.isForMainFrame() && request.hasGesture()) {
                         if (page == null) finish();
@@ -180,7 +190,19 @@ public final class BusinessActivity extends Activity {
 
     private static boolean sameOrigin(Uri url) {
         return "https".equals(url.getScheme()) && "azenta.ashki.in".equals(url.getHost())
-                && url.getUserInfo() == null && (url.getPort() == -1 || url.getPort() == 443);
+                && isStandardHttpsAuthority(url);
+    }
+
+    private static boolean isStandardHttpsAuthority(Uri url) {
+        return url.getUserInfo() == null && (url.getPort() == -1 || url.getPort() == 443);
+    }
+
+    private void shareQuotation(String key) {
+        if (key == null || !key.matches("[0-9a-f]{64}")) return;
+        Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, NativeAlerts.ORIGIN + "/?p=quote_share&key=" + key)
+                .putExtra(Intent.EXTRA_SUBJECT, "Azenta quotation");
+        startActivity(Intent.createChooser(share, "Share quotation"));
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {

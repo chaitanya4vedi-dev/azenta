@@ -9,6 +9,7 @@ import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from html import unescape
 from pathlib import Path
 from uuid import uuid4
@@ -39,8 +40,8 @@ class Browser:
         if action in ('register', 'join'):
             fields.setdefault('privacy_version', re.search(r'name="privacy_version" value="([^"]+)"', page)[1])
             fields.setdefault('privacy_ack', '1')
-        for name in ('assignment_revision','commitment_revision','previous_balance','offer_revision','catalog_revision'):
-            version = re.search(r'name="'+name+r'" value="([^"]+)"', page)
+        for name in ('assignment_revision','commitment_revision','previous_balance','offer_revision','catalog_revision','share_revision'):
+            version = re.search(r'name="'+name+r'" value="([^"]*)"', page)
             if version:
                 fields.setdefault(name, version[1])
         assert match, page[-500:]
@@ -96,7 +97,8 @@ for attempt in range(20):
         time.sleep(.25)
 admin.post("/?p=register", "register", expected=422, name="No acknowledgement", workspace="No acknowledgement",
            email="noack" + suffix + "@example.org", password=password, privacy_ack="")
-assert "recovery code" in admin.register("Alpha")
+assert "recovery code" in admin.post("/?p=register", "register", name="Alpha", workspace="Alpha" + suffix,
+                                      email="chaitanya4vedi.dev@gmail.com", password=password)
 assert "recovery code" in outside.register("Beta")
 native = lambda browser: json.loads(browser.request("/?p=native"))
 leader = native(admin)["user"]
@@ -105,6 +107,19 @@ invite = admin.post("/?p=team", "invite", email=email, role="Employee", manager=
 token = re.search(r'token=([a-f0-9]{48})', unescape(invite))[1]
 employee.post("/?p=join", "join", token=token, email=email, name="Member", password=password)
 member = native(employee)["user"]
+assert json.loads(admin.request("/?p=api&view=team"))["user"]["roleLabel"] == "Workspace owner"
+assert not json.loads(admin.request("/?p=api&view=team"))["user"]["platform"]
+employee.post("/", "invite", expected=422, email="invalid" + suffix + "@example.org", role="Admin", manager=leader)
+workspace_admin, team_lead = Browser(), Browser()
+for browser, label, role in ((workspace_admin, "WorkspaceAdmin", "Admin"), (team_lead, "TeamLead", "Team lead")):
+    invited_email = label.lower() + suffix + "@example.org"
+    invite = admin.post("/?p=team", "invite", email=invited_email, role=role, manager=leader)
+    token = re.search(r'token=([a-f0-9]{48})', unescape(invite))[1]
+    browser.post("/?p=join", "join", token=token, email=invited_email, name=label, password=password)
+    assert json.loads(browser.request("/?p=api&view=team"))["user"]["roleLabel"] == role
+workspace_admin.post("/?p=team", "invite", expected=422, email="secondadmin" + suffix + "@example.org", role="Admin", manager=leader)
+workspace_admin.post("/?p=team", "member", expected=422, person=leader, role="Employee", manager=member, enabled=1)
+team_lead.post("/", "invite", expected=422, email="unauthorized" + suffix + "@example.org", role="Employee", manager=leader)
 obj = admin.post("/", "objective", title="Close six renewals", owner=leader,
                  due="2027-03-10", target=6, unit="renewals")
 goal = re.search(r'name="objective" value="(\d+)"', obj)[1]
@@ -227,6 +242,21 @@ outside.post("/", "conference_token", expected=422, meeting=meeting)
 employee.post("/", "conference_token", expected=422, meeting=meeting)
 employee.post("/?p=meetings", "rsvp", meeting=meeting, response="Going")
 assert "Member · Going" in admin.request("/?p=meetings")
+employee.post("/?p=meetings", "meeting_reschedule", expected=422, meeting=meeting, revision=1,
+              title="Renewal review", starts="2027-03-02T10:06", timezone="Asia/Kolkata", duration=30)
+admin.post("/?p=meetings", "meeting_reschedule", meeting=meeting, revision=1,
+           title="Renewal review", starts="2027-03-02T10:06", timezone="Asia/Kolkata", duration=30)
+rescheduled = json.loads(employee.request("/?p=api&view=meetings&id=" + meeting))["items"][0]
+assert rescheduled["starts"] == "2027-03-02 04:36:00" and rescheduled["revision"] == 2 and not rescheduled["canManage"]
+assert "SEQUENCE:1" in employee.request(calendar_path)
+admin.post("/?p=meetings", "minutes", meeting=meeting, minutes_revision=rescheduled['minutesRevision'], minutes="Agree the renewal shortlist.")
+admin.post("/?p=meetings", "minutes", expected=422, meeting=meeting, minutes_revision=rescheduled['minutesRevision'], minutes="Stale notes")
+assert "Agree the renewal shortlist." in employee.request("/?p=meetings")
+admin.post("/?p=meetings", "meeting_cancel", expected=422, meeting=meeting, revision=1)
+admin.post("/?p=meetings", "meeting_cancel", meeting=meeting, revision=2)
+assert json.loads(employee.request("/?p=api&view=meetings&id=" + meeting))["items"][0]["cancelled"]
+employee.request(calendar_path, expected=404)
+employee.post("/", "rsvp", expected=422, meeting=meeting, response="Tentative")
 uploaded = employee.upload(path, goal, "brief.txt", "Version one")
 assert any(row["type"] == "Document" for row in json.loads(employee.request("/?p=business_lookup&scope=all&q=Renewal+brief"))["items"])
 version = re.search(r'p=file&amp;id=(\d+)', uploaded)[1]
@@ -238,7 +268,10 @@ admin.post(path, "review", objective=goal, version=version, review="Changes requ
 revised = employee.upload(path, goal, "revised.txt", "Version two", document)
 assert "Include totals" in revised and "v2" in revised
 assert "Team workload" in admin.request("/")
+assert subprocess.run(["php", "bin/platform-admin.php", str(member)], capture_output=True).returncode != 0
 subprocess.run(["php", "bin/platform-admin.php", str(leader)], check=True)
+assert json.loads(admin.request("/?p=api&view=account"))["user"]["platform"]
+workspace_admin.request("/?p=platform", expected=422)
 org = re.search(r'<h2>Alpha' + suffix + r'</h2>.*?name="org" value="(\d+)"', admin.request("/?p=platform"))[1]
 admin.post("/?p=platform", "license", org=org, plan="Licensed", expires="2020-01-01", seats=15)
 assert "read-only" in employee.request("/")
@@ -289,8 +322,12 @@ assert not json.loads(employee.request("/?p=business_lookup&q=INV-44"))["items"]
 employee.request("/?p=business_lookup&mode=picker&kinds=vendor&q=North", expected=422)
 employee.request(bill_path, expected=422)
 outside.request(bill_path, expected=422)
-admin.post(bill_path, "business_assign", kind="bill", job=bill,
-           **{"assignees[]": member})
+assert "Invoice INV-44" in team_lead.request("/?p=bills&assignment=unassigned")
+assert "Invoice INV-44" not in employee.request("/?p=bills&assignment=unassigned")
+team_lead.post(bill_path, "business_assign", kind="bill", job=bill, **{"assignees[]": member})
+assert not re.search(r'p=bill&amp;id=\d+">Invoice INV-44', team_lead.request("/?p=bills&assignment=unassigned"))
+assert re.search(r'p=bill&amp;id=\d+">Invoice INV-44', team_lead.request("/?p=bills&assignment=" + str(member)))
+assert "My business work" in employee.request("/?p=business")
 employee.post(bill_path, "business_followup", kind="bill", job=bill, method="Phone", outcome="Payment promised",
               promised="2026-12-11T14:30", timezone="Asia/Kolkata", details="Spoke with the finance lead.")
 assert "2026-12-11 14:30 IST" in admin.request(bill_path)
@@ -313,6 +350,13 @@ assert len(re.findall(r'p=bill&amp;id=\d+">Invoice INV-44', admin.request("/?p=b
 subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
 subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
 assert admin.request(bill_path).split('data-refresh-section="history"')[-1].count("Invoice overdue") == 1
+soon_start = (datetime.now(timezone.utc) + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M")
+admin.post("/?p=meetings", "meeting", title="Upcoming reminder fixture", starts=soon_start)
+subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
+subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
+meeting_inbox = json.loads(employee.request("/?p=api&view=inbox&category=meetings"))["items"]
+assert sum(item["kind"] == "Meeting starts soon" and "Upcoming reminder fixture" in item["detail"]
+           for item in meeting_inbox) == 1
 
 xml = b"""<ENVELOPE><LEDGER NAME="Tally XML customer"><GUID>l-400</GUID><PARENT>Sundry Debtors</PARENT>
 <LEDGERMOBILE>+919000000126</LEDGERMOBILE></LEDGER><STOCKITEM NAME="Tally XML item"><GUID>p-400</GUID><PARTNO>SKU-407-Q</PARTNO></STOCKITEM>
@@ -361,6 +405,9 @@ quote_id = re.search(r'name="job" value="(\d+)"', created)[1]
 quote_path = "/?p=quote&id=" + quote_id
 vendor_id = re.search(r'<option value="(\d+)">North Vendor · Vendor', created)[1]
 second_vendor = re.search(r'<option value="(\d+)">South Vendor · Vendor', created)[1]
+vendor_contact = f"/?p=business_lookup&mode=vendor_contact&job={quote_id}&vendor={vendor_id}"
+assert json.loads(employee.request(vendor_contact))["routes"]["Call"] == "tel:+919000000124"
+outside.request(vendor_contact, expected=422)
 for browser, vendor_id_now, cost, specs in (
     (admin, vendor_id, "10000", "32 GB / 1 TB"),
     (employee, vendor_id, "9200", "32 GB / 1 TB"),
@@ -387,6 +434,20 @@ document = employee.request(document_path)
 assert "Orbit Supply" in document and "24,178.20" in document and "Freight included" in document
 assert "North Vendor" not in document and "9,200.00" not in document
 outside.request(document_path, expected=422)
+issued = employee.post(document_path, "quote_share_create", quotation=document_id)
+key = re.search(r'p=quote_share&amp;key=([0-9a-f]{64})', issued)[1]
+recipient_path = "/?p=quote_share&key=" + key
+customer = Browser()
+recipient = customer.request(recipient_path)
+assert "Orbit Supply" in recipient and "24,178.20" in recipient and "Freight included" in recipient
+assert "Draft email" not in recipient and "North Vendor" not in recipient and "Pricing request" not in recipient
+assert "mailto:billing@example.org?subject=" in issued and "https://wa.me/919000000123?text=" in issued
+with customer.http.open(BASE + recipient_path) as response:
+    assert response.headers['X-Robots-Tag'] == 'noindex, nofollow, noarchive'
+    assert response.headers['Referrer-Policy'] == 'no-referrer'
+outside.post("/", "quote_share_revoke", expected=422, quotation=document_id)
+admin.post(document_path, "quote_share_revoke", quotation=document_id)
+customer.request(recipient_path, expected=404)
 print("Passed: accounting preview and XLSX, Tally XML, stable invoice refresh, collection promises, workspace isolation, quotation comparison and totals, and private grievance replies.")
 
 
@@ -425,8 +486,12 @@ new_quote = admin.post("/?p=quotes&company=" + company, "business_create", compa
 new_job = re.search(r'name="job" value="(\d+)"', new_quote)[1]
 new_path = "/?p=quote&id=" + new_job
 assert "Agile Innotech Fixture" in employee.request(new_path)
-new_doc = admin.post(new_path, "business_issue", kind="quote", job=new_job, customer=second_customer,
-                     offer=0, quantity=1, selling_price="1000", tax_rate="18", tax_mode="CGST_SGST", valid_until="2099-01-01")
+quote_fields = dict(kind="quote", job=new_job, customer=second_customer, offer=0, quantity=1,
+                    selling_price="1000", tax_rate="18", tax_mode="CGST_SGST", valid_until="2099-01-01")
+employee.post(new_path, "business_issue", expected=422, **quote_fields)
+team_lead.post(new_path, "business_assign", kind="quote", job=new_job, can_issue=1, **{"assignees[]": member})
+assert json.loads(employee.request(f"/?p=business_lookup&mode=picker&company={company}&kinds=customer,contact&job={new_job}&q=Orbit"))["items"]
+new_doc = employee.post(new_path, "business_issue", **quote_fields)
 new_doc_id = re.search(r'p=quote_document&amp;id=(\d+)', new_doc)[1]
 new_snapshot = employee.request("/?p=quote_document&id=" + new_doc_id)
 assert "Agile Innotech Fixture" in new_snapshot and "29AAACA0000A1Z5" in new_snapshot

@@ -15,6 +15,10 @@ try {
             db()->exec($statement);
         }
         query('INSERT INTO migrations(name,checksum) VALUES(?,?)',[$name,$hash]); echo "Applied $name\n";
+        if ($name==='020.sql') {
+            $active=one('SELECT id FROM users WHERE BINARY email=? AND enabled=1 AND platform=1',[PLATFORM_ADMIN_EMAIL]);
+            echo $active?"Designated platform super admin is active.\n":"Designated platform super admin is pending activation.\n";
+        }
     }
 } finally { query("SELECT RELEASE_LOCK('azenta_schema')"); }
 

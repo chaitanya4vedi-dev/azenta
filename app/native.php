@@ -23,7 +23,7 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         echo json_encode(chatBatch($u,$peer,$after,$before,$before<=0),JSON_THROW_ON_ERROR); exit;
     }
     $members=array_values(array_filter(people($u),fn($person)=>(bool)$person['enabled']));
-    $base=['user'=>['id'=>(int)$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role'],'workspace'=>$u['workspace'],'platform'=>(bool)$u['platform']],'people'=>$members,'csrf'=>$csrf];
+    $base=['user'=>['id'=>(int)$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role'],'roleLabel'=>workspaceRole($u,(int)$u['owner_id']),'workspace'=>$u['workspace'],'platform'=>(bool)$u['platform']],'people'=>$members,'csrf'=>$csrf];
     if ($view==='home') {
         $gs=goals($u);
         $tasks=rows("SELECT t.id,t.objective,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? ORDER BY t.due,t.id LIMIT 100",[$u['org'],$u['id']]);
@@ -59,11 +59,21 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         echo json_encode($base+chatBatch($u,$peer,$after,$before,$after>0)+['peer'=>$peer,'peerName'=>$person['name']??'Workspace','directory'=>$directory,'readOnly'=>$u['expires']<indiaToday()],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='meetings') {
-        $items=rows('SELECT m.id,m.title,m.starts,m.duration_minutes,m.url,m.agenda,m.minutes,u.name AS host_name,a.response,
-            (TIMESTAMPADD(MINUTE,m.duration_minutes,m.starts)<=UTC_TIMESTAMP()) AS past
+        $items=rows('SELECT m.id,m.host,m.title,m.starts,m.duration_minutes,m.url,m.agenda,m.minutes,m.revision,m.cancelled_at,u.name AS host_name,a.response,
+            (m.cancelled_at IS NOT NULL OR TIMESTAMPADD(MINUTE,m.duration_minutes,m.starts)<=UTC_TIMESTAMP()) AS past
             FROM meetings m JOIN users u ON u.id=m.host LEFT JOIN attendance a ON a.meeting=m.id AND a.member_id=?
             WHERE m.org=? ORDER BY (m.id=?) DESC,past,CASE WHEN past=0 THEN m.starts END,m.starts DESC,m.id DESC LIMIT 100',[$u['id'],$u['org'],$id]);
-        echo json_encode($base+['items'=>$items,'focus'=>$id,'readOnly'=>$u['expires']<indiaToday(),'nativeCalling'=>$u['expires']>=indiaToday()&&conferenceConfig()!==null],JSON_THROW_ON_ERROR);exit;
+        $readOnly=$u['expires']<indiaToday();
+        $managed=array_fill_keys(array_column($members,'id'),true);
+        $now=gmdate('Y-m-d H:i:s');
+        foreach ($items as &$item) {
+            $item['cancelled']=$item['cancelled_at']!==null;
+            $item['canEditMinutes']=!$readOnly && !$item['cancelled'] && isset($managed[$item['host']]);
+            $item['canManage']=$item['canEditMinutes'] && $item['starts']>$now;
+            $item['minutesRevision']=hash('sha256',$item['minutes']);
+        }
+        unset($item);
+        echo json_encode($base+['items'=>$items,'focus'=>$id,'readOnly'=>$readOnly,'nativeCalling'=>!$readOnly&&conferenceConfig()!==null],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='team') {echo json_encode($base+['items'=>people($u)],JSON_THROW_ON_ERROR);exit;}
     if ($view==='account') {

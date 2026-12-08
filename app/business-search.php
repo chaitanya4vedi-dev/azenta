@@ -133,12 +133,19 @@ function businessSearchAllWords(array $terms,string $value): bool {
 
 function businessSearchApi(array $u): never {
     $query=businessSearchQuery($_GET['q']??'');
+    if (($_GET['mode']??'')==='vendor_contact') {
+        $job=businessJob($u,(int)($_GET['job']??0),'quote');
+        $vendor=businessCatalogItem((int)$u['org'],(int)($_GET['vendor']??0),['vendor'],(int)$job['company']);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['routes'=>businessContactRoutes($vendor)],JSON_THROW_ON_ERROR);
+        exit;
+    }
     if (($_GET['mode']??'')==='picker') {
         $company=requestedCompany($u,$_GET['company']??0);
         $kinds=explode(',',(string)($_GET['kinds']??''));
         if (!businessLead($u)) {
             $job=businessJob($u,(int)($_GET['job']??0),'quote');
-            allow((int)$job['company']===$company && $kinds===['vendor']);
+            allow((int)$job['company']===$company && ($kinds===['vendor'] || ($kinds===['customer','contact'] && businessCanIssue($u,$job))));
         }
         $items=businessCatalogSearch($u,$company,$kinds,$query,30);
         $items=array_map(fn($item)=>array_diff_key($item,['company'=>true,'external_id'=>true]),$items);

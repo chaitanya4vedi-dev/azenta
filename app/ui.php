@@ -12,6 +12,9 @@ function form(string $op,array $hidden=[],bool $upload=false): void {
     foreach (['action'=>$op,'csrf'=>$_SESSION['csrf']]+$hidden as $k=>$v) echo '<input type="hidden" name="'.h($k).'" value="'.h($v).'">';
 }
 function endform(string $label): void { echo '<button type="submit">'.h($label).'</button></form>'; }
+function copyableValue(string $label,string $value,string $button): void {
+    echo '<div class="copy-value" data-copy-value><label>'.h($label).'<input type="text" readonly value="'.h($value).'"></label><button type="button" hidden>'.h($button).'</button><small role="status"></small></div>';
+}
 function brand(): void { echo '<a class="brand" href="/"><img width="39" height="39" src="/mark.svg" alt="">Azenta</a>'; }
 function intro(string $category,string $title,string $description=''): void { echo '<header class="intro"><small>'.h($category).'</small><h1>'.h($title).'</h1>'.($description?'<p>'.h($description).'</p>':'').'</header>'; }
 function emptyBox(string $text): void { echo '<p class="empty">'.h($text).'</p>'; }
@@ -65,10 +68,10 @@ function navShell(array $u,string $p): void {
     echo '<div class="shell"><aside>';
     brand();
     echo '<p class="workspace">'.h($u['workspace']).'</p>';
-    $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'activity'=>['Activity','◉'],'bills'=>['Outstanding bills','▧'],'quotes'=>['Quotations','▥'],'privacy_cases'=>['Privacy & grievances','◇'],'account'=>['Account & license','◇']];
+    $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'activity'=>['Activity','◉'],'business'=>['Business work','▧'],'bills'=>['Outstanding bills','▧'],'quotes'=>['Quotations','▥'],'privacy_cases'=>['Privacy & grievances','◇'],'account'=>['Account & license','◇']];
     $items=['business_search'=>['Search','⌕']]+$items;
     if ($u['platform']) $items['platform']=['Platform admin','⚙'];
-    $quick=['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','bills'=>'Business','activity'=>'Activity'];
+    $quick=['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','business'=>'Business','activity'=>'Activity'];
     $active=match($p) {
         'objective','task_discussion'=>'objectives',
         'bill'=>'bills',
@@ -77,7 +80,7 @@ function navShell(array $u,string $p): void {
         'notifications'=>'account',
         default=>$p,
     };
-    $mobileActive=in_array($p,['bill','quotes','quote','catalog','catalog_item','imports','companies','business_search'],true)?'bills':$active;
+    $mobileActive=in_array($p,['bills','bill','quotes','quote','catalog','catalog_item','imports','companies','business_search'],true)?'business':$active;
     $links='';
     foreach ($items as $key=>[$label,$symbol]) {
         $links.='<a '.($key===$active?'aria-current="page" ':'').'href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
@@ -85,7 +88,7 @@ function navShell(array $u,string $p): void {
     echo '<nav class="desktop-workspace-nav" aria-label="Workspace navigation">'.$links.'</nav>';
     echo '<details class="mobile-workspace-menu"><summary>Menu</summary><div class="mobile-menu-body"><nav aria-label="Workspace menu">'.$links.'</nav>';
     form('logout'); endform('Sign out');
-    echo '</div></details><div class="identity"><strong>'.h($u['name']).'</strong><small>'.h($u['role']).'</small>';
+    echo '</div></details><div class="identity"><strong>'.h($u['name']).'</strong><small>'.h(workspaceRole($u,(int)$u['owner_id'])).'</small>';
     form('logout'); endform('Sign out');
     echo '</div></aside><nav class="thumbnav" aria-label="Quick navigation">';
     foreach ($quick as $key=>$label) {

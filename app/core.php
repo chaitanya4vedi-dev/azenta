@@ -60,7 +60,19 @@ function choice(string $key,array $allowed): string { $v=field($key); if (!in_ar
 function day(string $key): string { $v=field($key,10); $d=DateTimeImmutable::createFromFormat('!Y-m-d',$v); if (!$d || $d->format('Y-m-d')!==$v || (int)substr($v,0,4)<1000) fail('Enter a valid date.'); return $v; }
 function emailField(): string { $v=strtolower(field('email',254)); if (!filter_var($v,FILTER_VALIDATE_EMAIL)) fail('Enter a valid email address.'); return $v; }
 function passwordField(): string { $v=$_POST['password']??''; if (!is_string($v)||strlen($v)<12||strlen($v)>72) fail('Use a password of 12–72 bytes.'); return password_hash($v,PASSWORD_DEFAULT); }
-function me(): ?array { return empty($_SESSION['uid']) ? null : one('SELECT u.*,o.name AS workspace,o.plan,o.expires,o.seats FROM users u JOIN organizations o ON o.id=u.org WHERE u.id=? AND u.enabled=1 AND u.pass=?',[$_SESSION['uid'],$_SESSION['version']??'']); }
+const PLATFORM_ADMIN_EMAIL='chaitanya4vedi.dev@gmail.com';
+function isPlatformAdmin(array $account): bool {
+    return (bool)$account['platform'] && $account['email']===PLATFORM_ADMIN_EMAIL;
+}
+function me(): ?array {
+    if (empty($_SESSION['uid'])) return null;
+    $account=one('SELECT u.*,o.name AS workspace,o.plan,o.expires,o.seats,o.owner_id FROM users u JOIN organizations o ON o.id=u.org WHERE u.id=? AND u.enabled=1 AND u.pass=?',[$_SESSION['uid'],$_SESSION['version']??'']);
+    if ($account) $account['platform']=isPlatformAdmin($account);
+    return $account;
+}
+function workspaceRole(array $account,?int $owner): string {
+    return (int)$account['id']===$owner?'Workspace owner':$account['role'];
+}
 function signedIn(int $id): void { session_regenerate_id(true); $_SESSION=['uid'=>$id,'version'=>one('SELECT pass FROM users WHERE id=?',[$id])['pass'],'csrf'=>bin2hex(random_bytes(32))]; }
 function jump(string $page='home',int $id=0): never { header('Location: /?p='.rawurlencode($page).($id?'&id='.$id:''),true,303); exit; }
 function notice(string $text): void { $_SESSION['notice']=$text; }
@@ -70,6 +82,11 @@ const ROLES=['Employee','Team lead','Manager','Senior manager','General manager'
 const STATES=['Planned','In progress','Blocked','Done'];
 function people(array $u): array {
     $all=rows('SELECT id,name,role,manager,email,enabled,platform FROM users WHERE org=? ORDER BY name',[$u['org']]);
+    foreach ($all as &$person) {
+        $person['platform']=isPlatformAdmin($person);
+        $person['roleLabel']=workspaceRole($person,(int)$u['owner_id']);
+    }
+    unset($person);
     if ($u['role']==='Admin') return $all;
     $ids=[(int)$u['id']=>true];
     do { $size=count($ids); foreach ($all as $p) if (isset($ids[(int)$p['manager']])) $ids[(int)$p['id']]=true; } while(count($ids)>$size);

@@ -23,12 +23,102 @@ function workload(array $u,array $goals): void {
         echo '</tbody></table></div></section>';
     }
 }
+function meetingDestination(int $id): string {
+    return '/?p=meetings&id='.$id.'#meeting-'.$id;
+}
+
+function remindUpcomingMeetings(): void {
+    $window='m.cancelled_at IS NULL AND m.starts>UTC_TIMESTAMP() AND m.starts<=UTC_TIMESTAMP()+INTERVAL 15 MINUTE AND NOT (m.reminded_for<=>m.starts)';
+    $meetings=rows("SELECT m.id FROM meetings m JOIN organizations o ON o.id=m.org WHERE $window AND o.expires>=? ORDER BY m.starts LIMIT 100",[indiaToday()]);
+    foreach ($meetings as $candidate) txn(function() use($candidate,$window) {
+        $meeting=one("SELECT m.id,m.org,m.title,m.starts FROM meetings m WHERE m.id=? AND $window FOR UPDATE",[$candidate['id']]);
+        if (!$meeting) return;
+        $recipients=rows("SELECT u.id FROM users u LEFT JOIN attendance a ON a.member_id=u.id AND a.meeting=?
+            WHERE u.org=? AND u.enabled=1 AND (a.response IS NULL OR a.response<>'Declined')",[$meeting['id'],$meeting['org']]);
+        addAlerts(array_column($recipients,'id'),'meetings','Meeting starts soon',meetingDestination((int)$meeting['id']),
+            $meeting['title'].' · '.indiaTime($meeting['starts']).' IST');
+        query('UPDATE meetings SET reminded_for=starts WHERE id=?',[$meeting['id']]);
+    });
+}
+
+function changeMeeting(array $u,string $op): never {
+    $create=$op==='meeting';
+    $cancel=$op==='meeting_cancel';
+    $values=[];
+    if (!$cancel) {
+        $url=field('url',500,true);
+        if ($url!=='' && (!filter_var($url,FILTER_VALIDATE_URL) || parse_url($url,PHP_URL_SCHEME)!=='https')) fail('Use an HTTPS meeting link.');
+        $timezone=isset($_POST['timezone'])?choice('timezone',['Asia/Kolkata','UTC']):'UTC';
+        $starts=localInputTime(field('starts',16),$timezone);
+        if ($starts<=gmdate('Y-m-d H:i:s')) fail('Choose a future meeting start time.');
+        $duration=isset($_POST['duration'])?number('duration',5):60;
+        if ($duration>480) fail('Meeting duration must be between 5 and 480 minutes.');
+        $values=[field('title'),$starts,$duration,$url,field('agenda',4000,true)];
+    }
+    if ($create) {
+        query("INSERT INTO meetings(org,title,starts,duration_minutes,url,agenda,minutes,host) VALUES(?,?,?,?,?,?,'',?)",
+            [$u['org'],...$values,$u['id']]);
+        $id=(int)db()->lastInsertId();
+        $message='Meeting scheduled.';
+    } else {
+        $id=number('meeting');
+        $revision=number('revision');
+        txn(function() use($u,$id,$revision,$cancel,$values) {
+            $meeting=one('SELECT host,title,starts,duration_minutes,url,agenda,revision,cancelled_at FROM meetings WHERE id=? AND org=? FOR UPDATE',[$id,$u['org']]);
+            allow($meeting && manages($u,(int)$meeting['host']));
+            if ($meeting['cancelled_at']!==null) fail('This meeting has already been cancelled.');
+            if ($meeting['starts']<=gmdate('Y-m-d H:i:s')) fail('Only meetings that have yet to start can be changed.');
+            if ((int)$meeting['revision']!==$revision) fail('This meeting changed. Reload it before saving.');
+            if ($cancel) {
+                query('UPDATE meetings SET cancelled_at=UTC_TIMESTAMP(),revision=revision+1 WHERE id=?',[$id]);
+                $kind='Meeting cancelled';
+                $detail=$meeting['title'];
+            } else {
+                [$title,$starts,$duration,$url,$agenda]=$values;
+                if ($values===[$meeting['title'],$meeting['starts'],(int)$meeting['duration_minutes'],$meeting['url'],$meeting['agenda']]) return;
+                query('UPDATE meetings SET title=?,starts=?,duration_minutes=?,url=?,agenda=?,revision=revision+1 WHERE id=?',[...$values,$id]);
+                $kind=$meeting['starts']===$starts && (int)$meeting['duration_minutes']===$duration?'Meeting updated':'Meeting rescheduled';
+                $detail=$title.' · '.indiaTime($starts).' IST';
+            }
+            $members=rows('SELECT id FROM users WHERE org=? AND enabled=1 AND id<>?',[$u['org'],$u['id']]);
+            addAlerts(array_column($members,'id'),'meetings',$kind,meetingDestination($id),$detail);
+        });
+        $message=$cancel?'Meeting cancelled.':'Meeting saved.';
+    }
+    register_shutdown_function('dispatchAfterResponse',(int)$u['org']);
+    if (($_SERVER['HTTP_ACCEPT']??'')==='application/json') {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['id'=>$id,'message'=>$message],JSON_THROW_ON_ERROR); exit;
+    }
+    notice($message);
+    header('Location: '.meetingDestination($id),true,303); exit;
+}
+
 function rsvp(array $u): never {
-    $id=number('meeting'); allow((bool)one('SELECT id FROM meetings WHERE id=? AND org=?',[$id,$u['org']]));
+    $id=number('meeting');
     $response=choice('response',['Going','Tentative','Declined']);
-    query('INSERT INTO attendance(meeting,member_id,response) VALUES(?,?,?) ON DUPLICATE KEY UPDATE response=VALUES(response)',[$id,$u['id'],$response]);
+    txn(function() use($u,$id,$response) {
+        $meeting=one('SELECT id,cancelled_at FROM meetings WHERE id=? AND org=? FOR UPDATE',[$id,$u['org']]);
+        allow((bool)$meeting);
+        if ($meeting['cancelled_at']!==null) fail('This meeting has been cancelled.');
+        query('INSERT INTO attendance(meeting,member_id,response) VALUES(?,?,?) ON DUPLICATE KEY UPDATE response=VALUES(response)',[$id,$u['id'],$response]);
+    });
     notice('Meeting response saved.');
-    header('Location: /?p=meetings&id='.$id.'#meeting-'.$id,true,303); exit;
+    header('Location: '.meetingDestination($id),true,303); exit;
+}
+
+function saveMeetingMinutes(array $u): never {
+    $id=number('meeting');
+    $minutes=field('minutes',8000,true);
+    $revision=field('minutes_revision',64,true);
+    txn(function() use($u,$id,$minutes,$revision) {
+        $meeting=one('SELECT host,cancelled_at,minutes FROM meetings WHERE org=? AND id=? FOR UPDATE',[$u['org'],$id]);
+        allow($meeting && $meeting['cancelled_at']===null && manages($u,(int)$meeting['host']));
+        if ($revision!=='' && !hash_equals(hash('sha256',$meeting['minutes']),$revision)) fail('The minutes changed. Reload the meeting before saving.');
+        query('UPDATE meetings SET minutes=? WHERE id=?',[$minutes,$id]);
+    });
+    notice('Meeting minutes saved.');
+    header('Location: '.meetingDestination($id),true,303); exit;
 }
 function attendees(array $u,int $id,bool $canRespond=true): void {
     $people=rows('SELECT a.member_id,a.response,u.name FROM attendance a JOIN users u ON u.id=a.member_id WHERE meeting=? AND u.org=? ORDER BY u.name',[$id,$u['org']]);
@@ -44,7 +134,7 @@ function attendees(array $u,int $id,bool $canRespond=true): void {
 }
 
 function meetingCalendar(array $u,int $id): never {
-    $meeting=one('SELECT title,starts,duration_minutes,agenda,url FROM meetings WHERE id=? AND org=?',[$id,$u['org']]);
+    $meeting=one('SELECT title,starts,duration_minutes,agenda,url,revision FROM meetings WHERE id=? AND org=? AND cancelled_at IS NULL',[$id,$u['org']]);
     if (!$meeting) { http_response_code(404); exit; }
     $start=new DateTimeImmutable($meeting['starts'],new DateTimeZone('UTC'));
     $stamp='Ymd\THis\Z';
@@ -53,6 +143,7 @@ function meetingCalendar(array $u,int $id): never {
     $lines=[
         'BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Azenta//Workspace meetings//EN','BEGIN:VEVENT',
         'UID:meeting-'.$id.'@azenta.ashki.in','DTSTAMP:'.gmdate($stamp),'DTSTART:'.$start->format($stamp),
+        'SEQUENCE:'.((int)$meeting['revision']-1),
         'DTEND:'.$start->modify('+'.(int)$meeting['duration_minutes'].' minutes')->format($stamp),
         'SUMMARY:'.$escape($meeting['title']),
         'DESCRIPTION:'.$escape(trim($meeting['agenda']."\n".$meeting['url'])),

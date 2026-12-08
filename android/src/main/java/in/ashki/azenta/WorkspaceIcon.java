@@ -86,6 +86,12 @@ final class WorkspaceIcon extends View {
                 line(canvas, 16, 3, 16, 8);
                 line(canvas, 4, 10, 20, 10);
             }
+            case "print" -> {
+                line(canvas, 7, 8, 7, 3, 17, 3, 17, 8);
+                line(canvas, 7, 17, 3, 17, 3, 8, 21, 8, 21, 17, 17, 17);
+                canvas.drawRect(7, 13, 17, 21, paint);
+                line(canvas, 17, 10.5f, 18, 10.5f);
+            }
         }
         canvas.restore();
     }

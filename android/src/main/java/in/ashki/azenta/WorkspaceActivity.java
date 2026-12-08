@@ -162,7 +162,9 @@ public final class WorkspaceActivity extends Activity {
         toolbarInbox.addView(inboxBadge, badge);
         toolbarInbox.setVisibility(View.GONE);
         toolbar.addView(toolbarInbox, lp(48, 48));
-        toolbar.addView(WorkspaceIcon.toolbarButton(this, "menu", "Workspace menu", this::openMore), lp(48, 48));
+        LinearLayout.LayoutParams menuParams = lp(48, 48);
+        menuParams.setMarginStart(dp(3));
+        toolbar.addView(WorkspaceIcon.toolbarButton(this, "menu", "Workspace menu", this::openMore), menuParams);
         navigationProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         navigationProgress.setIndeterminate(true);
         navigationProgress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xffc8f65f));
@@ -337,6 +339,8 @@ public final class WorkspaceActivity extends Activity {
         content.addView(sheet);
         if (currentData != null && currentData.has("user")) {
             menuSection(sheet, "Business");
+            boolean employee = "Employee".equals(user().optString("role"));
+            menuRow(sheet, menu, employee ? "My business work" : "Business work queue", null, "tasks", () -> openBusiness("/?p=business"));
             menuRow(sheet, menu, "Search workspace", "Products, companies and assigned work", "search", this::openWorkspaceSearch);
             menuRow(sheet, menu, "Outstanding bills", "Collections and payment promises", "inbox", () -> openBusiness("/?p=bills"));
             menuRow(sheet, menu, "Quotations", "Pricing requests and supplier offers", "tasks", () -> openBusiness("/?p=quotes"));
@@ -353,6 +357,7 @@ public final class WorkspaceActivity extends Activity {
             menuRow(sheet, menu, "Account & license", null, "next", () -> open("account"));
             menuRow(sheet, menu, "Privacy & grievances", null, "next", () -> openBusiness("/?p=privacy_cases"));
             if (user().optBoolean("platform")) {
+                menuRow(sheet, menu, "Platform admin", "Workspace licenses", "next", () -> openBusiness("/?p=platform"));
                 menuRow(sheet, menu, "Platform operations", null, "next", () -> openBusiness("/?p=operations"));
                 menuRow(sheet, menu, "Grievance case queue", null, "inbox", () -> openBusiness("/?p=privacy_queue"));
             }
@@ -1528,7 +1533,7 @@ public final class WorkspaceActivity extends Activity {
 
     private final Runnable pollChatTask = () -> fetchChatPage(false);
     private void meetings(JSONObject data) {
-        title("Team calendar", "Meetings", "Plan your agenda, respond to invitations and join calls. Times shown in IST.");
+        title("Team calendar", "Meetings", "Times shown in India Standard Time.");
         if (!data.optBoolean("readOnly")) addAction("Schedule meeting", this::createMeeting);
         List<JSONObject> items = new ArrayList<>();
         JSONArray entries = data.optJSONArray("items");
@@ -1545,17 +1550,17 @@ public final class WorkspaceActivity extends Activity {
         body.addView(filters, filterLayout);
         LinearLayout results = col();
         body.addView(results, lp(-1, -2));
-        String[] tabs = {"Upcoming", "Past"};
+        String[] tabs = {"Upcoming", "History"};
         Runnable draw = () -> {
             results.removeAllViews();
             for (JSONObject meeting : items) {
                 if (pastMeeting(meeting) == showPastMeetings) meetingCard(results, data, meeting);
             }
-            if (results.getChildCount() == 0) empty(inlineCard(results), showPastMeetings ? "No past meetings." : "No upcoming meetings.");
+            if (results.getChildCount() == 0) empty(inlineCard(results), showPastMeetings ? "No meetings in your history." : "No upcoming meetings.");
         };
-        drawFilters(filters, tabs, showPastMeetings ? "Past" : "Upcoming", new Consumer<String>() {
+        drawFilters(filters, tabs, showPastMeetings ? "History" : "Upcoming", new Consumer<String>() {
             @Override public void accept(String tab) {
-                showPastMeetings = "Past".equals(tab);
+                showPastMeetings = "History".equals(tab);
                 drawFilters(filters, tabs, tab, this);
                 draw.run();
             }
@@ -1564,6 +1569,7 @@ public final class WorkspaceActivity extends Activity {
     }
 
     private boolean pastMeeting(JSONObject meeting) {
+        if (meeting.optBoolean("cancelled")) return true;
         if (meeting.has("past")) return meeting.optInt("past") != 0 || meeting.optBoolean("past");
         try {
             return !LocalDateTime.parse(meeting.optString("starts").replace(' ', 'T'))
@@ -1579,13 +1585,14 @@ public final class WorkspaceActivity extends Activity {
         ViewCompat.setAccessibilityHeading(heading, true);
         panel.addView(heading);
         boolean past = pastMeeting(meeting);
+        boolean cancelled = meeting.optBoolean("cancelled");
         String starts = displayIndiaTime(meeting.optString("starts"));
         panel.addView(txt(starts + " · " + meeting.optInt("duration_minutes", 60) + " min", 14, GREEN, true));
         panel.addView(txt("Hosted by " + meeting.optString("host_name"), 13, MUTED, false));
-        String response = meeting.optString("response", "");
-        if (!response.trim().isEmpty()) {
-            TextView badge = txt(response, 12, FOREST, true);
-            badge.setBackground(bg(PALE, 12));
+        String response = meeting.isNull("response") ? "" : meeting.optString("response", "");
+        if (cancelled || !response.trim().isEmpty()) {
+            TextView badge = txt(cancelled ? "Cancelled" : response, 12, cancelled ? 0xff8a3329 : FOREST, true);
+            badge.setBackground(bg(cancelled ? 0xfffaebe7 : PALE, 12));
             badge.setPadding(dp(9), dp(3), dp(9), dp(3));
             LinearLayout.LayoutParams layout = lp(-2, -2);
             layout.topMargin = dp(8);
@@ -1609,7 +1616,14 @@ public final class WorkspaceActivity extends Activity {
         if (!past && !data.optBoolean("readOnly")) {
             addActionGroup(panel, secondaryAction(response.trim().isEmpty() ? "Respond" : "Change RSVP",
                     () -> chooseRsvp(meeting)), calendar);
-        } else addActionGroup(panel, calendar);
+        } else if (!cancelled) addActionGroup(panel, calendar);
+        if (meeting.optBoolean("canManage")) {
+            addActionGroup(panel, secondaryAction("Edit schedule", () -> editMeeting(meeting)),
+                    secondaryAction("Cancel meeting", () -> confirmMeetingCancellation(meeting)));
+        }
+        if (meeting.optBoolean("canEditMinutes")) {
+            addActionGroup(panel, secondaryAction("Edit minutes", () -> editMeetingMinutes(meeting)));
+        }
         if (meeting.optInt("id") == data.optInt("focus")) {
             panel.setBackground(outline(PALE));
             panel.post(() -> {
@@ -1618,6 +1632,68 @@ public final class WorkspaceActivity extends Activity {
                 }
             });
         }
+    }
+
+    private void editMeetingMinutes(JSONObject meeting) {
+        LinearLayout panel = col();
+        panel.setPadding(dp(18), dp(12), dp(18), dp(16));
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(panel).create();
+        dialogHeading(panel, "Meeting minutes", dialog);
+        ScrollView scroll = boundedScroll(.45f);
+        LinearLayout form = col();
+        EditText notes = meetingField(form, "Notes and decisions", "Add meeting minutes",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE, 8000);
+        notes.setText(meeting.optString("minutes"));
+        notes.setMinLines(4);
+        scroll.addView(form);
+        panel.addView(scroll, lp(-1, -2));
+        Button save = action("Save minutes", () -> {});
+        addActionGroup(panel, secondaryAction("Cancel", dialog::dismiss), save);
+        save.setOnClickListener(view -> {
+            save.setEnabled(false);
+            Map<String,String> request = fields("minutes");
+            request.put("meeting", meeting.optString("id"));
+            request.put("minutes_revision", meeting.optString("minutesRevision"));
+            request.put("minutes", notes.getText().toString());
+            post(request, () -> {
+                dialog.dismiss();
+                toast("Meeting minutes saved.");
+                meetingFocusId = meeting.optInt("id");
+                if ("meetings".equals(currentView)) fetch("meetings", false);
+            }, message -> {
+                save.setEnabled(true);
+                toast(message);
+            });
+        });
+        showWorkspaceDialog(dialog, Gravity.BOTTOM);
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+    }
+
+    private void confirmMeetingCancellation(JSONObject meeting) {
+        LinearLayout panel = col();
+        panel.setPadding(dp(18), dp(12), dp(18), dp(16));
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(panel).create();
+        dialogHeading(panel, "Cancel meeting", dialog);
+        panel.addView(txt("Cancel “" + meeting.optString("title") + "” for the entire workspace?", 15, INK, false));
+        Button confirm = action("Confirm cancellation", () -> {});
+        addActionGroup(panel, secondaryAction("Keep meeting", dialog::dismiss), confirm);
+        confirm.setOnClickListener(view -> {
+            confirm.setEnabled(false);
+            Map<String,String> request = fields("meeting_cancel");
+            request.put("meeting", meeting.optString("id"));
+            request.put("revision", meeting.optString("revision"));
+            post(request, () -> {
+                dialog.dismiss();
+                toast("Meeting cancelled.");
+                meetingFocusId = meeting.optInt("id");
+                if ("meetings".equals(currentView)) fetch("meetings", false);
+            }, message -> {
+                confirm.setEnabled(true);
+                toast(message);
+            });
+        });
+        showWorkspaceDialog(dialog, Gravity.BOTTOM);
     }
 
     private void meetingText(LinearLayout panel, String label, String value) {
@@ -1660,19 +1736,40 @@ public final class WorkspaceActivity extends Activity {
     }
 
     private void createMeeting() {
+        editMeeting(null);
+    }
+
+    private void editMeeting(JSONObject meeting) {
+        boolean editing = meeting != null;
         LocalDateTime suggested = LocalDateTime.now(INDIA_TIME).plusHours(1).withMinute(0).withSecond(0).withNano(0);
+        if (editing) {
+            try {
+                suggested = LocalDateTime.parse(meeting.optString("starts").replace(' ', 'T'))
+                        .atOffset(ZoneOffset.UTC).atZoneSameInstant(INDIA_TIME).toLocalDateTime();
+            } catch (DateTimeException invalid) {
+                toast("This meeting's start time is unavailable.");
+                return;
+            }
+        }
         LocalDate[] date = {suggested.toLocalDate()};
         LocalTime[] time = {suggested.toLocalTime()};
-        List<Integer> durations = Arrays.asList(15, 30, 45, 60, 90, 120);
-        List<String> durationLabels = Arrays.asList("15 minutes", "30 minutes", "45 minutes", "1 hour", "1 hour 30 minutes", "2 hours");
-        int[] duration = {3};
+        List<Integer> durations = new ArrayList<>(Arrays.asList(15, 30, 45, 60, 90, 120));
+        int initialDuration = editing ? meeting.optInt("duration_minutes", 60) : 60;
+        if (!durations.contains(initialDuration)) {
+            durations.add(initialDuration);
+            Collections.sort(durations);
+        }
+        List<String> durationLabels = new ArrayList<>();
+        for (int value : durations) durationLabels.add(value + " minutes");
+        int[] duration = {durations.indexOf(initialDuration)};
         DateTimeFormatter dateLabel = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM);
-        DateTimeFormatter timeLabel = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT);
+        boolean clock24 = android.text.format.DateFormat.is24HourFormat(this);
+        DateTimeFormatter timeLabel = DateTimeFormatter.ofPattern(clock24 ? "HH:mm" : "h:mm a", Locale.ENGLISH);
         LinearLayout panel = col();
         panel.setPadding(dp(18), dp(14), dp(18), dp(14));
         panel.setFocusableInTouchMode(true);
         AlertDialog dialog = new AlertDialog.Builder(this).setView(panel).create();
-        dialogHeading(panel, "Schedule meeting", dialog);
+        dialogHeading(panel, editing ? "Reschedule meeting" : "Schedule meeting", dialog);
 
         LinearLayout form = col();
         ScrollView fieldsView = boundedScroll(.63f);
@@ -1680,41 +1777,78 @@ public final class WorkspaceActivity extends Activity {
         panel.addView(fieldsView, lp(-1, -2));
         EditText name = meetingField(form, "Meeting title", "e.g. Weekly planning",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, 180);
+        if (editing) name.setText(meeting.optString("title"));
         formCaption(form, "Start date and time (IST)");
+        TextView starts = txt("", 14, INK, false);
+        TextView ends = txt("", 14, INK, false);
+        Runnable updateWindow = () -> {
+            LocalDateTime start = LocalDateTime.of(date[0], time[0]);
+            LocalDateTime end = start.plusMinutes(durations.get(duration[0]));
+            starts.setText("Starts · " + date[0].format(dateLabel) + ", " + time[0].format(timeLabel));
+            String endDate = end.toLocalDate().equals(date[0]) ? "" : end.toLocalDate().format(dateLabel) + ", ";
+            ends.setText("Ends · " + endDate + end.format(timeLabel));
+        };
         Button pickDate = secondaryAction(date[0].format(dateLabel), () -> {});
         pickDate.setContentDescription("Meeting date, " + pickDate.getText());
         pickDate.setOnClickListener(view -> {
+            hideKeyboard(name);
             DatePickerDialog picker = new DatePickerDialog(this, (ignored, year, month, day) -> {
                 date[0] = LocalDate.of(year, month + 1, day);
                 pickDate.setText(date[0].format(dateLabel));
                 pickDate.setContentDescription("Meeting date, " + pickDate.getText());
+                updateWindow.run();
             }, date[0].getYear(), date[0].getMonthValue() - 1, date[0].getDayOfMonth());
             picker.getDatePicker().setMinDate(LocalDate.now(INDIA_TIME).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli());
+            picker.setButton(DialogInterface.BUTTON_POSITIVE, "Set date", picker);
+            picker.setButton(DialogInterface.BUTTON_NEGATIVE, "Cancel", (DialogInterface.OnClickListener) null);
             picker.show();
+            picker.getButton(DialogInterface.BUTTON_POSITIVE).setTextColor(GREEN);
+            picker.getButton(DialogInterface.BUTTON_NEGATIVE).setTextColor(FOREST);
         });
         Button pickTime = secondaryAction(time[0].format(timeLabel), () -> {});
         pickTime.setContentDescription("Meeting time, " + pickTime.getText());
-        pickTime.setOnClickListener(view -> new TimePickerDialog(this, (ignored, hour, minute) -> {
-            time[0] = LocalTime.of(hour, minute);
-            pickTime.setText(time[0].format(timeLabel));
-            pickTime.setContentDescription("Meeting time, " + pickTime.getText());
-        }, time[0].getHour(), time[0].getMinute(), android.text.format.DateFormat.is24HourFormat(this)).show());
+        pickTime.setOnClickListener(view -> {
+            hideKeyboard(name);
+            editMeetingTime(time[0], clock24, value -> {
+                time[0] = value;
+                pickTime.setText(time[0].format(timeLabel));
+                pickTime.setContentDescription("Meeting time, " + pickTime.getText());
+                updateWindow.run();
+            });
+        });
         addActionGroup(form, pickDate, pickTime);
         TextView[] selectedDuration = new TextView[1];
         selectedDuration[0] = selector(form, "Duration", durationLabels.get(duration[0]), "calendar",
                 () -> showChoices("Meeting duration", durationLabels, null, duration[0], index -> {
                     duration[0] = index;
                     selectedDuration[0].setText(durationLabels.get(index));
+                    updateWindow.run();
                 }));
+        LinearLayout review = col();
+        review.setBackground(outline(PALE));
+        review.setPadding(dp(12), dp(9), dp(12), dp(9));
+        review.addView(txt("Meeting window · IST", 13, FOREST, true));
+        review.addView(starts);
+        review.addView(ends);
+        review.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams reviewLayout = lp(-1, -2);
+        reviewLayout.bottomMargin = dp(8);
+        form.addView(review, reviewLayout);
+        updateWindow.run();
         EditText agenda = meetingField(form, "Agenda (optional)", "What should the team prepare?",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE, 4000);
         EditText url = meetingField(form, "External link (optional)", "https://",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, 500);
+        if (editing) {
+            agenda.setText(meeting.optString("agenda"));
+            url.setText(meeting.optString("url"));
+        }
         TextView error = txt("", 13, 0xff963b3d, true);
         error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         panel.addView(error);
         error.setVisibility(View.GONE);
-        Button schedule = action("Schedule meeting", () -> {});
+        String submitLabel = editing ? "Save schedule" : "Schedule meeting";
+        Button schedule = action(submitLabel, () -> {});
         LinearLayout.LayoutParams submit = lp(-1, -2);
         submit.topMargin = dp(10);
         panel.addView(schedule, submit);
@@ -1737,7 +1871,11 @@ public final class WorkspaceActivity extends Activity {
                 url.requestFocus();
                 return;
             }
-            Map<String, String> request = fields("meeting");
+            Map<String, String> request = fields(editing ? "meeting_reschedule" : "meeting");
+            if (editing) {
+                request.put("meeting", meeting.optString("id"));
+                request.put("revision", meeting.optString("revision", "0"));
+            }
             request.put("title", title);
             request.put("timezone", INDIA_TIME.getId());
             request.put("starts", start.format(DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm", Locale.ROOT)));
@@ -1745,14 +1883,20 @@ public final class WorkspaceActivity extends Activity {
             request.put("agenda", agenda.getText().toString());
             request.put("url", link);
             schedule.setEnabled(false);
+            schedule.setText(editing ? "Saving…" : "Scheduling…");
             error.setVisibility(View.GONE);
+            hideKeyboard(name);
             post(request, () -> {
                 dialog.dismiss();
                 showPastMeetings = false;
-                toast("Meeting scheduled.");
-                if (currentView.equals("meetings")) fetch("meetings", false);
+                toast(editing ? "Meeting rescheduled." : "Meeting scheduled.");
+                if (currentView.equals("meetings")) {
+                    if (editing) meetingFocusId = meeting.optInt("id");
+                    fetch("meetings", false);
+                }
             }, message -> {
                 schedule.setEnabled(true);
+                schedule.setText(submitLabel);
                 error.setText(message);
                 error.setVisibility(View.VISIBLE);
             });
@@ -1760,6 +1904,82 @@ public final class WorkspaceActivity extends Activity {
         showWorkspaceDialog(dialog, Gravity.BOTTOM);
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         panel.requestFocus();
+    }
+
+    private void editMeetingTime(LocalTime current, boolean clock24, Consumer<LocalTime> confirmed) {
+        LinearLayout panel = col();
+        panel.setPadding(dp(18), dp(14), dp(18), dp(14));
+        panel.setFocusableInTouchMode(true);
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(panel).create();
+        dialogHeading(panel, "Meeting start time", dialog);
+        LinearLayout form = col();
+        ScrollView fields = boundedScroll(.48f);
+        fields.addView(form);
+        panel.addView(fields, lp(-1, -2));
+        form.addView(txt(clock24 ? "India Standard Time · 24-hour clock" : "India Standard Time (IST)", 13, MUTED, false));
+        LinearLayout clockFields = row();
+        clockFields.setGravity(Gravity.TOP);
+        form.addView(clockFields);
+        LinearLayout hourPanel = col(), minutePanel = col();
+        clockFields.addView(hourPanel, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams minuteLayout = new LinearLayout.LayoutParams(0, -2, 1);
+        minuteLayout.setMarginStart(dp(10));
+        clockFields.addView(minutePanel, minuteLayout);
+        int displayHour = clock24 ? current.getHour() : (current.getHour() + 11) % 12 + 1;
+        EditText hour = meetingField(hourPanel, clock24 ? "Hour (00–23)" : "Hour (1–12)", "HH", InputType.TYPE_CLASS_NUMBER, 2);
+        EditText minute = meetingField(minutePanel, "Minute (00–59)", "MM", InputType.TYPE_CLASS_NUMBER, 2);
+        hour.setText(String.format(Locale.ROOT, "%02d", displayHour));
+        minute.setText(String.format(Locale.ROOT, "%02d", current.getMinute()));
+        hour.setSelectAllOnFocus(true);
+        minute.setSelectAllOnFocus(true);
+        hour.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        hour.setNextFocusForwardId(minute.getId());
+        minute.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        boolean[] afternoon = {current.getHour() >= 12};
+        if (!clock24) {
+            Button am = secondaryAction("AM", () -> {});
+            Button pm = secondaryAction("PM", () -> {});
+            Runnable selectPeriod = () -> {
+                styleFilter(am, !afternoon[0]);
+                styleFilter(pm, afternoon[0]);
+            };
+            am.setOnClickListener(view -> { afternoon[0] = false; selectPeriod.run(); });
+            pm.setOnClickListener(view -> { afternoon[0] = true; selectPeriod.run(); });
+            addActionGroup(form, am, pm);
+            selectPeriod.run();
+        }
+        Button setTime = action("Set time", () -> {
+            int hourValue = meetingTimePart(hour, clock24 ? 0 : 1, clock24 ? 23 : 12);
+            if (hourValue < 0) return;
+            int minuteValue = meetingTimePart(minute, 0, 59);
+            if (minuteValue < 0) return;
+            int exactHour = clock24 ? hourValue : hourValue % 12 + (afternoon[0] ? 12 : 0);
+            hideKeyboard(hour);
+            confirmed.accept(LocalTime.of(exactHour, minuteValue));
+            dialog.dismiss();
+        });
+        addActionGroup(panel, secondaryAction("Cancel", dialog::dismiss), setTime);
+        minute.setOnEditorActionListener((view, actionId, event) -> {
+            if (actionId != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
+            setTime.performClick();
+            return true;
+        });
+        showWorkspaceDialog(dialog, Gravity.BOTTOM);
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        panel.requestFocus();
+    }
+
+    private int meetingTimePart(EditText field, int first, int last) {
+        try {
+            int value = Integer.parseInt(field.getText().toString());
+            if (value >= first && value <= last) return value;
+        } catch (NumberFormatException ignored) {
+            // An empty input is invalid and never replaces the confirmed time.
+        }
+        field.requestFocus();
+        field.setError("Enter a number from " + first + " to " + last + ".");
+        return -1;
     }
 
     private EditText meetingField(LinearLayout form, String label, String hint, int type, int length) {
@@ -1816,7 +2036,22 @@ public final class WorkspaceActivity extends Activity {
             toast("Meeting time could not be added to the calendar.");
         }
     }
-    private void team(JSONObject d){title("Workspace","People","Your visible reporting line and workspace roles.");JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"No teammates are visible yet.");return;}for(int i=0;i<items.length();i++){JSONObject p=items.optJSONObject(i);LinearLayout c=card();c.addView(txt(p.optString("name"),16,INK,true));c.addView(txt(p.optString("role")+" · "+p.optString("email"),12,MUTED,false));}}
+    private void team(JSONObject data) {
+        JSONObject identity = data.optJSONObject("user");
+        title("Workspace", "People", identity.optString("roleLabel", identity.optString("role")));
+        if ("Admin".equals(identity.optString("role"))) {
+            addAction("Manage people and roles", () -> openBusiness("/?p=team"));
+        }
+        JSONArray items = data.optJSONArray("items");
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject person = items.optJSONObject(i);
+            if (person == null) continue;
+            LinearLayout profile = card();
+            profile.addView(txt(person.optString("name"), 16, INK, true));
+            profile.addView(txt(person.optString("roleLabel", person.optString("role")), 13, GREEN, true));
+            profile.addView(txt(person.optString("email"), 13, MUTED, false));
+        }
+    }
     private void account(JSONObject data) {
         JSONObject person = data.optJSONObject("user");
         JSONObject licence = data.optJSONObject("license");
@@ -1824,7 +2059,8 @@ public final class WorkspaceActivity extends Activity {
         LinearLayout profile = card();
         if (person != null) {
             profile.addView(txt(person.optString("name"), 19, INK, true));
-            profile.addView(txt(person.optString("email") + " · " + person.optString("role"), 13, MUTED, false));
+            profile.addView(txt(person.optString("email") + " · " + person.optString("roleLabel", person.optString("role")), 13, MUTED, false));
+            if (person.optBoolean("platform")) addActionGroup(profile, secondaryAction("Platform admin", () -> openBusiness("/?p=platform")));
         }
         LinearLayout plan = card();
         plan.addView(txt("Workspace plan", 18, INK, true));

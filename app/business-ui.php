@@ -6,7 +6,7 @@ function businessNav(array $u,string $page,int $company): void {
     $profiles=companyProfiles((int)$u['org']);
     echo '<section class="business-bar"><nav class="business-nav" aria-label="Business workspace">';
     $tools=[];
-    foreach (['bills'=>'Outstanding bills','quotes'=>'Quotations','business_search'=>'Search','catalog'=>'Catalog','imports'=>'Accounting imports','companies'=>'Companies'] as $key=>$label) {
+    foreach (['business'=>'Work queue','bills'=>'Outstanding bills','quotes'=>'Quotations','business_search'=>'Search','catalog'=>'Catalog','imports'=>'Accounting imports','companies'=>'Companies'] as $key=>$label) {
         if (($key==='catalog' && !businessLead($u)) || (in_array($key,['imports','companies'],true) && $u['role']!=='Admin')) continue;
         $link=' href="/?p='.$key.'&amp;company='.$company.'"'.($page===$key?' aria-current="page"':'').'>'.h($label).'</a>';
         if (in_array($key,['catalog','imports','companies'],true)) {
@@ -43,20 +43,22 @@ function businessCatalogPicker(array $u,int $company,string $label,string $name,
     echo '<div class="catalog-picker" data-catalog-picker data-company="'.$company.'" data-kinds="'.h(implode(',',$types)).'" data-job="'.$job.'">';
     echo '<label hidden data-catalog-query>'.h('Find '.$label).'<input type="search" autocomplete="off" placeholder="Type a name or SKU"></label>';
     selectBox($label,$name,$options,$selected);
+    if ($types===['vendor'] && $job>0) echo '<div class="business-work-links" data-vendor-contact aria-live="polite"></div>';
     echo '<small role="status" data-catalog-status></small></div>';
 }
 
 function businessAssignmentFields(array $u,array $selected=[]): void {
     $members=rows('SELECT id,name,role FROM users WHERE org=? AND enabled=1 ORDER BY name,id',[$u['org']]);
     echo '<fieldset class="business-people"><legend>Assigned members</legend>';
-    foreach ($members as $member) echo '<label class="check"><input type="checkbox" name="assignees[]" value="'.(int)$member['id'].'"'.(in_array((int)$member['id'],$selected,true)?' checked':'').'>'.h($member['name']).' <small>'.h($member['role']).'</small></label>';
+    foreach ($members as $member) echo '<label class="check"><input type="checkbox" name="assignees[]" value="'.(int)$member['id'].'"'.(in_array((int)$member['id'],$selected,true)?' checked':'').'><span>'.h($member['name']).' <small>'.h(workspaceRole($member,(int)$u['owner_id'])).'</small></span></label>';
     echo '</fieldset>';
 }
 
-function businessFilter(string $page,string $search,array $options=[],string $current='',int $company=0): void {
+function businessFilter(string $page,string $search,array $options=[],string $current='',int $company=0,array $assignmentOptions=[],string $assignment=''): void {
     echo '<form method="get" class="business-filter"><input type="hidden" name="p" value="'.h($page).'"><input type="hidden" name="company" value="'.$company.'">';
     input('Search','q','search',false,$search);
     if ($options) selectBox('Filter','filter',$options,$current);
+    if ($assignmentOptions) selectBox('Assigned to','assignment',$assignmentOptions,$assignment);
     endform('Apply');
 }
 
@@ -64,29 +66,58 @@ function businessRefreshMarker(string $kind,int $id,int $revision): void {
     echo '<div hidden class="business-sync-notice" data-business-refresh="'.h($kind).'" data-business-id="'.$id.'" data-business-revision="'.$revision.'" aria-live="polite"></div>';
 }
 
+function businessWorkPage(array $u): void {
+    $company=requestedCompany($u,$_GET['company']??0);
+    $lead=businessLead($u);
+    intro(workspaceRole($u,(int)$u['owner_id']),$lead?'Business work queue':'My business work');
+    businessNav($u,'business',$company);
+    [$scope,$params]=businessScope($u);
+    $counts=rows("SELECT j.kind,COUNT(*) AS active,
+        SUM(EXISTS(SELECT 1 FROM business_assignees a JOIN users m ON m.id=a.member WHERE a.job=j.id AND m.enabled=1)) AS assigned,
+        SUM(EXISTS(SELECT 1 FROM business_assignees a WHERE a.job=j.id AND a.member=?)) AS mine
+        FROM business_jobs j WHERE j.org=? AND j.company=? AND ((j.kind='bill' AND j.balance>0) OR (j.kind='quote' AND j.state='Open'))$scope GROUP BY j.kind",
+        [$u['id'],$u['org'],$company,...$params]);
+    $counts=array_column($counts,null,'kind');
+    echo '<div class="business-work-grid">';
+    foreach (['bill'=>['bills','Collections','Outstanding bills assigned to you','outstanding'],'quote'=>['quotes','Pricing & quotations','Open pricing requests assigned to you','open']] as $kind=>[$page,$label,$mine,$filter]) {
+        $count=$counts[$kind]??['active'=>0,'mine'=>0,'assigned'=>0];
+        $base='/?'.h(http_build_query(['p'=>$page,'company'=>$company,'filter'=>$filter]));
+        echo '<section class="panel business-work-card"><h2>'.h($label).'</h2><div class="business-work-metric"><strong>'.(int)$count['active'].'</strong><span>'.h($lead?($kind==='bill'?'Outstanding bills':'Open pricing requests'):$mine).'</span></div>';
+        echo '<div class="business-work-links"><a class="business-link-primary" href="'.$base.'">'.($lead?'View team work':'Open my work').'</a>';
+        if ($lead) echo '<a href="'.$base.'&amp;assignment=unassigned">'.((int)$count['active']-(int)$count['assigned']).' unassigned</a><a href="'.$base.'&amp;assignment=mine">My work <span>'.(int)$count['mine'].'</span></a>';
+        echo '</div></section>';
+    }
+    echo '</div>';
+    if ($u['role']==='Admin') echo '<section class="panel business-work-tools"><h2>Workspace setup</h2><div class="business-work-links"><a href="/?p=team">Manage people and roles</a><a href="/?p=imports&amp;company='.$company.'">Accounting imports</a><a href="/?p=companies&amp;company='.$company.'">Companies and Tally</a></div></section>';
+    if ($u['platform']) echo '<p><a href="/?p=platform">Platform administration</a></p>';
+}
+
 function businessList(array $u,string $kind): void {
     $bill=$kind==='bill'; $page=$bill?'bills':'quotes';
     $company=requestedCompany($u,$_GET['company']??0);
-    intro('Business workspace',$bill?'Outstanding bills':'Quotations',$bill?'Track receivables, payables and payment commitments.':'Collect vendor offers, compare configurations and issue customer quotations.');
+    $lead=businessLead($u);
+    intro(workspaceRole($u,(int)$u['owner_id']),$bill?'Outstanding bills':'Quotations',$bill?'Track receivables, payables and payment commitments.':'Collect vendor offers, compare configurations and issue customer quotations.');
     businessNav($u,$page,$company);
     businessRefreshMarker($page,0,businessWorkspaceRevision((int)$u['org']));
     $search=is_string($_GET['q']??null)?trim(substr($_GET['q'],0,100)):'';
     $defaultFilter=$bill?'outstanding':'all';
     $options=$bill?['outstanding'=>'Outstanding','overdue'=>'Overdue','promised'=>'Promised','disputed'=>'Disputed','paid'=>'Paid','all'=>'All invoices']:['all'=>'All requests','open'=>'Open','quoted'=>'Quoted'];
     $filter=is_string($_GET['filter']??null) && isset($options[$_GET['filter']])?$_GET['filter']:$defaultFilter;
+    $assignmentOptions=$lead?[''=>'Everyone','mine'=>'Me','unassigned'=>'Unassigned']+array_column(rows('SELECT id,name FROM users WHERE org=? AND enabled=1 AND id<>? ORDER BY name,id',[$u['org'],$u['id']]),'name','id'):[];
+    $assignment=is_string($_GET['assignment']??null) && isset($assignmentOptions[$_GET['assignment']])?$_GET['assignment']:'';
     if (!androidBusinessView()) {
         $quickFilters=$bill?['outstanding','overdue','paid','all']:array_keys($options);
         // Keep the selection visible when it came from an option outside the shortcuts.
         $filterKeys=in_array($filter,$quickFilters,true)?$quickFilters:[...$quickFilters,$filter];
         echo '<nav class="business-quick-filters" aria-label="'.($bill?'Invoice status':'Pricing request status').'">';
         foreach ($filterKeys as $key) {
-            $url='/?'.http_build_query(['p'=>$page,'company'=>$company,'q'=>$search,'filter'=>$key]);
+            $url='/?'.http_build_query(['p'=>$page,'company'=>$company,'q'=>$search,'filter'=>$key,'assignment'=>$assignment]);
             echo '<a href="'.h($url).'"'.($key===$filter?' aria-current="page"':'').'>'.h($options[$key]).'</a>';
         }
         echo '</nav>';
     }
-    businessFilter($page,$search,$options,$filter,$company);
-    if (businessLead($u) && businessWritable($u)) {
+    businessFilter($page,$search,$options,$filter,$company,$assignmentOptions,$assignment);
+    if ($lead && businessWritable($u)) {
         drawer($bill?'Add invoice':'New pricing request'); form('business_create',['kind'=>$kind,'company_id'=>$company]);
         input($bill?'Invoice title':'Request title','title');
         if ($bill) input('Invoice reference','reference','text',false);
@@ -110,6 +141,11 @@ function businessList(array $u,string $kind): void {
         'quoted'=>" AND j.state='Quoted'",
         default=>'',
     };
+    if ($assignment==='unassigned') $condition.=' AND NOT EXISTS(SELECT 1 FROM business_assignees a JOIN users m ON m.id=a.member WHERE a.job=j.id AND m.enabled=1)';
+    elseif ($assignment!=='') {
+        $condition.=' AND EXISTS(SELECT 1 FROM business_assignees a WHERE a.job=j.id AND a.member=?)';
+        $params[]=$assignment==='mine'?(int)$u['id']:(int)$assignment;
+    }
     if ($search!=='') {
         $condition.=' AND (INSTR(j.title,?)>0 OR INSTR(j.external_id,?)>0 OR INSTR(c.name,?)>0 OR INSTR(c.phone,?)>0 OR INSTR(p.name,?)>0)';
         array_push($params,$search,$search,$search,$search,$search);
@@ -127,22 +163,24 @@ function businessList(array $u,string $kind): void {
     }
     $cursor=max(0,(int)($_GET['before']??0));
     $cursorSql=$cursor?' AND j.id<?':'';
-    $items=rows("SELECT j.id,j.title,j.currency,j.balance,j.due,j.promised,j.state,j.source,c.name AS party,c.kind AS party_kind,p.name AS product$base$cursorSql ORDER BY j.id DESC LIMIT 101",$cursor?[...$args,$cursor]:$args);
-    if (!androidBusinessView() && ($search!=='' || $filter!==$defaultFilter || $cursor)) {
+    $assigned=$lead?',(SELECT GROUP_CONCAT(m.name ORDER BY m.name SEPARATOR \' · \') FROM business_assignees a JOIN users m ON m.id=a.member WHERE a.job=j.id AND m.enabled=1) AS owners':'';
+    $items=rows("SELECT j.id,j.title,j.currency,j.balance,j.due,j.promised,j.state,j.source,c.name AS party,c.kind AS party_kind,p.name AS product$assigned$base$cursorSql ORDER BY j.id DESC LIMIT 101",$cursor?[...$args,$cursor]:$args);
+    if ($search!=='' || $filter!==$defaultFilter || $assignment!=='' || $cursor) {
         $resetUrl='/?'.http_build_query(['p'=>$page,'company'=>$company]);
         echo '<div class="business-list-actions"><a href="'.h($resetUrl).'">Reset view</a></div>';
     }
     if (!$items) { emptyBox('No records match this view.'); echo '</div>'; return; }
-    echo '<div class="panel table-scroll business-records"><table class="business-table business-list-table" aria-label="'.($bill?'Invoices':'Pricing requests').'"><thead><tr><th scope="col">'.($bill?'Invoice':'Request').'</th><th scope="col">Party</th><th scope="col">'.($bill?'Outstanding':'Product').'</th>'.($bill?'<th scope="col">Due</th>':'').'<th scope="col">Status</th></tr></thead><tbody>';
+    echo '<div class="panel table-scroll business-records"><table class="business-table business-list-table" aria-label="'.($bill?'Invoices':'Pricing requests').'"><thead><tr><th scope="col">'.($bill?'Invoice':'Request').'</th><th scope="col">Party</th><th scope="col">'.($bill?'Outstanding':'Product').'</th>'.($bill?'<th scope="col">Due</th>':'').($lead?'<th scope="col">Assigned to</th>':'').'<th scope="col">Status</th></tr></thead><tbody>';
     foreach (array_slice($items,0,100) as $item) {
         $pageLink=$bill?'bill':'quote';
         $late=$bill && $item['balance'] && $item['due'] && $item['due']<indiaToday();
         echo '<tr><td data-label="'.($bill?'Invoice':'Request').'"><a href="/?p='.$pageLink.'&amp;id='.(int)$item['id'].'">'.h($item['title']).'</a><small>'.h(BUSINESS_SOURCES[$item['source']]).'</small></td><td data-label="Party">'.h($item['party']??'—').($bill?'<small>'.($item['party_kind']==='vendor'?'Payable':'Receivable').'</small>':'').'</td><td data-label="'.($bill?'Outstanding':'Product').'">'.h($bill?($item['state']==='Balance unknown'?'Not reported':$item['currency'].' '.businessAmount((int)$item['balance'])):$item['product']).'</td>';
         if ($bill) echo '<td data-label="Due date">'.h(indiaDate($item['due'])).($late?'<small class="business-warning">Overdue</small>':'').'</td>';
+        if ($lead) echo '<td data-label="Assigned to">'.h($item['owners']??'Unassigned').'</td>';
         echo '<td data-label="Status"><span class="business-status">'.h($item['state']).'</span></td></tr>';
     }
     echo '</tbody></table></div>';
-    if (count($items)>100) echo '<a href="/?'.h(http_build_query(['p'=>$page,'company'=>$company,'q'=>$search,'filter'=>$filter,'before'=>$items[99]['id']])).'">Next page</a>';
+    if (count($items)>100) echo '<a href="/?'.h(http_build_query(['p'=>$page,'company'=>$company,'q'=>$search,'filter'=>$filter,'assignment'=>$assignment,'before'=>$items[99]['id']])).'">Next page</a>';
     echo '</div>';
 }
 
@@ -171,11 +209,7 @@ function businessDetail(array $u,int $id,string $kind): void {
     panel($bill?'Invoice details':'Pricing request details');
     echo '<dl><dt>Reference</dt><dd>'.h($job['external_id']).'</dd>';
     if ($party) {
-        echo '<dt>'.h(CATALOG_TYPES[$party['kind']]).'</dt><dd>'.h($party['name']);
-        $phone=preg_replace('/[^+0-9]/','',$party['phone']);
-        if (preg_match('/^\+?\d{5,20}$/D',$phone)) echo ' · <a href="tel:'.h($phone).'">'.h($party['phone']).'</a>';
-        if (filter_var($party['email'],FILTER_VALIDATE_EMAIL)) echo ' · <a href="mailto:'.h($party['email']).'">'.h($party['email']).'</a>';
-        echo '</dd>';
+        echo '<dt>'.h(CATALOG_TYPES[$party['kind']]).'</dt><dd>'.h($party['name']).'</dd>';
     }
     if ($bill) {
         $local=$job['promised']?(new DateTimeImmutable($job['promised']))->setTimezone(new DateTimeZone('Asia/Kolkata'))->format('Y-m-d H:i').' IST':'—';
@@ -185,15 +219,33 @@ function businessDetail(array $u,int $id,string $kind): void {
         echo '<dt>Product</dt><dd>'.h($product['name']).'</dd>';
     }
     echo '<dt>Assigned to</dt><dd>'.h(implode(', ',array_column($members,'name'))?:'Unassigned').'</dd></dl>';
+    $routes=$party?businessContactRoutes($party):[];
+    if ($routes) {
+        echo '<div class="business-work-links" aria-label="Company contact">';
+        foreach ($routes as $label=>$route) echo '<a href="'.h($route).'">'.h($label).'</a>';
+        echo '</div>';
+    }
     if ($job['details']) echo '<p>'.nl2br(h($job['details'])).'</p>';
     if ($bill) {
         $source=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
+        if (isset($source['lines']) && is_array($source['lines']) && $source['lines']) {
+            echo '<details><summary>Invoice line items</summary><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Rate</th><th scope="col">Amount</th></tr></thead><tbody>';
+            foreach ($source['lines'] as $line) {
+                if (!is_array($line)) continue;
+                echo '<tr>';
+                foreach (['name','quantity','rate','amount'] as $key) echo '<td>'.h(is_scalar($line[$key]??null)?$line[$key]:'—').'</td>';
+                echo '</tr>';
+            }
+            echo '</tbody></table></div></details>';
+        }
         if ($source) echo '<details><summary>Invoice source details</summary><pre class="source-data">'.h(json_encode($source,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)).'</pre></details>';
     }
     echo '</section></div>';
     if (businessWritable($u) && businessLead($u)) {
-        drawer('Manage assignments'); form('business_assign',['job'=>$id,'kind'=>$kind,'assignment_revision'=>assignmentRevision(array_column($members,'id'))]);
-        businessAssignmentFields($u,array_map('intval',array_column($members,'id'))); endform('Save assignments'); echo '</details>';
+        drawer('Manage assignments'); form('business_assign',['job'=>$id,'kind'=>$kind,'assignment_revision'=>assignmentRevision(array_column($members,'id'),(bool)$job['assignees_can_issue'])]);
+        businessAssignmentFields($u,array_map('intval',array_column($members,'id')));
+        if (!$bill) echo '<label class="check"><input type="checkbox" name="can_issue" value="1"'.($job['assignees_can_issue']?' checked':'').'>Allow assigned members to issue customer quotations</label>';
+        endform('Save assignments'); echo '</details>';
     }
     if ($bill && businessWritable($u)) {
         if (!in_array($job['state'],['Paid','Balance unknown'],true)) {
@@ -273,7 +325,7 @@ function businessQuoteOffers(array $u,array $job): void {
         input('Vendor specifications','specs'); input('Comparison key (optional shared SKU or configuration code)','configuration_key','text',false); input('Unit price ('.$job['currency'].')','unit_amount');
         input('Offer valid through','valid_until','date'); input('Stock and lead time','lead','text',false);
         area('Terms, warranty or call notes','details','',false); endform('Record offer'); echo '</details>';
-        if (businessLead($u)) {
+        if (businessCanIssue($u,$job)) {
             drawer('Issue customer quotation'); form('business_issue',['job'=>$id,'kind'=>'quote','offer_revision'=>$offers?max(array_column($offers,'id')):0]);
             businessCatalogPicker($u,$company,'customer','customer',['customer','contact'],false,$job['party']);
             area('Customer billing address','customer_address','',false);

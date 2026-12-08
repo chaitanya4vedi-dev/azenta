@@ -10,6 +10,10 @@ function businessLead(array $u): bool {
     return $u['role']!=='Employee';
 }
 
+function businessCanIssue(array $u,array $job): bool {
+    return businessLead($u) || (bool)$job['assignees_can_issue'];
+}
+
 function businessWritable(array $u): bool {
     return $u['expires']>=indiaToday();
 }
@@ -56,10 +60,10 @@ function businessExpected(string $field,string $current): void {
     }
 }
 
-function assignmentRevision(array $ids): string {
+function assignmentRevision(array $ids,bool $canIssue=false): string {
     $ids=array_map('intval',$ids);
     sort($ids,SORT_NUMERIC);
-    return hash('sha256',implode(',',$ids));
+    return hash('sha256',implode(',',$ids).($canIssue?'|issue':''));
 }
 
 function paymentCommitmentRevision(array $job): string {
@@ -133,7 +137,7 @@ function businessPromise(): ?string {
 }
 
 function businessAction(array $u,string $op): never {
-    if (in_array($op,['business_catalog','business_import','business_brand','business_create','business_assign','business_issue','business_status'],true)) allow(businessLead($u));
+    if (in_array($op,['business_catalog','business_import','business_brand','business_create','business_assign','business_status'],true)) allow(businessLead($u));
     $org=(int)$u['org'];
     $actor=(int)$u['id'];
     $company=requestedCompany($u,$_POST['company_id']??0);
@@ -173,6 +177,10 @@ function businessAction(array $u,string $op): never {
     $id=txn(function() use($u,$op,$kind,$org,$actor,$company) {
         $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
         if (!$workspace || !businessWritable($workspace)) fail('Your workspace is read-only.');
+        $member=one('SELECT role,enabled FROM users WHERE id=?',[$actor]);
+        allow((bool)$member['enabled']);
+        $u['role']=$member['role'];
+        if (in_array($op,['business_create','business_assign','business_status'],true)) allow(businessLead($u));
         if ($op==='business_create') {
             $party=number('party',0);
             if ($party) businessCatalogItem($org,$party,['customer','vendor','contact'],$company);
@@ -195,9 +203,12 @@ function businessAction(array $u,string $op): never {
         $job=businessJob($u,$id,$kind,true);
         if ($op==='business_assign') {
             $assigned=array_column(rows('SELECT member FROM business_assignees WHERE job=?',[$id]),'member');
-            businessExpected('assignment_revision',assignmentRevision($assigned));
-            saveBusinessAssignees($id,businessAssignees($u));
-            businessEvent($job,$actor,'Assignments updated');
+            businessExpected('assignment_revision',assignmentRevision($assigned,(bool)$job['assignees_can_issue']));
+            $members=businessAssignees($u);
+            $canIssue=$kind==='quote' && $members && field('can_issue',1,true)==='1';
+            saveBusinessAssignees($id,$members);
+            query('UPDATE business_jobs SET assignees_can_issue=? WHERE id=?',[(int)$canIssue,$id]);
+            businessEvent($job,$actor,'Assignments updated',$kind==='quote'?($canIssue?'Assigned members can issue quotations.':'Quotation issuance is reserved for leads and admins.'):'');
         } elseif ($op==='business_followup' && $kind==='bill') {
             if (in_array($job['state'],['Paid','Balance unknown'],true)) fail('A known outstanding balance is required to log collections.');
             $method=choice('method',['Phone','Email','Message','Meeting','Other']);
@@ -219,6 +230,7 @@ function businessAction(array $u,string $op): never {
         } elseif ($op==='business_offer' && $kind==='quote') {
             saveBusinessOffer($job,$actor);
         } elseif ($op==='business_issue' && $kind==='quote') {
+            allow(businessCanIssue($u,$job));
             businessExpected('offer_revision',(string)businessOfferRevision($id));
             issueBusinessQuote($u,$job);
         } else fail('Unknown action.');

@@ -28,10 +28,12 @@ function action(): never {
                 $manager=null; $role='Admin';
                 if ($op==='join') {
                     $token=hash('sha256',field('token',100));
-                    $i=one('SELECT * FROM invites WHERE token=? AND email=? AND expires>? FOR UPDATE',[$token,$email,gmdate('Y-m-d H:i:s')]);
+                    $invitation=one('SELECT org FROM invites WHERE token=? AND email=? AND expires>UTC_TIMESTAMP()',[$token,$email]);
+                    if (!$invitation) fail('This invitation has expired or belongs to another email.');
+                    $lic=one('SELECT * FROM organizations WHERE id=? FOR UPDATE',[$invitation['org']]);
+                    $i=one('SELECT * FROM invites WHERE token=? AND email=? AND expires>UTC_TIMESTAMP() FOR UPDATE',[$token,$email]);
                     if (!$i) fail('This invitation has expired or belongs to another email.');
                     $org=(int)$i['org']; $manager=$i['manager']; $role=$i['role'];
-                    $lic=one('SELECT * FROM organizations WHERE id=? FOR UPDATE',[$org]);
                     if ($lic['expires']<indiaToday() || (int)one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$org])['n'] >= (int)$lic['seats']) fail('Ask your administrator to check the workspace license.');
                     query('DELETE FROM invites WHERE token=?',[$token]);
                 } else {
@@ -41,6 +43,7 @@ function action(): never {
                 if (one('SELECT id FROM users WHERE email=?',[$email])) fail('This email is already registered.');
                 query('INSERT INTO users(org,manager,name,email,pass,recovery,role) VALUES(?,?,?,?,?,?,?)',[$org,$manager,$name,$email,$pass,$hash,$role]);
                 $id=(int)db()->lastInsertId();
+                if ($op==='register') query('UPDATE organizations SET owner_id=? WHERE id=?',[$id,$org]);
                 recordPrivacyAcknowledgement($id);
                 return $id;
             });
@@ -48,7 +51,7 @@ function action(): never {
         signedIn($id); $_SESSION['secret']='Save your private account recovery code: '.$code; jump();
     }
     $u=me(); allow((bool)$u);
-    if (in_array($op,['task','objective','meeting','device'],true)) {
+    if (in_array($op,['task','objective','device'],true)) {
         register_shutdown_function('dispatchAfterResponse',(int)$u['org'],$op==='device'?(int)$u['id']:0);
     }
     if ($op==='password') {
@@ -92,6 +95,7 @@ function action(): never {
     if (in_array($op,['privacy_ack','privacy_open','privacy_reply'],true)) privacyAction($u,$op);
     if ($op==='notification_test') sendTestNotification($u);
     if ($op==='notification_settings') saveNotificationSettings($u);
+    if (in_array($op,['quote_share_create','quote_share_revoke'],true)) quoteShareAction($u,$op);
     if ($op==='resolve_incident') {
         allow((bool)$u['platform']);
         query('UPDATE operational_incidents SET resolved=UTC_TIMESTAMP() WHERE fingerprint=?',[field('fingerprint',64)]);
@@ -102,15 +106,7 @@ function action(): never {
     if ($op==='conference_token') issueConferenceToken($u,number('meeting'));
     if ($op==='rsvp') rsvp($u);
     if ($op==='member') changeMember($u);
-    if ($op==='invite') {
-        allow($u['role']==='Admin');
-        $manager=number('manager'); allow(manages($u,$manager));
-        $role=choice('role',ROLES); $m=one('SELECT role FROM users WHERE id=?',[$manager]);
-        if ($m['role']!=='Admin' && array_search($m['role'],ROLES)<=array_search($role,ROLES)) fail('Choose a reporting manager with a higher role.');
-        $token=bin2hex(random_bytes(24)); $email=emailField();
-        query('INSERT INTO invites(token,org,manager,role,email,expires) VALUES(?,?,?,?,?,?)',[hash('sha256',$token),$u['org'],$manager,$role,$email,gmdate('Y-m-d H:i:s',strtotime('+7 days'))]);
-        $_SESSION['secret']='Invitation for '.$email.' (valid 7 days): /?p=join&token='.$token; jump('team');
-    }
+    if ($op==='invite') inviteMember($u);
     if ($op==='objective') {
         $owner=number('owner'); allow(manages($u,$owner));
         query('INSERT INTO objectives(org,title,owner,due,target,unit) VALUES(?,?,?,?,?,?)',[$u['org'],field('title'),$owner,day('due'),number('target'),field('unit',50)]);
@@ -135,23 +131,8 @@ function action(): never {
         if (($_SERVER['HTTP_ACCEPT']??'')==='application/json') { header('Content-Type: application/json'); echo json_encode(['nonce'=>bin2hex(random_bytes(16))]); exit; }
         jump('chat',$recipient);
     }
-    if ($op==='meeting') {
-        $url=field('url',500,true);
-        if ($url && (!filter_var($url,FILTER_VALIDATE_URL)||parse_url($url,PHP_URL_SCHEME)!=='https')) fail('Use an HTTPS meeting link.');
-        $timezone=isset($_POST['timezone'])?choice('timezone',['Asia/Kolkata','UTC']):'UTC';
-        $start=localInputTime(field('starts',16),$timezone);
-        $duration=isset($_POST['duration'])?number('duration',5):60;
-        if ($duration>480) fail('Meeting duration must be between 5 and 480 minutes.');
-        query("INSERT INTO meetings(org,title,starts,duration_minutes,url,agenda,minutes,host) VALUES(?,?,?,?,?,?,'',?)",
-            [$u['org'],field('title'),$start,$duration,$url,field('agenda',4000,true),$u['id']]);
-        $id=(int)db()->lastInsertId();
-        notice('Meeting scheduled.');
-        header('Location: /?p=meetings&id='.$id.'#meeting-'.$id,true,303); exit;
-    }
-    if ($op==='minutes') {
-        $m=one('SELECT * FROM meetings WHERE org=? AND id=?',[$u['org'],number('meeting')]); allow($m && manages($u,(int)$m['host']));
-        query('UPDATE meetings SET minutes=? WHERE id=?',[field('minutes',8000),$m['id']]); jump('meetings');
-    }
+    if (in_array($op,['meeting','meeting_reschedule','meeting_cancel'],true)) changeMeeting($u,$op);
+    if ($op==='minutes') saveMeetingMinutes($u);
     if ($op==='task_comment') {
         $task=discussionTask($u,number('task'));
         query('INSERT INTO task_comments(task,author,body,created) VALUES(?,?,?,?)',

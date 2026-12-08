@@ -106,8 +106,8 @@ function privacyCasePage(array $u,int $id): void {
     $phone=grievancePhone();
     if ($phone && $case['phone_shared']) echo '<p>Grievance officer direct line <a href="tel:'.h($phone).'">'.h($phone).'</a></p>';
     panel('Conversation');
-    $replies=rows('SELECT r.*,u.name,u.platform FROM privacy_replies r JOIN users u ON u.id=r.author WHERE r.case_id=? ORDER BY r.id',[$id]);
-    foreach ($replies as $reply) echo '<article><strong>'.h($reply['platform']?'Grievance officer':$reply['name']).'</strong><small>'.h(indiaTime($reply['created'])).' IST</small><p>'.nl2br(h($reply['body'])).'</p></article>';
+    $replies=rows('SELECT r.*,u.name,u.email,u.platform FROM privacy_replies r JOIN users u ON u.id=r.author WHERE r.case_id=? ORDER BY r.id',[$id]);
+    foreach ($replies as $reply) echo '<article><strong>'.h(isPlatformAdmin($reply)?'Grievance officer':$reply['name']).'</strong><small>'.h(indiaTime($reply['created'])).' IST</small><p>'.nl2br(h($reply['body'])).'</p></article>';
     form('privacy_reply',['case'=>$id]);
     if ($u['platform']) {
         selectBox('Case status','status',choices(PRIVACY_STATUSES),$case['status']);

@@ -89,7 +89,7 @@ function issueBusinessQuote(array $u,array $job): void {
     $snapshot=[
         'company'=>$brand['name'],'address'=>$brand['address']??'','tax_id'=>$brand['tax_id']??'','font'=>$brand['font']??'sans',
         'customer'=>$customer['name'],'customer_address'=>field('customer_address',3000,true),
-        'customer_email'=>$customer['email'],'currency'=>$job['currency'],'valid_until'=>$valid,
+        'customer_email'=>$customer['email'],'customer_phone'=>$customer['phone'],'currency'=>$job['currency'],'valid_until'=>$valid,
         'lines'=>$lines,'subtotal'=>$subtotal,'tax_rate'=>$tax,'tax'=>$taxAmount,'total'=>$subtotal+$taxAmount,
         'terms'=>field('terms',5000,true),
         'tax_mode'=>isset($_POST['tax_mode'])?choice('tax_mode',['GST','IGST','CGST_SGST']):'GST',
@@ -103,15 +103,14 @@ function issueBusinessQuote(array $u,array $job): void {
     businessEvent($job,(int)$u['id'],'Quotation issued','Quotation AZ-'.str_pad((string)$quote,6,'0',STR_PAD_LEFT).($offer?' · Vendor offer #'.$offerId:''));
 }
 
-function businessQuoteRecord(array $u,int $id): array {
+function businessQuoteRecord(array $u,int $id,bool $lock=false): array {
     $quote=one('SELECT q.* FROM business_quotes q JOIN business_jobs j ON j.id=q.job WHERE q.id=? AND j.org=?',[$id,$u['org']]);
     if (!$quote) fail('Quotation unavailable.');
-    businessJob($u,(int)$quote['job'],'quote');
+    businessJob($u,(int)$quote['job'],'quote',$lock);
     return $quote;
 }
 
-function businessQuoteLogo(array $u,int $id): never {
-    $quote=businessQuoteRecord($u,$id);
+function quoteLogo(array $quote): never {
     if (!$quote['logo'] || !in_array($quote['logo_mime'],['image/png','image/jpeg'],true)) {
         http_response_code(404); exit;
     }
@@ -119,16 +118,120 @@ function businessQuoteLogo(array $u,int $id): never {
     echo $quote['logo']; exit;
 }
 
-function businessQuoteDocument(array $u,int $id): void {
-    $row=businessQuoteRecord($u,$id);
+function quoteReference(int $id): string {
+    return 'AZ-'.str_pad((string)$id,6,'0',STR_PAD_LEFT);
+}
+
+function quoteShareUrl(string $token): string {
+    return 'https://azenta.ashki.in/?p=quote_share&key='.$token;
+}
+
+function quoteShareRecord(mixed $key): ?array {
+    if (!is_string($key) || !preg_match('/\A[0-9a-f]{64}\z/',$key)) return null;
+    return one('SELECT q.* FROM business_quote_shares s JOIN business_quotes q ON q.id=s.quotation WHERE s.token_hash=? AND s.expires>UTC_TIMESTAMP()',
+        [hash('sha256',$key)]);
+}
+
+function quoteShareAction(array $u,string $op): never {
+    $id=number('quotation');
+    $token=txn(function() use($u,$op,$id) {
+        $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$u['org']]);
+        $actor=one('SELECT role,enabled FROM users WHERE id=?',[$u['id']]);
+        allow((bool)$actor['enabled']);
+        $u['role']=$actor['role'];
+        $record=businessQuoteRecord($u,$id,true);
+        $share=one('SELECT token_hash FROM business_quote_shares WHERE quotation=? FOR UPDATE',[$id]);
+        businessExpected('share_revision',$share['token_hash']??'');
+        if ($op==='quote_share_revoke') {
+            query('DELETE FROM business_quote_shares WHERE quotation=?',[$id]);
+            return null;
+        }
+        allow(businessWritable($workspace));
+        $quote=json_decode($record['snapshot'],true,512,JSON_THROW_ON_ERROR);
+        $end=(new DateTimeImmutable($quote['valid_until'],indiaZone()))->modify('+1 day')->getTimestamp();
+        $expiry=min($end,time()+7*86400);
+        if ($expiry<=time()) fail('This quotation has expired. Issue a new quotation before sharing.');
+        $token=bin2hex(random_bytes(32));
+        query('INSERT INTO business_quote_shares(quotation,token_hash,expires) VALUES(?,?,?) ON DUPLICATE KEY UPDATE token_hash=VALUES(token_hash),expires=VALUES(expires)',
+            [$id,hash('sha256',$token),gmdate('Y-m-d H:i:s',$expiry)]);
+        return $token;
+    });
+    if ($token===null) unset($_SESSION['quote_shares'][$id]);
+    else {
+        $_SESSION['quote_shares'][$id]=$token;
+        $_SESSION['quote_shares']=array_slice($_SESSION['quote_shares'],-20,null,true);
+    }
+    header('Location: /?p=quote_document&id='.$id.'#share-quotation',true,303); exit;
+}
+
+function contactPhone(string $value): string {
+    if (!preg_match('/\A\+?[0-9 ()\.\-]+\z/',$value)) return '';
+    $number=preg_replace('/[^0-9+]/','',$value);
+    return preg_match('/\A\+?[0-9]{5,15}\z/',$number)?$number:'';
+}
+
+function whatsappNumber(string $phone): string {
+    if (preg_match('/\A\+[1-9][0-9]{7,14}\z/',$phone)) return substr($phone,1);
+    return preg_match('/\A[6-9][0-9]{9}\z/',$phone)?'91'.$phone:'';
+}
+
+function businessContactRoutes(array $party): array {
+    $phone=contactPhone($party['phone']);
+    $whatsapp=whatsappNumber($phone);
+    $routes=[];
+    if ($phone!=='') $routes['Call']='tel:'.$phone;
+    if (filter_var($party['email'],FILTER_VALIDATE_EMAIL)) $routes['Email']='mailto:'.str_replace('%40','@',rawurlencode($party['email']));
+    if ($whatsapp!=='') $routes['WhatsApp']='https://wa.me/'.$whatsapp;
+    return $routes;
+}
+
+function quoteShareControls(array $u,int $id,array $quote): void {
+    $share=one('SELECT token_hash,expires FROM business_quote_shares WHERE quotation=?',[$id]);
+    $live=$share && $share['expires']>gmdate('Y-m-d H:i:s');
+    $token=$_SESSION['quote_shares'][$id]??'';
+    $available=$live && $token!=='' && hash_equals($share['token_hash'],hash('sha256',$token));
+    echo '<section class="panel quote-share-controls"><h2>Share with customer</h2>';
+    if ($live) echo '<p>Customer access expires '.h(indiaTime($share['expires'])).' IST. Anyone with the link can open this quotation.</p>';
+    if ($available) {
+        $url=quoteShareUrl($token);
+        $reference=quoteReference($id);
+        $subject='Quotation '.$reference.' from '.$quote['company'];
+        $message=$subject."\n\nView or save your quotation: ".$url;
+        $email=filter_var($quote['customer_email'],FILTER_VALIDATE_EMAIL)?str_replace('%40','@',rawurlencode($quote['customer_email'])):'';
+        $phone=whatsappNumber(contactPhone($quote['customer_phone']??''));
+        copyableValue('Customer link',$url,'Copy link');
+        echo '<div class="quote-share-links">';
+        echo '<a class="business-link-primary" href="'.h('mailto:'.$email.'?subject='.rawurlencode($subject).'&body='.rawurlencode($message)).'">Draft email</a>';
+        echo '<a href="'.h('https://wa.me/'.$phone.'?text='.rawurlencode($message)).'">Open WhatsApp</a>';
+        if (androidBusinessView()) echo '<a href="/?p=quote_share_android&amp;key='.h($token).'">Share via app</a>';
+        else echo '<button type="button" hidden data-share-quote="'.h($url).'" data-share-title="'.h($subject).'">Share via app</button>';
+        echo '</div>';
+    }
+    echo '<div class="quote-share-links quote-link-settings">';
+    $fields=['quotation'=>$id,'share_revision'=>$share['token_hash']??''];
+    if (businessWritable($u) && $quote['valid_until']>=indiaToday() && !$available) {
+        if ($live) echo '<p>Replacing the link ends access through the previous link.</p>';
+        form('quote_share_create',$fields); endform($live?'Replace customer link':'Create customer link');
+    }
+    if ($live) { form('quote_share_revoke',$fields); endform('Revoke link'); }
+    echo '</div>';
+    if (!$live && $quote['valid_until']<indiaToday()) echo '<p>Issue a current quotation to create a new link.</p>';
+    elseif (!$live && !businessWritable($u)) echo '<p>Link creation is available with an active workspace license.</p>';
+    echo '</section>';
+}
+
+function businessQuoteDocument(array $row,?array $u,?string $shareKey=null): void {
+    $id=(int)$row['id'];
     $quote=json_decode($row['snapshot'],true,512,JSON_THROW_ON_ERROR);
-    $reference='AZ-'.str_pad((string)$id,6,'0',STR_PAD_LEFT);
+    $reference=quoteReference($id);
     $font=isset(QUOTE_FONTS[$quote['font']])?$quote['font']:'sans';
     $embedded=androidBusinessView();
-    echo '<main class="quote-document quote-'.h($font).($embedded?' embedded':'').'"><nav class="quote-actions"><a href="/?p=quote&amp;id='.(int)$row['job'].'">Back to pricing request</a>';
+    echo '<main class="quote-document quote-'.h($font).($embedded?' embedded':'').'"><nav class="quote-actions" aria-label="Quotation actions">';
+    if ($u) echo '<a href="/?p=quote&amp;id='.(int)$row['job'].'">Back to pricing request</a><a href="#share-quotation">Share quotation</a>';
     if (!$embedded) echo '<button type="button" data-print>Print or save PDF</button>';
     echo '</nav><article class="quote-paper"><header class="quote-head"><div>';
-    if ($row['logo']) echo '<img class="quote-logo" alt="" src="/?p=quote_logo&amp;id='.(int)$id.'">';
+    $logo=$shareKey===null?'/?p=quote_logo&id='.$id:'/?p=quote_shared_logo&key='.$shareKey;
+    if ($row['logo']) echo '<img class="quote-logo" alt="" src="'.h($logo).'">';
     echo '<h2>'.h($quote['company']).'</h2><p>'.nl2br(h($quote['address'])).'</p>';
     if ($quote['tax_id']) echo '<p>Tax registration '.h($quote['tax_id']).'</p>';
     echo '</div><div><h1>Quotation</h1><strong>'.h($reference).'</strong><p>Issued '.h(indiaTime($row['created'],'j M Y')).'<br>Valid through '.h(indiaDate($quote['valid_until'])).'</p></div></header>';
@@ -151,5 +254,11 @@ function businessQuoteDocument(array $u,int $id): void {
     }
     echo '<dt>Total '.h($quote['currency']).'</dt><dd>'.h(businessAmount($quote['total'])).'</dd></dl>';
     if ($quote['terms']) echo '<section class="quote-terms"><h3>Commercial terms</h3><p>'.nl2br(h($quote['terms'])).'</p></section>';
-    echo '</article></main>';
+    echo '</article>';
+    if ($u) {
+        echo '<div id="share-quotation">';
+        quoteShareControls($u,$id,$quote);
+        echo '</div>';
+    }
+    echo '</main>';
 }

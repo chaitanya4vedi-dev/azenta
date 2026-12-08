@@ -70,9 +70,20 @@ try {
     }
     if ($p==='file' && $u) download($u,$id);
     if ($p==='messages') { if (!$u) { http_response_code(401); exit; } session_write_close(); chatMessages($u,$id,(int)($_GET['after']??0),0,isset($_GET['after'])); exit; }
-    if ($p==='quote_logo' && $u) businessQuoteLogo($u,$id);
+    if ($p==='quote_logo' && $u) quoteLogo(businessQuoteRecord($u,$id));
     if ($p==='import_template' && $u) downloadImportTemplate($u);
-    if ($p==='quote_document' && $u) businessQuoteDocument($u,$id);
+    if ($p==='quote_share'||$p==='quote_shared_logo') {
+        header('X-Robots-Tag: noindex, nofollow, noarchive');
+        $key=$_GET['key']??null;
+        $share=quoteShareRecord($key);
+        if ($share && $p==='quote_shared_logo') quoteLogo($share);
+        if (!$share) {
+            http_response_code(404);
+            if ($p==='quote_shared_logo') exit;
+            echo '<main class="legal-page">'; brand(); intro('Azenta','Quotation unavailable','Ask the sender for a current quotation link.'); echo '</main>';
+        } else businessQuoteDocument($share,null,$key);
+    }
+    elseif ($p==='quote_document' && $u) businessQuoteDocument(businessQuoteRecord($u,$id),$u);
     else {
         if ($u) navShell($u,$p);
         if (isset($_SESSION['notice'])) { echo '<p class="notice" role="status">'.h($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
@@ -94,6 +105,7 @@ try {
             elseif ($p==='business_search') businessSearchPage($u);
             elseif ($p==='task_discussion') taskDiscussionPage($u,$id);
             elseif ($p==='conference') conferencePage($u,$id);
+            elseif ($p==='business') businessWorkPage($u);
             elseif ($p==='bills'||$p==='quotes') businessList($u,$p==='bills'?'bill':'quote');
             elseif ($p==='bill'||$p==='quote') businessDetail($u,$id,$p);
             elseif ($p==='catalog'||$p==='catalog_item') businessCatalogPage($u,$p==='catalog_item'?$id:0);

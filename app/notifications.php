@@ -128,7 +128,7 @@ function notifyObjectiveActivity(array $u,int $objective,string $kind,int $task=
 }
 
 function platformRecipients(): array {
-    return array_column(rows('SELECT id FROM users WHERE platform=1 AND enabled=1 ORDER BY id'),'id');
+    return array_column(rows('SELECT id FROM users WHERE platform=1 AND enabled=1 AND BINARY email=?',[PLATFORM_ADMIN_EMAIL]),'id');
 }
 
 function operationalIncident(string $component,string $identity): void {

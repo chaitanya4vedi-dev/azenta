@@ -145,6 +145,125 @@ document.querySelectorAll('[data-print]').forEach((button) => {
   button.addEventListener('click', () => window.print());
 });
 
+for (const group of document.querySelectorAll('[data-copy-value]')) {
+  const button = group.querySelector('button');
+  const value = group.querySelector('input');
+  const status = group.querySelector('[role=status]');
+  button.hidden = false;
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(value.value);
+      status.textContent = 'Copied.';
+    } catch {
+      value.focus();
+      value.select();
+      status.textContent = 'Use your device’s Copy command.';
+    }
+  });
+}
+
+if (navigator.share) for (const button of document.querySelectorAll('[data-share-quote]')) {
+  button.hidden = false;
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.share({ title: button.dataset.shareTitle, url: button.dataset.shareQuote });
+    } catch (error) {
+      if (error.name !== 'AbortError') button.closest('section').querySelector('[role=status]').textContent = 'Copy the link to share it.';
+    }
+  });
+}
+
+for (const scheduler of document.querySelectorAll('[data-meeting-scheduler]')) {
+  const dialog = scheduler.querySelector('[data-meeting-time-dialog]');
+  if (typeof dialog.showModal !== 'function') continue;
+  const schedule = scheduler.querySelector(':scope > form');
+  const starts = schedule.elements.starts;
+  const duration = schedule.elements.duration;
+  const date = schedule.querySelector('[data-meeting-date]');
+  const editTime = schedule.querySelector('[data-meeting-open-time]');
+  const review = schedule.querySelector('[data-meeting-review]');
+  const timeForm = dialog.querySelector('form');
+  const hour = dialog.querySelector('[data-meeting-hour]');
+  const minute = dialog.querySelector('[data-meeting-minute]');
+  const period = dialog.querySelector('[data-meeting-period]');
+  const dateLabel = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const timeLabel = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', hour: 'numeric', minute: '2-digit', hour12: true });
+  const pad = (value) => String(value).padStart(2, '0');
+  let confirmed = starts.value.slice(11, 16);
+  date.value = starts.value.slice(0, 10);
+  starts.type = 'hidden';
+  starts.required = false;
+  date.required = true;
+  schedule.querySelector('[data-meeting-start-fallback]').hidden = true;
+  schedule.querySelector('[data-meeting-exact-start]').hidden = false;
+  review.hidden = false;
+
+  function updateReview() {
+    starts.value = date.value && confirmed ? date.value + 'T' + confirmed : '';
+    if (!confirmed) {
+      review.textContent = 'Confirm a start time to review this meeting.';
+      return;
+    }
+    const time = timeLabel.format(new Date('2000-01-01T' + confirmed + ':00Z'));
+    editTime.textContent = time + ' · Edit';
+    if (!starts.value) {
+      review.textContent = 'Start at ' + time + ' IST. Choose a date to see the full schedule.';
+      return;
+    }
+    // Represent wall time in UTC solely for time arithmetic. The server reads starts in IST.
+    const start = new Date(starts.value + ':00Z');
+    const end = new Date(start.getTime() + Number(duration.value) * 60000);
+    const startDay = dateLabel.format(start);
+    const endDay = dateLabel.format(end);
+    review.textContent = startDay + ' · ' + timeLabel.format(start) + ' to '
+      + (startDay === endDay ? '' : endDay + ', ') + timeLabel.format(end) + ' IST';
+  }
+
+  editTime.addEventListener('click', () => {
+    if (confirmed) {
+      const [h, m] = confirmed.split(':').map(Number);
+      hour.value = String(h % 12 || 12);
+      minute.value = pad(m);
+      period.value = h < 12 ? 'AM' : 'PM';
+    } else {
+      hour.value = '';
+      minute.value = '';
+      period.value = '';
+    }
+    hour.setCustomValidity('');
+    minute.setCustomValidity('');
+    dialog.showModal();
+    hour.select();
+  });
+  dialog.querySelector('[data-meeting-cancel-time]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', (event) => {
+    if (event.target !== dialog) return;
+    const bounds = dialog.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
+  });
+  for (const field of [hour, minute]) field.addEventListener('input', () => field.setCustomValidity(''));
+  timeForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const h = Number(hour.value);
+    const m = Number(minute.value);
+    hour.setCustomValidity(h < 1 || h > 12 ? 'Enter an hour from 1 to 12.' : '');
+    minute.setCustomValidity(m < 0 || m > 59 ? 'Enter a minute from 0 to 59.' : '');
+    if (!timeForm.reportValidity()) return;
+    confirmed = pad(h % 12 + (period.value === 'PM' ? 12 : 0)) + ':' + pad(m);
+    updateReview();
+    dialog.close();
+  });
+  date.addEventListener('input', updateReview);
+  duration.addEventListener('change', updateReview);
+  schedule.addEventListener('submit', (event) => {
+    if (starts.value) return;
+    event.preventDefault();
+    review.textContent = 'Use Set time to confirm the start time before saving.';
+    editTime.focus();
+  });
+  updateReview();
+}
+
 const businessFeed = document.querySelector('[data-business-refresh]');
 if (businessFeed) {
   const {businessId, businessRefresh} = businessFeed.dataset;
@@ -199,6 +318,36 @@ if (businessFeed) {
       let timer, request;
       label.hidden = false;
       pickers.set(picker, true);
+      const contact = picker.querySelector('[data-vendor-contact]');
+      if (contact) {
+        let pendingContact;
+        const showContact = async () => {
+          pendingContact?.abort();
+          contact.replaceChildren();
+          const vendor = select.value;
+          if (!vendor) return;
+          const controller = new AbortController();
+          pendingContact = controller;
+          const params = new URLSearchParams({p: 'business_lookup', mode: 'vendor_contact', job: picker.dataset.job, vendor});
+          try {
+            const response = await fetch('/?' + params, {signal: controller.signal});
+            if (!response.ok) throw new Error();
+            const {routes} = await response.json();
+            if (controller.signal.aborted || !picker.isConnected || select.value !== vendor) return;
+            for (const [label, href] of Object.entries(routes)) {
+              const link = document.createElement('a');
+              link.textContent = label + ' supplier';
+              link.href = href;
+              contact.append(link);
+            }
+            if (!contact.childElementCount) contact.textContent = 'This supplier has no phone or email on file.';
+          } catch (error) {
+            if (error.name !== 'AbortError' && !controller.signal.aborted) contact.textContent = 'Supplier contact is unavailable.';
+          }
+        };
+        select.addEventListener('change', showContact);
+        picker.closest('details')?.addEventListener('toggle', event => { if (event.currentTarget.open) showContact(); });
+      }
       input.addEventListener('input', () => {
         clearTimeout(timer);
         request?.abort();
