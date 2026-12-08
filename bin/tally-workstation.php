@@ -1,22 +1,45 @@
 <?php
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') exit(1);
-if ($argc!==2 || !is_readable($argv[1])) {
-    fwrite(STDERR,"Usage: php bin/tally-workstation.php /path/to/private-tally-config.php\n");
+$preview=$argc===3 && $argv[1]==='--preview';
+$configPath=$preview?$argv[2]:($argv[1]??'');
+if (($argc!==2 && !$preview) || !is_readable($configPath)) {
+    fwrite(STDERR,"Usage: php bin/tally-workstation.php [--preview] /path/to/private-tally-config.php\n");
     exit(1);
 }
 foreach (['core','business','companies','imports','connectors','tally-ingress'] as $module) require dirname(__DIR__).'/app/'.$module.'.php';
+if (!extension_loaded('simplexml') || !extension_loaded('dom')) {
+    fwrite(STDERR,"Enable the PHP SimpleXML and DOM extensions before running this connector.\n");
+    exit(1);
+}
 try {
-    $config=require $argv[1];
+    $config=require $configPath;
+    if (!is_array($config) || !is_string($config['company']??null) || trim($config['company'])==='') {
+        throw new RuntimeException('An exact Tally company name is required.');
+    }
     $org=(int)($config['workspace']??0);
     $key=$config['connector_key']??$config['ingress_key']??'';
     $company=(int)($config['azenta_company']??0);
-    if ($org<1 || !is_string($key) || strlen($key)<32 || empty($config['azenta_url'])) throw new RuntimeException('Configure the Azenta workspace, URL and ingress key.');
+    if (!$preview && ($org<1 || !is_string($key) || strlen($key)<32 || empty($config['azenta_url']))) {
+        throw new RuntimeException('Configure the Azenta workspace, URL and ingress key.');
+    }
+    if (!tallyWorkstationCompanyIsLoaded($config)) {
+        fwrite(STDERR,"The configured company was not found. Open it in Tally and copy its exact name into the private configuration.\n");
+        exit(1);
+    }
     $records=[];
     foreach (tallyBusinessRows($config) as $record) {
         if (count($records)>=IMPORT_LIMIT) throw new RuntimeException('Tally returned more than the allowed import size.');
         $records[]=$record;
     }
+    if ($preview) {
+        $counts=array_count_values(array_column($records,'kind'));
+        ksort($counts);
+        echo count($records)." records matched. No data was sent.\n";
+        foreach ($counts as $kind=>$count) echo $kind.': '.$count."\n";
+        exit(0);
+    }
+    if (!$records) throw new RuntimeException('No supported records found. Check the company and Tally reports.');
     $body=json_encode($records,JSON_THROW_ON_ERROR);
     $time=time();
     $headers=['Content-Type: application/json','Accept: application/json','X-Azenta-Workspace: '.$org,'X-Azenta-Timestamp: '.$time];
@@ -30,6 +53,6 @@ try {
     if (!isset($response['records'])) throw new RuntimeException('Unexpected Azenta response.');
     echo 'Azenta accepted '.(int)$response['records']." Tally records\n";
 } catch (Throwable $error) {
-    fwrite(STDERR,'Tally synchronization failed ('.get_class($error)."). Check the workstation and Azenta sync logs.\n");
+    fwrite(STDERR,'Tally '.($preview?'preview':'synchronization').' failed ('.get_class($error)."). Check the company, HTTP settings and report formats.\n");
     exit(1);
 }

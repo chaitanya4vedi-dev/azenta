@@ -370,7 +370,10 @@ function companySettingsPage(array $u): void {
     } else {
         form('business_tally_key',['company_id'=>$company]); endform('Create workstation key');
     }
-    echo '<p>From an Azenta checkout on the workstation, run <code>php bin/tally-workstation.php path/to/private-tally-config.php</code>. Schedule the same command for recurring updates.</p>';
+    echo '<p><a href="/?p=tally_workstation">Download the Windows workstation connector</a></p>';
+    echo '<ol><li>Extract the package on the computer that runs Tally. From the extracted folder, run <code>.\bin\Test-AzentaTally.ps1</code> in PowerShell to check port 9000.</li>';
+    echo '<li>With PHP 8.2+ and the SimpleXML and DOM extensions available, run <code>php bin/tally-workstation.php --preview "C:\path\private-tally-config.php"</code> to check local record counts.</li>';
+    echo '<li>When the company and counts are correct, run the same command without <code>--preview</code> to send the records. Windows Task Scheduler can repeat that command.</li></ol>';
     echo '<p><a href="/?p=imports&amp;company='.$company.'">Import a file or view the last sync</a></p></section>';
 }
 

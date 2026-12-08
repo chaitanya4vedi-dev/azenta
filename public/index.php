@@ -26,6 +26,17 @@ try {
     if ($_SERVER['REQUEST_METHOD']==='POST') action();
     if ($p==='health') { query('SELECT id,category FROM alerts LIMIT 1'); query('SELECT id FROM business_jobs LIMIT 1'); header('Content-Type: application/json'); echo '{"ok":true}'; exit; }
     $u=me();
+    if ($p==='tally_workstation') {
+        if (!$u || $u['role']!=='Admin') { http_response_code(403); exit; }
+        $bundle=dirname(__DIR__).'/bin/azenta-tally-workstation.zip';
+        if (!is_readable($bundle)) { http_response_code(404); exit; }
+        session_write_close();
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="azenta-tally-workstation.zip"');
+        header('Content-Length: '.filesize($bundle));
+        readfile($bundle);
+        exit;
+    }
     if ($p==='api') nativeApi($u,(string)($_GET['view']??'home'),(int)($_GET['id']??0),(int)($_GET['peer']??0),(int)($_GET['after']??0),(int)($_GET['before']??0));
     if ($p==='mobile_tasks') {
         header('Content-Type: application/json');

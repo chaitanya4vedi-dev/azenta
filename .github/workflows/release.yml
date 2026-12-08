@@ -123,6 +123,10 @@ jobs:
           set -euo pipefail
           npm pack livekit-client@2.15.13 --silent --pack-destination "$RUNNER_TEMP"
           tar -xOf "$RUNNER_TEMP/livekit-client-2.15.13.tgz" package/dist/livekit-client.umd.js > public/conference-sdk.js
+      - name: Package Tally workstation connector
+        run: |
+          zip -q bin/azenta-tally-workstation.zip README.md bin/Test-AzentaTally.ps1 bin/tally-workstation.php \
+            app/core.php app/business.php app/companies.php app/imports.php app/connectors.php app/tally-ingress.php
       - name: Activate verified release on MilesWeb
         env:
           DEPLOY_KEY: ${{ secrets.AZENTA_SSH_KEY }}

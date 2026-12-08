@@ -134,6 +134,21 @@ function zohoBusinessRows(array $config): Generator {
     }
 }
 
+function tallyWorkstationCompanyIsLoaded(array $config): bool {
+    $id='AzentaConnectedCompanies';
+    $request='<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>'.$id.'</ID></HEADER>'
+        .'<BODY><DESC><TDL><TDLMESSAGE><COLLECTION NAME="'.$id.'"><TYPE>Company</TYPE><NATIVEMETHOD>Name</NATIVEMETHOD>'
+        .'</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>';
+    $xml=tallyResponse($config,'Connected Companies',$request);
+    $expected=trim($config['company']);
+    foreach ($xml->xpath('//COMPANY')?:[] as $company) {
+        $name=trim((string)$company['NAME']);
+        if ($name==='' && isset($company->NAME)) $name=trim((string)$company->NAME);
+        if ($name===$expected) return true;
+    }
+    return false;
+}
+
 function tallyBusinessRows(array $config): Generator {
     $company=htmlspecialchars($config['company'],ENT_XML1|ENT_QUOTES,'UTF-8');
     $currency=businessCurrency($config['currency']??'INR');
