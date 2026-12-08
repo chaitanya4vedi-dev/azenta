@@ -58,7 +58,7 @@ Web and Android use the same MySQL data and access rules. Open business lists an
 
 ### Reminders, privacy and operations
 
-Run `php ~/azenta/current/bin/workspace-jobs.php` every minute in the host scheduler for overdue invoices, payment promises, direct Android release announcements, expired import cleanup and FCM push retry. This command can replace the standalone retry-only `bin/push.php` schedule.
+Run `php ~/azenta/current/bin/workspace-jobs.php` every minute in the host scheduler for overdue invoices, payment promises, direct Android release announcements, expired import cleanup and FCM push retry. Existing `bin/push.php` schedules also run these jobs.
 
 The privacy notice is available before sign-in and requires acknowledgment on new web and current Android account registration. The privacy center lets employees and workspace admins submit cases and see the grievance officer's replies. Platform admins can reply, update the case status and optionally share a direct number from the private config with that case's requester. Before public rollout, verify the operator's legal identity, actual hosting and backup locations, provider agreements and transfers, retention periods, and procedures for data-subject rights. The application records and routes rights requests for review by the grievance officer.
 
