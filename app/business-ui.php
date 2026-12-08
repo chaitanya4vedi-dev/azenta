@@ -5,9 +5,17 @@ function businessNav(array $u,string $page,int $company): void {
     $profile=businessCompany((int)$u['org'],$company);
     $profiles=companyProfiles((int)$u['org']);
     echo '<section class="business-bar"><nav class="business-nav" aria-label="Business workspace">';
+    $tools=[];
     foreach (['bills'=>'Outstanding bills','quotes'=>'Quotations','catalog'=>'Catalog','imports'=>'Accounting imports','companies'=>'Companies'] as $key=>$label) {
         if (($key==='catalog' && !businessLead($u)) || (in_array($key,['imports','companies'],true) && $u['role']!=='Admin')) continue;
-        echo '<a href="/?p='.$key.'&amp;company='.$company.'"'.($page===$key?' aria-current="page"':'').'>'.h($label).'</a>';
+        $link=' href="/?p='.$key.'&amp;company='.$company.'"'.($page===$key?' aria-current="page"':'').'>'.h($label).'</a>';
+        if (in_array($key,['catalog','imports','companies'],true)) {
+            $tools[$key]='<a'.$link;
+            echo '<a class="business-admin-link"'.$link;
+        } else echo '<a'.$link;
+    }
+    if ($tools && !androidBusinessView()) {
+        echo '<details class="business-nav-tools"><summary'.(isset($tools[$page])?' aria-current="page"':'').'>Tools</summary><div>'.implode('',$tools).'</div></details>';
     }
     echo '</nav>';
     if (count($profiles)>1) {
@@ -54,9 +62,21 @@ function businessList(array $u,string $kind): void {
     intro('Business workspace',$bill?'Outstanding bills':'Quotations',$bill?'Track receivables, payables and payment commitments.':'Collect vendor offers, compare configurations and issue customer quotations.');
     businessNav($u,$page,$company);
     businessRefreshMarker($page,0,businessWorkspaceRevision((int)$u['org']));
-    $search=trim(substr((string)($_GET['q']??''),0,100));
-    $filter=(string)($_GET['filter']??($bill?'outstanding':'all'));
+    $search=is_string($_GET['q']??null)?trim(substr($_GET['q'],0,100)):'';
+    $defaultFilter=$bill?'outstanding':'all';
     $options=$bill?['outstanding'=>'Outstanding','overdue'=>'Overdue','promised'=>'Promised','disputed'=>'Disputed','paid'=>'Paid','all'=>'All invoices']:['all'=>'All requests','open'=>'Open','quoted'=>'Quoted'];
+    $filter=is_string($_GET['filter']??null) && isset($options[$_GET['filter']])?$_GET['filter']:$defaultFilter;
+    if (!androidBusinessView()) {
+        $quickFilters=$bill?['outstanding','overdue','paid','all']:array_keys($options);
+        // Keep the selection visible when it came from an option outside the shortcuts.
+        $filterKeys=in_array($filter,$quickFilters,true)?$quickFilters:[...$quickFilters,$filter];
+        echo '<nav class="business-quick-filters" aria-label="'.($bill?'Invoice status':'Pricing request status').'">';
+        foreach ($filterKeys as $key) {
+            $url='/?'.http_build_query(['p'=>$page,'company'=>$company,'q'=>$search,'filter'=>$key]);
+            echo '<a href="'.h($url).'"'.($key===$filter?' aria-current="page"':'').'>'.h($options[$key]).'</a>';
+        }
+        echo '</nav>';
+    }
     businessFilter($page,$search,$options,$filter,$company);
     if (businessLead($u) && businessWritable($u)) {
         drawer($bill?'Add invoice':'New pricing request'); form('business_create',['kind'=>$kind,'company_id'=>$company]);
@@ -100,8 +120,12 @@ function businessList(array $u,string $kind): void {
     $cursor=max(0,(int)($_GET['before']??0));
     $cursorSql=$cursor?' AND j.id<?':'';
     $items=rows("SELECT j.id,j.title,j.currency,j.balance,j.due,j.promised,j.state,j.source,c.name AS party,c.kind AS party_kind,p.name AS product$base$cursorSql ORDER BY j.id DESC LIMIT 101",$cursor?[...$args,$cursor]:$args);
+    if (!androidBusinessView() && ($search!=='' || $filter!==$defaultFilter || $cursor)) {
+        $resetUrl='/?'.http_build_query(['p'=>$page,'company'=>$company]);
+        echo '<div class="business-list-actions"><a href="'.h($resetUrl).'">Reset view</a></div>';
+    }
     if (!$items) { emptyBox('No records match this view.'); echo '</div>'; return; }
-    echo '<div class="panel table-scroll"><table class="business-table business-list-table"><thead><tr><th scope="col">'.($bill?'Invoice':'Request').'</th><th scope="col">Party</th><th scope="col">'.($bill?'Outstanding':'Product').'</th>'.($bill?'<th scope="col">Due</th>':'').'<th scope="col">Status</th></tr></thead><tbody>';
+    echo '<div class="panel table-scroll business-records"><table class="business-table business-list-table" aria-label="'.($bill?'Invoices':'Pricing requests').'"><thead><tr><th scope="col">'.($bill?'Invoice':'Request').'</th><th scope="col">Party</th><th scope="col">'.($bill?'Outstanding':'Product').'</th>'.($bill?'<th scope="col">Due</th>':'').'<th scope="col">Status</th></tr></thead><tbody>';
     foreach (array_slice($items,0,100) as $item) {
         $pageLink=$bill?'bill':'quote';
         $late=$bill && $item['balance'] && $item['due'] && $item['due']<indiaToday();

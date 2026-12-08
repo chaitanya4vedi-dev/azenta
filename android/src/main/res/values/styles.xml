@@ -26,6 +26,6 @@
     </style>
     <style name="AzentaDialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
         <item name="android:fontFamily">@font/manrope</item>
-        <item name="android:colorAccent">#14645c</item>
+        <item name="android:colorAccent">@color/azenta_action</item>
     </style>
 </resources>

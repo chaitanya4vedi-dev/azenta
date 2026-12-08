@@ -262,7 +262,8 @@ public final class NativeAlerts extends JobService {
         String detail = chat && message != null && !message.isEmpty() ? message
                 : chat ? "A new message is waiting in your workspace."
                 : meeting ? "A meeting update is ready to review." : "Open Azenta to view the update.";
-        Notification notification = new Notification.Builder(ctx, channel).setSmallIcon(R.drawable.notification_mark).setColor(0xff14645c)
+        Notification notification = new Notification.Builder(ctx, channel)
+                .setSmallIcon(R.drawable.notification_mark).setColor(ctx.getColor(R.color.azenta_brand_ink))
                 .setContentTitle(kind).setContentText(detail)
                 .setCategory(chat ? Notification.CATEGORY_MESSAGE : meeting ? Notification.CATEGORY_EVENT : Notification.CATEGORY_STATUS)
                 .setContentIntent(intent).setOnlyAlertOnce(true)

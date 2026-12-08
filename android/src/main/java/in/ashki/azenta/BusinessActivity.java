@@ -66,12 +66,10 @@ public final class BusinessActivity extends Activity {
         });
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(14), dp(6), dp(14), dp(6));
-        bar.setMinimumHeight(dp(58));
-        Button back = new Button(this);
-        back.setText("Back");
-        back.setOnClickListener(v -> onBackPressed());
-        bar.addView(back);
+        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
+        bar.setMinimumHeight(dp(64));
+        bar.addView(WorkspaceIcon.toolbarButton(this, "back", "Back", this::onBackPressed),
+                new LinearLayout.LayoutParams(dp(48), dp(48)));
         TextView title = new TextView(this);
         title.setText("Azenta");
         title.setTextColor(Color.WHITE);
@@ -80,7 +78,11 @@ public final class BusinessActivity extends Activity {
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setTypeface(getResources().getFont(R.font.manrope));
         title.setFontVariationSettings("'wght' 700");
-        title.setPadding(dp(14), 0, 0, 0);
+        title.setPaddingRelative(dp(10), 0, dp(4), 0);
+        var mark = getDrawable(R.drawable.icon);
+        mark.setBounds(0, 0, dp(24), dp(24));
+        title.setCompoundDrawablesRelative(mark, null, null, null);
+        title.setCompoundDrawablePadding(dp(6));
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         print = new Button(this);
         print.setText("Print / save PDF");

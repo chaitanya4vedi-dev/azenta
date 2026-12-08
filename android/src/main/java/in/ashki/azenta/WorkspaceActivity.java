@@ -49,7 +49,8 @@ public final class WorkspaceActivity extends Activity {
     private static final int ALLOW_INSTALL = 702;
     private JSONObject currentData;
     private LinearLayout root,toolbar,bottom,body;
-    private View toolbarInbox, toolbarBack, toolbarMark;
+    private FrameLayout toolbarInbox, bottomRegion;
+    private View toolbarBack;
     private TextView inboxBadge;
     private long latestActivity = -1;
     private int unreadActivity;
@@ -123,23 +124,25 @@ public final class WorkspaceActivity extends Activity {
 
         toolbar = row();
         toolbar.setBackgroundColor(FOREST);
-        toolbar.setPadding(dp(14), 0, dp(8), 0);
-        root.addView(toolbar, lp(-1, 60));
-        toolbarBack = action("Back", this::onBackPressed);
+        toolbar.setPadding(dp(12), 0, dp(12), 0);
+        root.addView(toolbar, lp(-1, 64));
+        toolbarBack = WorkspaceIcon.toolbarButton(this, "back", "Back", this::onBackPressed);
         toolbarBack.setVisibility(View.GONE);
-        toolbar.addView(toolbarBack, lp(-2, -2));
+        toolbar.addView(toolbarBack, lp(48, 48));
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.icon);
-        toolbarMark = mark;
-        toolbar.addView(mark, lp(34, 34));
+        LinearLayout.LayoutParams markParams = lp(28, 28);
+        markParams.setMarginStart(dp(8));
+        toolbar.addView(mark, markParams);
         toolbarTitle = txt("Azenta", 19, WHITE, true);
         toolbarTitle.setSingleLine();
         toolbarTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams titleParams = lp(0, -2);
         titleParams.weight = 1;
-        titleParams.leftMargin = dp(10);
+        titleParams.setMarginStart(dp(9));
+        titleParams.setMarginEnd(dp(10));
         toolbar.addView(toolbarTitle, titleParams);
-        toolbarInbox = iconButton("inbox", "Open inbox", () -> open("inbox"));
+        toolbarInbox = WorkspaceIcon.toolbarButton(this, "inbox", "Open inbox", () -> open("inbox"));
         inboxBadge = txt("", 10, WHITE, true);
         inboxBadge.setGravity(Gravity.CENTER);
         inboxBadge.setPadding(dp(3), 0, dp(3), 0);
@@ -147,10 +150,12 @@ public final class WorkspaceActivity extends Activity {
         inboxBadge.setVisibility(View.GONE);
         FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams(-2, dp(16), Gravity.TOP | Gravity.END);
         badge.setMargins(0, dp(3), dp(1), 0);
-        ((FrameLayout) toolbarInbox).addView(inboxBadge, badge);
+        toolbarInbox.addView(inboxBadge, badge);
         toolbarInbox.setVisibility(View.GONE);
         toolbar.addView(toolbarInbox, lp(48, 48));
-        toolbar.addView(iconButton("menu", "More options", this::openMore), lp(48, 48));
+        LinearLayout.LayoutParams menuParams = lp(48, 48);
+        menuParams.setMarginStart(dp(8));
+        toolbar.addView(WorkspaceIcon.toolbarButton(this, "menu", "More options", this::openMore), menuParams);
 
         scroll = new ScrollView(this);
         scroll.setBackgroundColor(CANVAS);
@@ -164,12 +169,18 @@ public final class WorkspaceActivity extends Activity {
         chatComposer = col();
         chatComposer.setVisibility(View.GONE);
         root.addView(chatComposer, lp(-1, -2));
+        bottomRegion = new FrameLayout(this);
+        bottomRegion.setBackgroundColor(CANVAS);
+        bottomRegion.setPadding(dp(10), dp(5), dp(10), dp(8));
+        bottomRegion.setVisibility(View.GONE);
         bottom = row();
         bottom.setGravity(Gravity.CENTER);
-        bottom.setPadding(dp(5), dp(3), dp(5), dp(3));
-        bottom.setBackgroundColor(WHITE);
-        bottom.setVisibility(View.GONE);
-        root.addView(bottom, lp(-1, -2));
+        bottom.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable dock = bg(WHITE, 17);
+        dock.setStroke(dp(1), LINE);
+        bottom.setBackground(dock);
+        bottomRegion.addView(bottom, new FrameLayout.LayoutParams(-1, -2));
+        root.addView(bottomRegion, lp(-1, -2));
         setContentView(root);
 
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
@@ -186,17 +197,6 @@ public final class WorkspaceActivity extends Activity {
             return insets;
         });
         ViewCompat.requestApplyInsets(root);
-    }
-
-    private View iconButton(String symbol, String description, Runnable action) {
-        FrameLayout button = new FrameLayout(this);
-        button.setContentDescription(description);
-        button.setFocusable(true);
-        button.setBackgroundResource(R.drawable.action_button);
-        button.addView(new WorkspaceIcon(this, symbol, WHITE),
-                new FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER));
-        button.setOnClickListener(view -> action.run());
-        return button;
     }
 
     private GradientDrawable outline(int fill) {
@@ -232,16 +232,15 @@ public final class WorkspaceActivity extends Activity {
     private void addAction(String text,Runnable callback){LinearLayout.LayoutParams p=lp(-2,-2);p.bottomMargin=dp(8);body.addView(action(text,callback),p);}
     private void chipRow(String[] names,String selected,java.util.function.Consumer<String> choose){
         HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);LinearLayout items=row();
-        for(String name:names){TextView c=txt(name,12,name.equals(selected)?WHITE:GREEN,true);c.setGravity(Gravity.CENTER);c.setPadding(dp(13),dp(9),dp(13),dp(9));c.setBackground(bg(name.equals(selected)?GREEN:PALE,2));LinearLayout.LayoutParams p=lp(-2,36);p.rightMargin=dp(7);items.addView(c,p);c.setOnClickListener(v->choose.accept(name));}
-        rail.addView(items);LinearLayout.LayoutParams p=lp(-1,42);p.bottomMargin=dp(12);body.addView(rail,p);
+        for(String name:names){TextView c=txt(name,12,name.equals(selected)?WHITE:GREEN,true);c.setGravity(Gravity.CENTER);c.setPadding(dp(13),dp(9),dp(13),dp(9));c.setBackground(bg(name.equals(selected)?GREEN:PALE,10));c.setMinHeight(dp(44));LinearLayout.LayoutParams p=lp(-2,-2);p.rightMargin=dp(7);items.addView(c,p);c.setOnClickListener(v->choose.accept(name));}
+        rail.addView(items);LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(12);body.addView(rail,p);
     }
     private void updateNavigationVisibility() {
         boolean signedIn = currentData != null && currentData.has("user");
         boolean canGoBack = signedIn ? !"home".equals(currentView) : !"login".equals(authMode);
         toolbarBack.setVisibility(canGoBack ? View.VISIBLE : View.GONE);
-        toolbarMark.setVisibility(canGoBack ? View.GONE : View.VISIBLE);
         toolbarInbox.setVisibility(signedIn ? View.VISIBLE : View.GONE);
-        bottom.setVisibility(signedIn && !keyboardVisible ? View.VISIBLE : View.GONE);
+        bottomRegion.setVisibility(signedIn && !keyboardVisible ? View.VISIBLE : View.GONE);
     }
 
     private void drawBottom() {
@@ -261,14 +260,15 @@ public final class WorkspaceActivity extends Activity {
             boolean selected = destination.equals(active);
             LinearLayout tab = col();
             tab.setGravity(Gravity.CENTER);
-            tab.setPadding(dp(1), dp(6), dp(1), dp(6));
-            tab.setMinimumHeight(dp(56));
+            tab.setPadding(dp(2), dp(5), dp(2), dp(5));
+            tab.setMinimumHeight(dp(52));
             tab.setSelected(selected);
             tab.setFocusable(true);
             tab.setContentDescription(labels[i]);
-            tab.setBackgroundResource(R.drawable.action_button);
-            tab.addView(new WorkspaceIcon(this, destination, WHITE), lp(22, 22));
-            TextView caption = txt(labels[i], 11, WHITE, true);
+            tab.setBackgroundResource(R.drawable.navigation_tab);
+            int tone = selected ? GREEN : MUTED;
+            tab.addView(new WorkspaceIcon(this, destination, tone), lp(21, 21));
+            TextView caption = txt(labels[i], 11, selected ? FOREST : MUTED, selected);
             caption.setGravity(Gravity.CENTER);
             caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             tab.addView(caption, lp(-1, -2));

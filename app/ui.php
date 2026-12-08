@@ -61,7 +61,9 @@ function navShell(array $u,string $p): void {
         echo '<div><main class="content embedded">';
         return;
     }
-    echo '<div class="shell"><aside>'; brand(); echo '<p class="workspace">'.h($u['workspace']).'</p><nav>';
+    echo '<div class="shell"><aside>';
+    brand();
+    echo '<p class="workspace">'.h($u['workspace']).'</p>';
     $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'activity'=>['Activity','◉'],'bills'=>['Outstanding bills','▧'],'quotes'=>['Quotations','▥'],'privacy_cases'=>['Privacy & grievances','◇'],'account'=>['Account & license','◇']];
     if ($u['platform']) $items['platform']=['Platform admin','⚙'];
     $quick=['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','bills'=>'Business','activity'=>'Activity'];
@@ -74,10 +76,16 @@ function navShell(array $u,string $p): void {
         default=>$p,
     };
     $mobileActive=in_array($p,['bill','quotes','quote','catalog','catalog_item','imports','companies'],true)?'bills':$active;
+    $links='';
     foreach ($items as $key=>[$label,$symbol]) {
-        echo '<a '.(isset($quick[$key])?'data-quick ':'').($key===$active?'aria-current="page" ':'').'href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
+        $links.='<a '.($key===$active?'aria-current="page" ':'').'href="/?p='.$key.'"><span aria-hidden="true">'.$symbol.'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
     }
-    echo '</nav><div class="identity"><strong>'.h($u['name']).'</strong><small>'.h($u['role']).'</small>'; form('logout'); endform('Sign out'); echo '</div></aside><nav class="thumbnav" aria-label="Quick navigation">';
+    echo '<nav class="desktop-workspace-nav" aria-label="Workspace navigation">'.$links.'</nav>';
+    echo '<details class="mobile-workspace-menu"><summary>Menu</summary><div class="mobile-menu-body"><nav aria-label="Workspace menu">'.$links.'</nav>';
+    form('logout'); endform('Sign out');
+    echo '</div></details><div class="identity"><strong>'.h($u['name']).'</strong><small>'.h($u['role']).'</small>';
+    form('logout'); endform('Sign out');
+    echo '</div></aside><nav class="thumbnav" aria-label="Quick navigation">';
     foreach ($quick as $key=>$label) {
         echo '<a '.($mobileActive===$key?'aria-current="page" ':'').'href="/?p='.$key.'"><span aria-hidden="true">'.$items[$key][1].'</span>'.$label.($key==='activity'?' <small class="activity-count" hidden></small>':'').'</a>';
     }

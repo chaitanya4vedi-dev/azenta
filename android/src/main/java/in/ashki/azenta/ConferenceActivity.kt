@@ -140,10 +140,14 @@ class ConferenceActivity : Activity() {
             insets
         }
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(control("Back") { finish() }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(12) })
+        header.addView(WorkspaceIcon.toolbarButton(this, "back", "Back") { finish() },
+            LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(10) })
         header.addView(text(title.ifBlank { "Azenta call" }, 23, true).apply {
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
+            val mark = getDrawable(R.drawable.icon)?.apply { setBounds(0, 0, dp(28), dp(28)) }
+            setCompoundDrawablesRelative(mark, null, null, null)
+            compoundDrawablePadding = dp(8)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(header)
         status = text("", 14).apply {

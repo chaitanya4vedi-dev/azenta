@@ -2,9 +2,12 @@ package in.ashki.azenta;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
 
 final class WorkspaceIcon extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -19,6 +22,18 @@ final class WorkspaceIcon extends View {
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
+    static FrameLayout toolbarButton(Context context, String symbol, String label, Runnable action) {
+        FrameLayout button = new FrameLayout(context);
+        button.setContentDescription(label);
+        button.setFocusable(true);
+        button.setBackgroundResource(R.drawable.toolbar_button);
+        int size = Math.round(22 * context.getResources().getDisplayMetrics().density);
+        button.addView(new WorkspaceIcon(context, symbol, Color.WHITE),
+                new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        button.setOnClickListener(view -> action.run());
+        return button;
     }
 
     @Override protected void onDraw(Canvas canvas) {
