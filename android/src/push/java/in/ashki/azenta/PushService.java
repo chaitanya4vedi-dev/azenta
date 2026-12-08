@@ -1,12 +1,17 @@
 package in.ashki.azenta;
 
+import android.content.Context;
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
 
 public final class PushService extends FirebaseMessagingService {
     @Override public void onNewToken(String token) {
-        getSharedPreferences("inbox", 0).edit().putString("token", token).apply();
-        NativeAlerts.schedulePushSync(this);
+        registerToken(this, token);
+    }
+
+    static void registerToken(Context context, String token) {
+        context.getSharedPreferences("inbox", 0).edit().putString("token", token).apply();
+        NativeAlerts.schedulePushSync(context);
     }
 
     @Override public void onMessageReceived(RemoteMessage message) {
