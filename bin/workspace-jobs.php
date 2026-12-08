@@ -30,11 +30,13 @@ $manifest=dirname(__DIR__).'/public/android/release.json';
 if (is_readable($manifest)) {
     $release=json_decode(file_get_contents($manifest),true);
     $version=$release['versionCode']??null;
-    if (is_int($version) && $version>0 && ($release['delivery']??'')==='direct' && is_readable(dirname(__DIR__).'/public/android/azenta-'.$version.'.apk')) {
-        txn(function() use($version) {
+    $delivery=$release['delivery']??'';
+    if (is_int($version) && $version>0 && in_array($delivery,['direct','review'],true) && is_readable(dirname(__DIR__).'/public/android/azenta-'.$version.'.apk')) {
+        txn(function() use($version,$delivery) {
             if (!query('INSERT IGNORE INTO android_release_announcements(version,published) VALUES(?,UTC_TIMESTAMP())',[$version])->rowCount()) return;
             $users=array_column(rows('SELECT id FROM users WHERE enabled=1 ORDER BY id'),'id');
-            addAlerts($users,'updates','Azenta update available','/?p=app_update&id='.$version,'Version 1.'.$version.' is ready to install.');
+            $detail='Version 1.'.$version.($delivery==='direct'?' is ready to install.':' is available from the Azenta website.');
+            addAlerts($users,'updates','Azenta update available','/?p=app_update&id='.$version,$detail);
         });
     }
 }

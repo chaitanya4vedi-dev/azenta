@@ -1426,8 +1426,9 @@ public final class WorkspaceActivity extends Activity {
 
     private void showUpdate(JSONObject release, boolean manual) {
         if (isFinishing() || isDestroyed() || updateDownloading || (updateDialog != null && updateDialog.isShowing())) return;
-        if (!"direct".equals(release.optString("delivery"))) {
-            if (manual) toast("Android distribution is under review.");
+        String delivery = release.optString("delivery");
+        if (!"direct".equals(delivery) && !"review".equals(delivery)) {
+            if (manual) toast("No Android download is currently published.");
             return;
         }
         int version = release.optInt("versionCode");
@@ -1437,12 +1438,29 @@ public final class WorkspaceActivity extends Activity {
         }
         if (!manual && version <= getPreferences(0).getInt("offered_version", 0)) return;
         getPreferences(0).edit().putInt("offered_version", version).apply();
+        if ("review".equals(delivery)) {
+            updateDialog = new AlertDialog.Builder(this)
+                    .setTitle("Azenta update available")
+                    .setMessage("Version " + release.optString("versionName") + " is available on the Azenta website.")
+                    .setNegativeButton("Later", null)
+                    .setPositiveButton("View release", (dialog, button) -> openReleaseWebsite())
+                    .show();
+            return;
+        }
         updateDialog = new AlertDialog.Builder(this)
                 .setTitle("Update Azenta")
                 .setMessage("Version " + release.optString("versionName") + " is available.")
                 .setNegativeButton("Later", null)
                 .setPositiveButton("Download", (dialog, button) -> fetchUpdate(version, release.optString("sha256")))
                 .show();
+    }
+
+    private void openReleaseWebsite() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(NativeAlerts.ORIGIN + "/?p=app_update")));
+        } catch (ActivityNotFoundException unavailable) {
+            toast("Open azenta.ashki.in in your browser to view the release.");
+        }
     }
 
     private void fetchUpdate(int version, String hash) {

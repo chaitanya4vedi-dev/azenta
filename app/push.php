@@ -30,7 +30,8 @@ function dispatchPendingPush(int $org=0,int $user=0): void {
     $scope=''; $params=[];
     if ($org) { $scope.=' AND u.org=?'; $params[]=$org; }
     if ($user) { $scope.=' AND d.user_id=?'; $params[]=$user; }
-    $eligible="a.read_at IS NULL AND a.created>=UTC_TIMESTAMP()-INTERVAL 1 DAY
+    $eligible="a.read_at IS NULL AND (a.created>=UTC_TIMESTAMP()-INTERVAL 1 DAY
+        OR (a.category='updates' AND a.created>=UTC_TIMESTAMP()-INTERVAL 7 DAY))
         AND NOT EXISTS(SELECT 1 FROM notification_preferences n WHERE n.user_id=a.user_id AND n.category=a.category AND n.device_enabled=0)";
     $devices=rows("SELECT d.token_hash,d.user_id FROM devices d JOIN users u ON u.id=d.user_id AND u.enabled=1 WHERE d.retry_at<=UTC_TIMESTAMP()$scope AND EXISTS(SELECT 1 FROM alerts a WHERE a.user_id=d.user_id AND a.id>d.delivered AND $eligible) ORDER BY d.retry_at,d.delivered LIMIT 100",$params);
     if (!$devices) return;
@@ -51,8 +52,9 @@ function dispatchPendingPush(int $org=0,int $user=0): void {
                 $data=['event'=>'sync','user'=>(string)$device['user_id'],'alert'=>(string)$device['id'],
                     'kind'=>$device['kind'],'category'=>$device['category'],'destination'=>$device['destination']];
                 $android=['priority'=>'HIGH','ttl'=>'86400s'];
-                if ($device['category']==='chat') $data['detail']=$device['detail'];
+                if (in_array($device['category'],['chat','updates'],true)) $data['detail']=$device['detail'];
                 else $android['collapse_key']='azenta-inbox';
+                if ($device['category']==='updates') $android['ttl']='604800s';
                 try { $accessToken??=pushAccessToken($key); }
                 catch (Throwable $error) {
                     query('UPDATE devices SET retry_at=UTC_TIMESTAMP()+INTERVAL 1 MINUTE,last_push_code=0 WHERE token_hash=? AND user_id=?',[$hash,$device['user_id']]);

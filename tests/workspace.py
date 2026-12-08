@@ -10,6 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from html import unescape
+from pathlib import Path
 from uuid import uuid4
 
 BASE = "http://127.0.0.1:8890"
@@ -437,3 +438,20 @@ assert "Workstation fixture invoice" not in admin.request("/?p=bills")
 admin.post("/?p=companies&company=" + company, "business_tally_revoke", company_id=company)
 assert post_tally(company, 401)["error"]
 print("Passed: one-time Tally key, company-specific sync and key revocation.")
+
+android_dir = Path("public/android")
+manifest = android_dir / "release.json"
+fixture = android_dir / "azenta-99.apk"
+android_dir.mkdir(exist_ok=True)
+if not manifest.exists() and not fixture.exists():
+    try:
+        manifest.write_text(json.dumps({"versionCode": 99, "versionName": "1.99", "delivery": "review"}))
+        fixture.write_bytes(b"fixture")
+        for _ in range(2):
+            subprocess.run(["php", "bin/workspace-jobs.php", "--release-only"], check=True)
+        updates = json.loads(admin.request("/?p=api&view=inbox&category=updates"))
+        assert sum(row["destination"] == "/?p=app_update&id=99" for row in updates["items"]) == 1
+        assert "azenta-99.apk" in Browser().request("/?p=app_update")
+    finally:
+        fixture.unlink(missing_ok=True)
+        manifest.unlink(missing_ok=True)

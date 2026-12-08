@@ -71,7 +71,16 @@ try {
         if ($u) navShell($u,$p);
         if (isset($_SESSION['notice'])) { echo '<p class="notice" role="status">'.h($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
         if (isset($_SESSION['secret'])) { $secret=$_SESSION['secret']; unset($_SESSION['secret']); echo '<section class="notice"><strong>Save this now</strong><p>'.h($secret).'</p></section>'; }
-        if (!$u) { if ($p==='privacy') privacyPage(null); else authPage($p); }
+        if (!$u) {
+            if ($p==='privacy') privacyPage(null);
+            elseif ($p==='app_update') {
+                echo '<main class="content">';
+                brand();
+                intro('Android','Azenta application update');
+                androidDownload(true);
+                echo '</main>';
+            } else authPage($p);
+        }
         else {
             if ($u['expires']<indiaToday()) echo '<p class="notice">License expired. Workspace records are read-only.</p>';
             if ($p==='home'||$p==='objectives') overview($u,$p==='home');
