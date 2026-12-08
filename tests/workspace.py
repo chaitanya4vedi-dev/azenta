@@ -1,5 +1,7 @@
 """HTTP regression coverage. Run against an empty disposable Azenta database."""
 import http.cookiejar
+import io
+import zipfile
 import json
 import re
 import time
@@ -33,6 +35,9 @@ class Browser:
     def post(self, path, action, expected=200, **fields):
         page = self.request(path)
         match = re.search(r'name="csrf" value="([^"]+)"', page)
+        if action in ('register', 'join'):
+            fields.setdefault('privacy_version', re.search(r'name="privacy_version" value="([^"]+)"', page)[1])
+            fields.setdefault('privacy_ack', '1')
         assert match, page[-500:]
         return self.request(path, dict(fields, csrf=match[1], action=action), expected)
 
@@ -51,8 +56,29 @@ class Browser:
             assert response.status == 200
             return response.read().decode()
 
+    def accounting_upload(self, source, kind, filename, content):
+        path = "/?p=imports"
+        csrf = re.search(r'name="csrf" value="([^"]+)"', self.request(path))[1]
+        boundary = "Azenta" + uuid4().hex
+        fields = dict(action="business_import", csrf=csrf, source=source, kind=kind, currency="INR", sheet=1)
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+                 for key, value in fields.items()]
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="import"; filename="{filename}"\r\n'
+                     'Content-Type: application/octet-stream\r\n\r\n'.encode() + content + b"\r\n")
+        request = urllib.request.Request(BASE + path, b"".join(parts) + f"--{boundary}--\r\n".encode(), headers={
+            "Content-Type": "multipart/form-data; boundary=" + boundary})
+        with self.http.open(request, timeout=10) as response:
+            return response.read().decode()
+
+    def commit_accounting(self, preview, kind):
+        token = re.search(r'name="preview" value="([^"]+)"', preview)[1]
+        fields = dict(kind=kind, preview=token)
+        for index, group in re.findall(r'<select name="mapping\[(\d+)\]">(.*?)</select>', preview):
+            fields[f'mapping[{index}]'] = re.search(r'<option value="([^"]*)" selected>', group)[1]
+        return self.post("/?p=imports", "business_import_commit", **fields)
+
     def register(self, name):
-        return self.post("/?p=register", "register", name=name, workspace=name,
+        return self.post("/?p=register", "register", name=name, workspace=name + suffix,
                          email=name + suffix + "@example.org", password=password)
 
 
@@ -63,6 +89,8 @@ for attempt in range(20):
         break
     except urllib.error.URLError:
         time.sleep(.25)
+admin.post("/?p=register", "register", expected=422, name="No acknowledgement", workspace="No acknowledgement",
+           email="noack" + suffix + "@example.org", password=password, privacy_ack="")
 assert "recovery code" in admin.register("Alpha")
 assert "recovery code" in outside.register("Beta")
 native = lambda browser: json.loads(browser.request("/?p=native"))
@@ -102,7 +130,7 @@ assert dm.count("Private renewal details") == 1
 assert "Private renewal details" not in employee.request("/?p=messages")
 outside.request("/?p=messages&id=" + str(leader), expected=422)
 events = json.loads(employee.request("/?p=native&user=" + str(member)))["events"]
-assert any(row["kind"] == "New chat message" for row in events)
+assert any(row["kind"] == "New chat message" and row["category"] == "chat" and row["detail"] == "Alpha · Direct message" for row in events)
 assert any(row["kind"] == "Task assigned" for row in events)
 native_tasks = json.loads(employee.request("/?p=api&view=tasks"))
 assert any(row["id"] == int(task) and row["owner"] == member for row in native_tasks["items"])
@@ -176,7 +204,7 @@ revised = employee.upload(path, goal, "revised.txt", "Version two", document)
 assert "Include totals" in revised and "v2" in revised
 assert "Team workload" in admin.request("/")
 subprocess.run(["php", "bin/platform-admin.php", str(leader)], check=True)
-org = re.search(r'name="org" value="(\d+)"', admin.request("/?p=platform"))[1]
+org = re.search(r'<h2>Alpha' + suffix + r'</h2>.*?name="org" value="(\d+)"', admin.request("/?p=platform"))[1]
 admin.post("/?p=platform", "license", org=org, plan="Licensed", expires="2020-01-01", seats=15)
 assert "read-only" in employee.request("/")
 assert json.loads(employee.request(discussion_api))["readOnly"]
@@ -190,3 +218,126 @@ employee.post("/?p=login", "login", email=email, password=password)
 assert "Close six renewals" in employee.request("/")
 print("Passed: registration, invitation, role scope, task ownership, progress, private chat, retry deduplication, notification feed, meetings, tenant isolation, CSRF and login.")
 
+
+
+assert "Privacy notice" in Browser().request("/?p=privacy")
+admin.request("/?p=operations")
+assert "Current notice acknowledged." in employee.request("/?p=privacy")
+case = employee.post("/?p=privacy_cases", "privacy_open", category="Access or export",
+                     subject="Data access request " + suffix, body="Please provide my information.")
+case_id = re.search(r'Private case #(\d+)', case)[1]
+case_path = "/?p=privacy_case&id=" + case_id
+outside.request(case_path, expected=422)
+admin.post(case_path, "privacy_reply", status="Resolved", body="Request completed.", case=case_id)
+assert "Request completed." in employee.request(case_path)
+assert "Data access request" in admin.request("/?p=privacy_queue")
+
+csv = """kind,external_id,name,phone,email,details,party_id,party_kind,currency,amount,balance,due
+customer,C-1,Orbit Industries,+919000000123,billing@example.org,Ahmedabad,,,,,,
+vendor,V-1,North Vendor,+919000000124,sales@example.org,,,,,,,
+vendor,V-2,South Vendor,+919000000125,sales@example.org,,,,,,,
+product,P-1,Lenovo Workstation,,,32 GB and 1 TB,,,,,,
+bill,INV-44,Invoice INV-44,,,,C-1,customer,INR,40000,32000,2026-11-01
+"""
+preview = admin.accounting_upload("tally", "combined", "accounting.csv", csv.encode())
+assert "Review import" in preview and "Orbit Industries" in preview
+assert "Invoice INV-44" not in admin.request("/?p=bills")
+assert "5 source records processed" in admin.commit_accounting(preview, "combined")
+bills = admin.request("/?p=bills")
+bill = re.search(r'p=bill&amp;id=(\d+)">Invoice INV-44', bills)[1]
+bill_path = "/?p=bill&id=" + bill
+assert "32,000.00" in bills and "Overdue" in bills
+employee.request(bill_path, expected=422)
+outside.request(bill_path, expected=422)
+admin.post(bill_path, "business_assign", kind="bill", job=bill,
+           **{"assignees[]": member})
+employee.post(bill_path, "business_followup", kind="bill", job=bill, method="Phone", outcome="Payment promised",
+              promised="2026-12-11T14:30", timezone="Asia/Kolkata", details="Spoke with the finance lead.")
+assert "2026-12-11 14:30 IST" in admin.request(bill_path)
+admin_inbox = json.loads(admin.request("/?p=api&view=inbox&category=collections"))
+assert any(item["kind"] == "Payment promised" for item in admin_inbox["items"])
+employee.post("/?p=notifications", "notification_settings", **{"categories[]": "chat"})
+employee_alerts = json.loads(employee.request(feed_path + "&after=" + str(first_alerts["latest"])))["events"]
+assert any(item["kind"] == "Payment promised" and item["device_enabled"] == 0 for item in employee_alerts)
+
+preview = admin.accounting_upload("tally", "combined", "accounting.csv", csv.replace("40000,32000", "40000,20000").encode())
+admin.commit_accounting(preview, "combined")
+refreshed = admin.request(bill_path)
+assert "20,000.00" in refreshed and "Spoke with the finance lead." in refreshed
+assert admin.request("/?p=bills").count("Invoice INV-44") == 1
+subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
+subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
+assert admin.request(bill_path).count("Invoice overdue") == 1
+
+xml = b"""<ENVELOPE><LEDGER NAME="Tally XML customer"><GUID>l-400</GUID><PARENT>Sundry Debtors</PARENT>
+<LEDGERMOBILE>+919000000126</LEDGERMOBILE></LEDGER><STOCKITEM NAME="Tally XML item"><GUID>p-400</GUID></STOCKITEM>
+<BILLFIXED><BILLNAME>XML invoice</BILLNAME><BILLPARTY>Tally XML customer</BILLPARTY><BILLDATE>20261205</BILLDATE><BILLDUE>20261230</BILLDUE></BILLFIXED><BILLCL>1250.00 Dr</BILLCL></ENVELOPE>"""
+preview = admin.accounting_upload("tally", "auto", "tally.xml", xml)
+assert "3 records recognized" in preview
+assert "3 source records processed" in admin.commit_accounting(preview, "combined")
+assert "XML invoice" in admin.request("/?p=bills")
+assert "Tally XML item" in admin.request("/?p=catalog")
+voucher = b"""<ENVELOPE><VOUCHER VCHTYPE="Sales"><DATE>20261205</DATE><VOUCHERNUMBER>XML invoice</VOUCHERNUMBER>
+<PARTYLEDGERNAME>Tally XML customer</PARTYLEDGERNAME><NARRATION>Workstation sale</NARRATION>
+<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Tally XML item</STOCKITEMNAME><BILLEDQTY>1 No</BILLEDQTY><AMOUNT>5000</AMOUNT></ALLINVENTORYENTRIES.LIST>
+<ALLLEDGERENTRIES.LIST><LEDGERNAME>Tally XML customer</LEDGERNAME><AMOUNT>-5000</AMOUNT>
+<BILLALLOCATIONS.LIST><NAME>XML invoice</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>-5000</AMOUNT></BILLALLOCATIONS.LIST>
+</ALLLEDGERENTRIES.LIST></VOUCHER></ENVELOPE>"""
+admin.commit_accounting(admin.accounting_upload("tally", "auto", "invoice.xml", voucher), "combined")
+bills_with_voucher = admin.request("/?p=bills")
+assert bills_with_voucher.count("XML invoice") == 1
+xml_bill = re.search(r'p=bill&amp;id=(\d+)">XML invoice', bills_with_voucher)[1]
+assert "1,250.00 of 5,000.00" in admin.request("/?p=bill&id=" + xml_bill)
+admin.commit_accounting(admin.accounting_upload("tally", "auto", "next-invoice.xml", voucher.replace(b"XML invoice", b"Later voucher")), "combined")
+all_invoices = admin.request("/?p=bills&filter=all")
+assert "Later voucher" in all_invoices and "Balance unknown" in all_invoices
+assert "Later voucher" not in admin.request("/?p=bills")
+
+xlsx = io.BytesIO()
+with zipfile.ZipFile(xlsx, "w") as book:
+    book.writestr("xl/worksheets/sheet1.xml", '<worksheet><sheetData>'
+                  '<row r="1"><c r="A1" t="inlineStr"><is><t>Product listing</t></is></c></row>'
+                  '<row r="2"><c r="A2" t="inlineStr"><is><t>Item ID</t></is></c><c r="C2" t="inlineStr"><is><t>Item Name</t></is></c></row>'
+                  '<row r="3"><c r="A3" t="inlineStr"><is><t>ZO-001</t></is></c><c r="C3" t="inlineStr"><is><t>Zoho monitor</t></is></c></row>'
+                  '</sheetData></worksheet>')
+preview = admin.accounting_upload("zoho", "auto", "zoho.xlsx", xlsx.getvalue())
+assert "Zoho monitor" in preview
+assert "1 source records processed" in admin.commit_accounting(preview, "product")
+assert "Zoho monitor" in admin.request("/?p=catalog")
+
+quote_page = admin.request("/?p=quotes")
+product_id = re.search(r'<option value="(\d+)">Lenovo Workstation · Product', quote_page)[1]
+customer_id = re.search(r'<option value="(\d+)">Orbit Industries · Customer', quote_page)[1]
+created = admin.post("/?p=quotes", "business_create", kind="quote", party=customer_id, product=product_id,
+                     title="New workstations", currency="INR", details="Two units", **{"assignees[]": member})
+quote_id = re.search(r'name="job" value="(\d+)"', created)[1]
+quote_path = "/?p=quote&id=" + quote_id
+vendor_id = re.search(r'<option value="(\d+)">North Vendor · Vendor', created)[1]
+second_vendor = re.search(r'<option value="(\d+)">South Vendor · Vendor', created)[1]
+for browser, vendor_id_now, cost, specs in (
+    (admin, vendor_id, "10000", "32 GB / 1 TB"),
+    (employee, vendor_id, "9200", "32 GB / 1 TB"),
+    (employee, vendor_id, "11000", "64 GB / 1 TB"),
+    (admin, second_vendor, "9600", "32 GB / 1 TB"),
+):
+    browser.post(quote_path, "business_offer", kind="quote", job=quote_id, vendor=vendor_id_now,
+                 unit_amount=cost, specs=specs, valid_until="2099-01-01", lead="2 days")
+comparison = employee.request(quote_path)
+assert comparison.count("Price discrepancy") == 2
+assert "Lowest for this configuration" in comparison and "64 GB / 1 TB" in comparison
+assert any(item["kind"] == "Vendor price discrepancy"
+           for item in json.loads(employee.request("/?p=api&view=inbox&category=quotations"))["items"])
+outside.request(quote_path, expected=422)
+admin.post("/?p=quotes", "business_brand", company="Orbit Supply", address="Ahmedabad", tax_id="GST-EXAMPLE", font="serif")
+approve_form = admin.request(quote_path)
+offer_id = re.search(r'<option value="(\d+)">North Vendor · INR 9,200.00', approve_form)[1]
+quote = admin.post(quote_path, "business_issue", kind="quote", job=quote_id, customer=customer_id,
+                   offer=offer_id, quantity=2, markup="10", tax_rate="18", valid_until="2099-01-01",
+                   terms="Freight included", line_name_1="Setup", line_price_1="250", line_qty_1=1)
+document_id = re.search(r'p=quote_document&amp;id=(\d+)', quote)[1]
+document_path = "/?p=quote_document&id=" + document_id
+document = employee.request(document_path)
+assert "Orbit Supply" in document and "24,178.20" in document and "Freight included" in document
+assert "North Vendor" not in document and "9,200.00" not in document
+outside.request(document_path, expected=422)
+print("Passed: accounting preview and XLSX, Tally XML, stable invoice refresh, collection promises, workspace isolation, quotation comparison and totals, and private grievance replies.")

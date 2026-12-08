@@ -25,6 +25,11 @@ public final class NativeAlerts extends JobService {
     private static final String WORK_CHANNEL = "workspace_work";
     private static final String CHAT_CHANNEL = "workspace_messages";
     private static final String MEETING_CHANNEL = "workspace_meetings";
+    private static final String COLLECTIONS_CHANNEL = "workspace_collections";
+    private static final String QUOTATIONS_CHANNEL = "workspace_quotations";
+    private static final String PRIVACY_CHANNEL = "workspace_privacy";
+    private static final String OPERATIONS_CHANNEL = "workspace_operations";
+    private static final String UPDATES_CHANNEL = "workspace_updates";
     private static final int PERIODIC_JOB = 1204;
     private static final int RETRY_JOB = 1205;
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -41,6 +46,11 @@ public final class NativeAlerts extends JobService {
         manager.createNotificationChannel(new NotificationChannel(WORK_CHANNEL, "Work updates", NotificationManager.IMPORTANCE_DEFAULT));
         manager.createNotificationChannel(new NotificationChannel(CHAT_CHANNEL, "Chat messages", NotificationManager.IMPORTANCE_HIGH));
         manager.createNotificationChannel(new NotificationChannel(MEETING_CHANNEL, "Meetings", NotificationManager.IMPORTANCE_DEFAULT));
+        manager.createNotificationChannel(new NotificationChannel(COLLECTIONS_CHANNEL, "Outstanding bills", NotificationManager.IMPORTANCE_DEFAULT));
+        manager.createNotificationChannel(new NotificationChannel(QUOTATIONS_CHANNEL, "Quotations", NotificationManager.IMPORTANCE_DEFAULT));
+        manager.createNotificationChannel(new NotificationChannel(PRIVACY_CHANNEL, "Privacy & grievances", NotificationManager.IMPORTANCE_DEFAULT));
+        manager.createNotificationChannel(new NotificationChannel(OPERATIONS_CHANNEL, "Platform operations", NotificationManager.IMPORTANCE_HIGH));
+        manager.createNotificationChannel(new NotificationChannel(UPDATES_CHANNEL, "Android releases", NotificationManager.IMPORTANCE_HIGH));
     }
 
     static void schedule(Context ctx) {
@@ -108,7 +118,7 @@ public final class NativeAlerts extends JobService {
                 Set<String> posted = new HashSet<>(prefs.getStringSet("posted_push", Collections.emptySet()));
                 if (session(ctx) != null && user == prefs.getLong("user", 0)
                         && id > prefs.getLong("cursor", 0) && !posted.contains(Long.toString(id))
-                        && show(ctx, id, data.get("kind"), data.get("destination"))) {
+                        && show(ctx, id, data.get("kind"), data.get("destination"), data.get("category"), data.get("detail"))) {
                     posted.add(Long.toString(id));
                     prefs.edit().putStringSet("posted_push", posted).apply();
                 }
@@ -155,8 +165,9 @@ public final class NativeAlerts extends JobService {
                         JSONObject event = events.getJSONObject(i);
                         cursor = event.getLong("id");
                         boolean alreadyShown = posted.remove(Long.toString(cursor));
-                        if (!alreadyShown && event.isNull("read_at")) {
-                            show(ctx, cursor, event.getString("kind"), event.getString("destination"));
+                        if (!alreadyShown && event.isNull("read_at") && event.optInt("device_enabled", 1) != 0) {
+                            show(ctx, cursor, event.getString("kind"), event.getString("destination"),
+                                    event.optString("category"), event.optString("detail"));
                         }
                     }
                     update.putStringSet("posted_push", posted);
@@ -214,13 +225,31 @@ public final class NativeAlerts extends JobService {
         }
     }
 
-    private static boolean show(Context ctx, long id, String kind, String destination) {
+    private static boolean show(Context ctx, long id, String kind, String destination, String category, String message) {
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false;
         NotificationManager manager = ctx.getSystemService(NotificationManager.class);
         if (!manager.areNotificationsEnabled()) return false;
         String normalized = kind.toLowerCase(java.util.Locale.ROOT);
-        boolean chat = normalized.contains("chat"), meeting = normalized.contains("meeting");
-        String channel = chat ? CHAT_CHANNEL : meeting ? MEETING_CHANNEL : WORK_CHANNEL;
+        if (category == null || category.isEmpty()) {
+            category = normalized.contains("chat") ? "chat" : normalized.contains("meeting") ? "meetings" : "work";
+        }
+        boolean chat = "chat".equals(category), meeting = "meetings".equals(category);
+        if ("updates".equals(category)) {
+            String code = Uri.parse(destination).getQueryParameter("id");
+            try {
+                if (code != null && Integer.parseInt(code) <= AppUpdate.installedVersion(ctx)) return false;
+            } catch (NumberFormatException ignored) { return false; }
+        }
+        String channel = switch (category) {
+            case "chat" -> CHAT_CHANNEL;
+            case "meetings" -> MEETING_CHANNEL;
+            case "collections" -> COLLECTIONS_CHANNEL;
+            case "quotations" -> QUOTATIONS_CHANNEL;
+            case "privacy" -> PRIVACY_CHANNEL;
+            case "operations" -> OPERATIONS_CHANNEL;
+            case "updates" -> UPDATES_CHANNEL;
+            default -> WORK_CHANNEL;
+        };
         NotificationChannel settings = manager.getNotificationChannel(channel);
         if (settings == null || settings.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
         Intent open = new Intent(ctx, WorkspaceActivity.class)
@@ -228,7 +257,9 @@ public final class NativeAlerts extends JobService {
                 .setData(Uri.parse("azenta://alert/" + id))
                 .putExtra("destination", destination);
         PendingIntent intent = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        String detail = chat ? "A new message is waiting in your workspace." : meeting ? "A meeting update is ready to review." : "Open Azenta to view the update.";
+        String detail = chat && message != null && !message.isEmpty() ? message
+                : chat ? "A new message is waiting in your workspace."
+                : meeting ? "A meeting update is ready to review." : "Open Azenta to view the update.";
         Notification notification = new Notification.Builder(ctx, channel).setSmallIcon(R.drawable.notification_mark).setColor(0xff14645c)
                 .setContentTitle(kind).setContentText(detail)
                 .setCategory(chat ? Notification.CATEGORY_MESSAGE : meeting ? Notification.CATEGORY_EVENT : Notification.CATEGORY_STATUS)

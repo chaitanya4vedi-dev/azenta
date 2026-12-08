@@ -140,3 +140,43 @@ if (activityBadges.length) {
   document.addEventListener('visibilitychange', refreshActivity);
   refreshActivity();
 }
+
+document.querySelectorAll('[data-print]').forEach((button) => {
+  button.addEventListener('click', () => window.print());
+});
+
+const businessFeed = document.querySelector('[data-business-refresh]');
+if (businessFeed) {
+  const {businessId, businessRefresh} = businessFeed.dataset;
+  const endpoint = '/?p=business_revision&id=' + encodeURIComponent(businessId)
+    + '&kind=' + encodeURIComponent(businessRefresh);
+  let refreshing = false;
+  async function refreshBusinessRecord() {
+    if (refreshing || document.hidden) return;
+    refreshing = true;
+    try {
+      const response = await fetch(endpoint, {signal: AbortSignal.timeout(6500)});
+      if (!response.ok) return;
+      const {revision} = await response.json();
+      if (revision <= Number(businessFeed.dataset.businessRevision)) return;
+      const page = await fetch(location.pathname + location.search, {signal: AbortSignal.timeout(6500)});
+      if (!page.ok) return;
+      const updated = new DOMParser().parseFromString(await page.text(), 'text/html');
+      const next = updated.querySelector('[data-business-refresh]');
+      if (!next || next.dataset.businessId !== businessId) return;
+      for (const section of document.querySelectorAll('[data-refresh-section]')) {
+        const fresh = updated.querySelector('[data-refresh-section="' + section.dataset.refreshSection + '"]');
+        if (fresh) section.replaceChildren(...fresh.childNodes);
+      }
+      businessFeed.dataset.businessRevision = next.dataset.businessRevision;
+      businessFeed.className = 'notice';
+      businessFeed.textContent = 'New activity loaded. Refresh the page if you need to use newly recorded offers or assignments in a form.';
+    } catch {
+      // A temporary connection issue is retried on the next poll.
+    } finally {
+      refreshing = false;
+    }
+  }
+  setInterval(refreshBusinessRecord, 5000);
+  document.addEventListener('visibilitychange', refreshBusinessRecord);
+}

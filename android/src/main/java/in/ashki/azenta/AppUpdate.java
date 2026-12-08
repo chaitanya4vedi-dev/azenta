@@ -14,14 +14,32 @@ import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.function.IntConsumer;
+import org.json.JSONObject;
 
 final class AppUpdate {
     private static final long MAX_APK_BYTES = 256L * 1024 * 1024;
 
     private AppUpdate() {}
 
+    static JSONObject release() throws Exception {
+        HttpURLConnection connection = NativeAlerts.open("/android/release.json", null);
+        try {
+            if (connection.getResponseCode() != 200) throw new IOException("Release information unavailable");
+            return new JSONObject(NativeAlerts.read(connection.getInputStream()));
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     @SuppressWarnings("deprecation")
-    static Intent download(Context context, int version, String expectedHash) throws Exception {
+    static int installedVersion(Context context) {
+        try { return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionCode; }
+        catch (PackageManager.NameNotFoundException ignored) { return Integer.MAX_VALUE; }
+    }
+
+    @SuppressWarnings("deprecation")
+    static Intent download(Context context, int version, String expectedHash, IntConsumer progress) throws Exception {
         PackageManager manager = context.getPackageManager();
         String packageName = context.getPackageName();
         PackageInfo installed = manager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES);
@@ -30,6 +48,11 @@ final class AppUpdate {
         }
         File directory = new File(context.getCacheDir(), "updates");
         if (!directory.mkdirs() && !directory.isDirectory()) throw new IOException("Update storage unavailable");
+        File[] obsolete = directory.listFiles((folder, name) -> name.endsWith(".apk"));
+        if (obsolete != null) {
+            long cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L;
+            for (File previous : obsolete) if (previous.lastModified() < cutoff) previous.delete();
+        }
         File apk = File.createTempFile("azenta-", ".apk", directory);
         boolean ready = false;
         try {
@@ -37,6 +60,10 @@ final class AppUpdate {
             HttpURLConnection connection = NativeAlerts.open("/android/azenta-" + version + ".apk", null);
             try {
                 if (connection.getResponseCode() != 200) throw new IOException("Update unavailable");
+                long expectedSize = connection.getContentLengthLong();
+                if (expectedSize > MAX_APK_BYTES) throw new IOException("Update is too large");
+                int reported = -1;
+                if (expectedSize > 0) progress.accept(0);
                 try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(apk)) {
                     byte[] buffer = new byte[32768];
                     long size = 0;
@@ -47,11 +74,19 @@ final class AppUpdate {
                         }
                         digest.update(buffer, 0, count);
                         output.write(buffer, 0, count);
+                        if (expectedSize > 0) {
+                            int percent = (int) Math.min(100L, 100L * size / expectedSize);
+                            if (percent != reported) {
+                                progress.accept(percent);
+                                reported = percent;
+                            }
+                        }
                     }
                 }
             } finally {
                 connection.disconnect();
             }
+            progress.accept(100);
             StringBuilder actualHash = new StringBuilder(64);
             for (byte value : digest.digest()) actualHash.append(String.format(Locale.ROOT, "%02x", value & 255));
             if (!expectedHash.equalsIgnoreCase(actualHash.toString())) throw new IOException("Update checksum mismatch");

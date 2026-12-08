@@ -13,6 +13,7 @@
   </provider>
   <service android:name=".NativeAlerts" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
   <activity android:name=".ConferenceActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"/>
+  <activity android:name=".BusinessActivity" android:exported="false"/>
   <activity android:name=".WorkspaceActivity" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>

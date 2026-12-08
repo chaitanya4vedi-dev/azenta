@@ -8,14 +8,14 @@ function nativeFeed(?array $u): never {
     $csrf=$_SESSION['csrf'];
     session_write_close();
     $latest=(int)one('SELECT COALESCE(MAX(id),0) AS id FROM alerts WHERE user_id=?',[$u['id']])['id'];
-    $events=$user===(int)$u['id']?rows('SELECT id,kind,destination,read_at FROM alerts WHERE user_id=? AND id>? ORDER BY id LIMIT 50',[$u['id'],$after]):[];
+    $events=$user===(int)$u['id']?rows('SELECT a.id,a.kind,a.category,a.detail,a.destination,a.read_at,COALESCE(n.device_enabled,1) AS device_enabled FROM alerts a LEFT JOIN notification_preferences n ON n.user_id=a.user_id AND n.category=a.category WHERE a.user_id=? AND a.id>? ORDER BY a.id LIMIT 50',[$u['id'],$after]):[];
     $unread=(int)one('SELECT COUNT(*) AS n FROM alerts WHERE user_id=? AND read_at IS NULL',[$u['id']])['n'];
     echo json_encode(['user'=>(int)$u['id'],'csrf'=>$csrf,'latest'=>$latest,'unread'=>$unread,'events'=>$events]); exit;
 }
 
 function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int $before=0): never {
     header('Content-Type: application/json; charset=utf-8');
-    if (!$u) {http_response_code(401); echo json_encode(['authenticated'=>false,'csrf'=>$_SESSION['csrf']]); exit;}
+    if (!$u) {http_response_code(401); echo json_encode(['authenticated'=>false,'csrf'=>$_SESSION['csrf'],'privacyVersion'=>PRIVACY_VERSION]); exit;}
     $csrf=$_SESSION['csrf'];
     session_write_close();
     if ($view==='chat' && ($_GET['delta']??'')==='1') {
@@ -23,11 +23,11 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         echo json_encode(chatBatch($u,$peer,$after,$before,$before<=0),JSON_THROW_ON_ERROR); exit;
     }
     $members=array_values(array_filter(people($u),fn($person)=>(bool)$person['enabled']));
-    $base=['user'=>['id'=>(int)$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role'],'workspace'=>$u['workspace']],'people'=>$members,'csrf'=>$csrf];
+    $base=['user'=>['id'=>(int)$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role'],'workspace'=>$u['workspace'],'platform'=>(bool)$u['platform']],'people'=>$members,'csrf'=>$csrf];
     if ($view==='home') {
         $gs=goals($u);
         $tasks=rows("SELECT t.id,t.objective,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? ORDER BY t.due,t.id LIMIT 100",[$u['org'],$u['id']]);
-        $alerts=rows('SELECT id,kind,destination,created,read_at FROM alerts WHERE user_id=? ORDER BY id DESC LIMIT 6',[$u['id']]);
+        $alerts=rows('SELECT id,kind,category,detail,destination,created,read_at FROM alerts WHERE user_id=? ORDER BY id DESC LIMIT 6',[$u['id']]);
         $done=count(array_filter($gs,fn($g)=>$g['achieved']>=$g['target']));
         echo json_encode($base+['date'=>gmdate('l, j F Y'),'metrics'=>['active'=>count($gs)-$done,'late'=>count(array_filter($gs,fn($g)=>$g['due']<gmdate('Y-m-d')&&$g['achieved']<$g['target'])),'complete'=>$done,'openTasks'=>count(array_filter($tasks,fn($t)=>$t['status']!=='Done'))],'objectives'=>array_slice($gs,0,5),'tasks'=>array_slice($tasks,0,6),'activity'=>$alerts],JSON_THROW_ON_ERROR); exit;
     }
@@ -46,11 +46,11 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         echo json_encode($base+['today'=>gmdate('Y-m-d'),'items'=>$tasks],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='inbox') {
-        $unreadOnly=($_GET['unread']??'')==='1';
-        $scope=$unreadOnly?' AND read_at IS NULL':'';
-        $items=rows("SELECT id,kind,destination,created,read_at FROM alerts WHERE user_id=?$scope ORDER BY id DESC LIMIT 100",[$u['id']]);
+        [$unreadOnly,$category,$scope]=activityScope();
+        $args=$category!==''?[$u['id'],$category]:[$u['id']];
+        $items=rows("SELECT id,kind,category,detail,destination,created,read_at FROM alerts WHERE user_id=?$scope ORDER BY id DESC LIMIT 100",$args);
         $unread=(int)one('SELECT COUNT(*) AS n FROM alerts WHERE user_id=? AND read_at IS NULL',[$u['id']])['n'];
-        echo json_encode($base+['items'=>$items,'unread'=>$unread],JSON_THROW_ON_ERROR);
+        echo json_encode($base+['items'=>$items,'unread'=>$unread,'categories'=>ALERT_CATEGORIES],JSON_THROW_ON_ERROR);
         exit;
     }
     if ($view==='chat') {

@@ -44,6 +44,11 @@ public final class WorkspaceActivity extends Activity {
     private String discussionReturnView;
     private String taskFilter="Open";
     private boolean unreadOnly;
+    private String inboxCategory = "";
+    private Intent pendingInstaller;
+    private AlertDialog updateDialog;
+    private boolean updateDownloading;
+    private static final int ALLOW_INSTALL = 702;
     private JSONObject currentData;
     private LinearLayout root,toolbar,bottom,body;
     private View toolbarInbox;
@@ -67,6 +72,7 @@ public final class WorkspaceActivity extends Activity {
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
+        if (saved != null) pendingInstaller = saved.getParcelable("pendingInstaller");
         try{manrope=getResources().getFont(R.font.manrope);}catch(RuntimeException ex){manrope=Typeface.create("sans-serif",Typeface.NORMAL);}
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -76,8 +82,14 @@ public final class WorkspaceActivity extends Activity {
         WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(true);
         buildFrame();
         try{NativeAlerts.schedule(this);}catch(RuntimeException ex){android.util.Log.w("Azenta","Notification scheduler unavailable",ex);}
-        currentView = destinationView(getIntent().getStringExtra("destination"));
-        fetch(currentView,false);
+        String destination = getIntent().getStringExtra("destination");
+        if (BusinessActivity.supports(destination) || isUpdateDestination(destination)) {
+            fetch("home", false);
+            openDestination(destination);
+        } else {
+            currentView = destinationView(destination);
+            fetch(currentView, false);
+        }
     }
 
     private static final class PendingMessage {
@@ -86,6 +98,11 @@ public final class WorkspaceActivity extends Activity {
         boolean sending;
 
         PendingMessage(String body) { this.body = body; }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (pendingInstaller != null) state.putParcelable("pendingInstaller", pendingInstaller);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -254,9 +271,18 @@ public final class WorkspaceActivity extends Activity {
     private void openMore(){
         PopupMenu menu=new PopupMenu(this,toolbarTitle);
         menu.getMenu().add("Meetings & agenda").setOnMenuItemClickListener(i->{open("meetings");return true;});
+        if (cookie() != null && currentData != null && currentData.has("user")) {
+            menu.getMenu().add("Outstanding bills").setOnMenuItemClickListener(i -> { openBusiness("/?p=bills"); return true; });
+            menu.getMenu().add("Quotations").setOnMenuItemClickListener(i -> { openBusiness("/?p=quotes"); return true; });
+            menu.getMenu().add("Privacy & grievances").setOnMenuItemClickListener(i -> { openBusiness("/?p=privacy_cases"); return true; });
+            if (user().optBoolean("platform")) {
+                menu.getMenu().add("Platform operations").setOnMenuItemClickListener(i -> { openBusiness("/?p=operations"); return true; });
+                menu.getMenu().add("Grievance case queue").setOnMenuItemClickListener(i -> { openBusiness("/?p=privacy_queue"); return true; });
+            }
+        }
         menu.getMenu().add("People directory").setOnMenuItemClickListener(i->{open("team");return true;});
         menu.getMenu().add("Account & license").setOnMenuItemClickListener(i->{open("account");return true;});
-        menu.getMenu().add("Check for app update").setOnMenuItemClickListener(i->{checkUpdate();return true;});
+        menu.getMenu().add("Check for app update").setOnMenuItemClickListener(i->{checkUpdate(true);return true;});
         menu.getMenu().add("Refresh this screen").setOnMenuItemClickListener(i->{fetch(currentView,false);return true;});menu.show();
     }
     private void open(String view) {
@@ -273,7 +299,7 @@ public final class WorkspaceActivity extends Activity {
             case "objective" -> "&id=" + objectiveId;
             case "chat" -> "&peer=" + chatPeer;
             case "task_discussion" -> "&id=" + discussionTaskId;
-            case "inbox" -> unreadOnly ? "&unread=1" : "";
+            case "inbox" -> (unreadOnly ? "&unread=1" : "") + "&category=" + enc(inboxCategory);
             default -> "";
         };
         io.execute(()->{try{HttpURLConnection c=NativeAlerts.open(query,cookie());int status=c.getResponseCode();captureSession(c);String payload=NativeAlerts.read(status>=400?c.getErrorStream():c.getInputStream());c.disconnect();JSONObject d=new JSONObject(payload);
@@ -371,8 +397,19 @@ public final class WorkspaceActivity extends Activity {
         if(authMode.equals("register")||authMode.equals("join")){name=edit("Your name",InputType.TYPE_CLASS_TEXT);name.setSingleLine(true);}
         if(authMode.equals("register")){workspace=edit("Organization name",InputType.TYPE_CLASS_TEXT);workspace.setSingleLine(true);}
         if(authMode.equals("join")){token=edit("Invitation token",InputType.TYPE_CLASS_TEXT);token.setSingleLine(true);}
+        CheckBox privacy = new CheckBox(this);
+        privacy.setText("I have read the privacy notice");
+        if (name != null) {
+            addAction("Read privacy notice", () -> openBusiness("/?p=privacy"));
+            body.addView(privacy);
+        }
         EditText finalName=name,finalWorkspace=workspace,finalToken=token,finalRecoveryCode=recoveryCode;
-        LinearLayout.LayoutParams buttonp=lp(-1,50);Button go=action(authTitle(),()->{Map<String,String> f=fields(authMode);f.put("email",email.getText().toString().trim());f.put("password",password.getText().toString());if(finalRecoveryCode!=null)f.put("code",finalRecoveryCode.getText().toString());if(finalName!=null)f.put("name",finalName.getText().toString());if(finalWorkspace!=null)f.put("workspace",finalWorkspace.getText().toString());if(finalToken!=null)f.put("token",finalToken.getText().toString());post(f,()->open("home"));});body.addView(go,buttonp);
+        LinearLayout.LayoutParams buttonp=lp(-1,50);Button go=action(authTitle(),()->{Map<String,String> f=fields(authMode);f.put("email",email.getText().toString().trim());f.put("password",password.getText().toString());if(finalRecoveryCode!=null)f.put("code",finalRecoveryCode.getText().toString());if(finalName!=null){
+            if (!privacy.isChecked()) { toast("Acknowledge the privacy notice to continue."); return; }
+            f.put("name",finalName.getText().toString());
+            f.put("privacy_ack","1");
+            f.put("privacy_version",currentData.optString("privacyVersion"));
+        }if(finalWorkspace!=null)f.put("workspace",finalWorkspace.getText().toString());if(finalToken!=null)f.put("token",finalToken.getText().toString());post(f,()->open("home"));});body.addView(go,buttonp);
         LinearLayout links=row();links.setGravity(Gravity.CENTER);String[] modes={"login","register","join","recover"};String[] names={"Sign in","Create","Join invite","Recover"};for(int i=0;i<modes.length;i++){final String m=modes[i];if(m.equals(authMode))continue;TextView link=txt(names[i],11,GREEN,true);link.setGravity(Gravity.CENTER);link.setPadding(dp(4),dp(4),dp(4),dp(4));links.addView(link,new LinearLayout.LayoutParams(0,dp(52),1));link.setOnClickListener(v->{authMode=m;showLogin(false);});}body.addView(links);scroll.scrollTo(0,0);
     }
     private String authTitle(){return switch(authMode){case "register"->"Create a workspace";case "join"->"Accept invitation";case "recover"->"Recover account";default->"Sign in";};}
@@ -573,7 +610,14 @@ public final class WorkspaceActivity extends Activity {
     private void pickUpload(int document,String title){uploadFields=fields("upload");uploadFields.put("objective",String.valueOf(objectiveId));uploadFields.put("document",String.valueOf(document));if(document==0){EditText name=new EditText(this);name.setHint("Document title");new AlertDialog.Builder(this).setTitle("Upload a document").setView(name).setNegativeButton("Cancel",null).setPositiveButton("Choose file",(d,w)->{uploadFields.put("title",name.getText().toString());chooseFile();}).show();}else chooseFile();}
     private void chooseFile(){try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),41);}catch(ActivityNotFoundException e){toast("No file picker is available.");}}
     private void sendUpload(Uri uri,Map<String,String> fields){io.execute(()->{HttpURLConnection c=null;try{c=NativeAlerts.open("/",cookie());c.setRequestMethod("POST");c.setDoOutput(true);String boundary="Azenta"+UUID.randomUUID().toString().replace("-","");c.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary);try(DataOutputStream out=new DataOutputStream(c.getOutputStream())){Map<String,String> data=new LinkedHashMap<>(fields);data.put("csrf",currentData.optString("csrf"));for(Map.Entry<String,String> e:data.entrySet()){out.writeBytes("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+e.getKey()+"\"\r\n\r\n");out.write(e.getValue().getBytes(StandardCharsets.UTF_8));out.writeBytes("\r\n");}String filename="document";try(Cursor cur=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(cur!=null&&cur.moveToFirst())filename=cur.getString(0);}out.writeBytes("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\""+filename.replaceAll("[^A-Za-z0-9._ -]","_")+"\"\r\nContent-Type: application/octet-stream\r\n\r\n");try(InputStream in=getContentResolver().openInputStream(uri)){byte[] b=new byte[8192];int n,total=0;while((n=in.read(b))!=-1){total+=n;if(total>8388608)throw new IOException("File exceeds 8 MB");out.write(b,0,n);}}out.writeBytes("\r\n--"+boundary+"--\r\n");}int status=c.getResponseCode();InputStream response=status>=400?c.getErrorStream():c.getInputStream();if(response!=null)NativeAlerts.read(response);c.disconnect();runOnUiThread(()->{if(status==303){toast("Document uploaded.");fetch("objective",false);}else toast(status==422?"Upload failed. Choose a file under 8 MB.":"Upload could not complete.");});}catch(Exception e){if(c!=null)c.disconnect();runOnUiThread(()->toast("Upload failed. Check the file and connection."));}});}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==41&&result==RESULT_OK&&data!=null&&data.getData()!=null&&uploadFields!=null){uploadUri=data.getData();sendUpload(uploadUri,uploadFields);}}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);
+        if (request == ALLOW_INSTALL) {
+            Intent installer = pendingInstaller;
+            pendingInstaller = null;
+            if (installer != null && getPackageManager().canRequestPackageInstalls()) installUpdate(installer);
+            return;
+        }
+        if(request==41&&result==RESULT_OK&&data!=null&&data.getData()!=null&&uploadFields!=null){uploadUri=data.getData();sendUpload(uploadUri,uploadFields);}}
     private void inbox(JSONObject data) {
         int unread = data.optInt("unread");
         title("Inbox", "Activity", unread + " unread");
@@ -581,6 +625,18 @@ public final class WorkspaceActivity extends Activity {
             unreadOnly = "Unread".equals(filter);
             fetch("inbox", false);
         });
+        JSONObject categories = data.optJSONObject("categories");
+        if (categories != null) {
+            Map<String,String> options = new LinkedHashMap<>();
+            options.put("", "All categories");
+            categories.keys().forEachRemaining(key -> options.put(key, categories.optString(key)));
+            addAction(options.getOrDefault(inboxCategory, "All categories"), () ->
+                    new AlertDialog.Builder(this).setTitle("Notification category")
+                            .setItems(options.values().toArray(new String[0]), (dialog, index) -> {
+                                inboxCategory = new ArrayList<>(options.keySet()).get(index);
+                                fetch("inbox", false);
+                            }).show());
+        }
         if (unread > 0) addAction("Mark all as read", () -> post(fields("read_all_alerts"), null));
         JSONArray items = data.optJSONArray("items");
         if (items == null || items.length() == 0) {
@@ -599,6 +655,8 @@ public final class WorkspaceActivity extends Activity {
         tile.setBackground(pressable(unread ? PALE : WHITE, 0x200b4d47));
         LinearLayout label = col();
         label.addView(txt(alert.optString("kind"), 15, INK, unread));
+        String detail = alert.optString("detail");
+        if (!detail.isEmpty()) label.addView(txt(detail, 13, INK, false));
         label.addView(txt(alert.optString("created") + " UTC" + (unread ? " · Unread" : ""), 12, MUTED, false));
         tile.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         tile.addView(new WorkspaceIcon(this, "next", GREEN), lp(20, 20));
@@ -612,8 +670,19 @@ public final class WorkspaceActivity extends Activity {
             post(request, () -> openDestination(alert.optString("destination")));
         });
     }
+    private static boolean isUpdateDestination(String destination) {
+        return destination != null && destination.startsWith("/?")
+                && "app_update".equals(Uri.parse(destination).getQueryParameter("p"));
+    }
+
+    private void openBusiness(String path) {
+        startActivity(new Intent(this, BusinessActivity.class).putExtra("path", path));
+    }
+
     private void openDestination(String destination) {
-        open(destinationView(destination));
+        if (BusinessActivity.supports(destination)) openBusiness(destination);
+        else if (isUpdateDestination(destination)) checkUpdate(true);
+        else open(destinationView(destination));
     }
 
     private String destinationView(String destination) {
@@ -1003,7 +1072,7 @@ public final class WorkspaceActivity extends Activity {
     private void chooseRsvp(JSONObject meeting){String[] choices={"Going","Tentative","Declined"};new AlertDialog.Builder(this).setTitle("Your meeting response").setItems(choices,(dialog,index)->rsvp(meeting,choices[index])).show();}
     private void calendar(JSONObject m){try{long start=LocalDateTime.parse(m.optString("starts").replace(' ','T')).toInstant(ZoneOffset.UTC).toEpochMilli();Intent i=new Intent(Intent.ACTION_INSERT,android.provider.CalendarContract.Events.CONTENT_URI).putExtra("title",m.optString("title")).putExtra("description",m.optString("agenda")).putExtra("beginTime",start).putExtra("endTime",start+3600000);startActivity(i);}catch(Exception e){toast("Meeting time could not be added to the calendar.");}}
     private void team(JSONObject d){title("Workspace","People","Your visible reporting line and workspace roles.");JSONArray items=d.optJSONArray("items");if(items==null||items.length()==0){LinearLayout c=card();empty(c,"No teammates are visible yet.");return;}for(int i=0;i<items.length();i++){JSONObject p=items.optJSONObject(i);LinearLayout c=card();c.addView(txt(p.optString("name"),16,INK,true));c.addView(txt(p.optString("role")+" · "+p.optString("email"),12,MUTED,false));}}
-    private void account(JSONObject d){JSONObject u=d.optJSONObject("user"),lic=d.optJSONObject("license");title("Settings","Account & license",u==null?"":u.optString("workspace"));LinearLayout c=card();c.addView(txt(u==null?"":u.optString("name"),17,INK,true));c.addView(txt((u==null?"":u.optString("email"))+" · "+(u==null?"":u.optString("role")),13,MUTED,false));LinearLayout l=card();l.addView(txt("Workspace plan",17,INK,true));if(lic!=null){l.addView(txt(lic.optString("plan")+" · Valid through "+lic.optString("expires"),13,MUTED,false));l.addView(txt("Seats in use: "+lic.optInt("used")+" / "+lic.optInt("seats"),13,MUTED,false));}LinearLayout n=card();n.addView(txt("Native notifications",16,INK,true));n.addView(txt(d.optBoolean("pushConfigured")?"Background push relay is configured. Control sound and visibility under Android Settings → Notifications → Azenta.":"Notifications are available while Azenta is open. Background push setup needs administrator attention.",12,MUTED,false));addAction("Notification settings",()->{Intent settings=new Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE",getPackageName());startActivity(settings);});addAction("Check for app updates",()->checkUpdate());addAction("Sign out", this::signOut);}
+    private void account(JSONObject d){JSONObject u=d.optJSONObject("user"),lic=d.optJSONObject("license");title("Settings","Account & license",u==null?"":u.optString("workspace"));LinearLayout c=card();c.addView(txt(u==null?"":u.optString("name"),17,INK,true));c.addView(txt((u==null?"":u.optString("email"))+" · "+(u==null?"":u.optString("role")),13,MUTED,false));LinearLayout l=card();l.addView(txt("Workspace plan",17,INK,true));if(lic!=null){l.addView(txt(lic.optString("plan")+" · Valid through "+lic.optString("expires"),13,MUTED,false));l.addView(txt("Seats in use: "+lic.optInt("used")+" / "+lic.optInt("seats"),13,MUTED,false));}LinearLayout n=card();n.addView(txt("Native notifications",16,INK,true));n.addView(txt(d.optBoolean("pushConfigured")?"Background push relay is configured. Control sound and visibility under Android Settings → Notifications → Azenta.":"Notifications are available while Azenta is open. Background push setup needs administrator attention.",12,MUTED,false));addAction("Workspace notification preferences", () -> openBusiness("/?p=notifications"));addAction("Privacy notice", () -> openBusiness("/?p=privacy"));addAction("Android notification settings",()->{Intent settings=new Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE",getPackageName());startActivity(settings);});addAction("Check for app updates",()->checkUpdate(true));addAction("Sign out", this::signOut);}
 
     private void signOut() {
         Map<String, String> request = fields("logout");
@@ -1018,38 +1087,35 @@ public final class WorkspaceActivity extends Activity {
             open("home");
         });
     }
-    private void checkUpdate() {
+    private void checkUpdate(boolean manual) {
+        if (getPackageName().endsWith(".debug")) {
+            if (manual) toast("Application updates are available in the production build.");
+            return;
+        }
         io.execute(() -> {
-            HttpURLConnection connection = null;
             try {
-                connection = NativeAlerts.open("/android/release.json", null);
-                JSONObject release = new JSONObject(NativeAlerts.read(connection.getInputStream()));
-                runOnUiThread(() -> showUpdate(release));
+                JSONObject release = AppUpdate.release();
+                runOnUiThread(() -> showUpdate(release, manual));
             } catch (Exception error) {
-                runOnUiThread(() -> toast("Could not check for updates."));
-            } finally {
-                if (connection != null) connection.disconnect();
+                if (manual) runOnUiThread(() -> toast("Could not check for updates."));
             }
         });
     }
 
-    private void showUpdate(JSONObject release) {
-        if (isFinishing() || isDestroyed()) return;
+    private void showUpdate(JSONObject release, boolean manual) {
+        if (isFinishing() || isDestroyed() || updateDownloading || (updateDialog != null && updateDialog.isShowing())) return;
         if (!"direct".equals(release.optString("delivery"))) {
-            toast("Android distribution is under review.");
+            if (manual) toast("Android distribution is under review.");
             return;
         }
         int version = release.optInt("versionCode");
-        try {
-            if (version <= getPackageManager().getPackageInfo(getPackageName(), 0).versionCode) {
-                toast("Azenta is up to date.");
-                return;
-            }
-        } catch (PackageManager.NameNotFoundException error) {
-            toast("Could not read the installed Azenta version.");
+        if (version <= AppUpdate.installedVersion(this)) {
+            if (manual) toast("Azenta is up to date.");
             return;
         }
-        new AlertDialog.Builder(this)
+        if (!manual && version <= getPreferences(0).getInt("offered_version", 0)) return;
+        getPreferences(0).edit().putInt("offered_version", version).apply();
+        updateDialog = new AlertDialog.Builder(this)
                 .setTitle("Update Azenta")
                 .setMessage("Version " + release.optString("versionName") + " is available.")
                 .setNegativeButton("Later", null)
@@ -1058,22 +1124,61 @@ public final class WorkspaceActivity extends Activity {
     }
 
     private void fetchUpdate(int version, String hash) {
-        toast("Downloading Azenta update…");
+        updateDownloading = true;
+        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        progress.setIndeterminate(true);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Downloading update").setView(progress)
+                .setCancelable(false).create();
+        dialog.show();
         io.execute(() -> {
             try {
-                Intent installer = AppUpdate.download(getApplicationContext(), version, hash);
+                Intent installer = AppUpdate.download(getApplicationContext(), version, hash, value -> runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    progress.setIndeterminate(value < 0);
+                    if (value >= 0) progress.setProgress(value);
+                    if (value == 100) dialog.setTitle("Verifying update");
+                }));
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    try {
-                        startActivity(installer);
-                    } catch (ActivityNotFoundException | SecurityException error) {
-                        toast("Android could not open the package installer.");
-                    }
+                    updateDownloading = false;
+                    dialog.dismiss();
+                    installUpdate(installer);
                 });
             } catch (Exception error) {
-                runOnUiThread(() -> toast("Could not download and verify the update."));
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    updateDownloading = false;
+                    dialog.dismiss();
+                    toast("Could not download and verify the update.");
+                });
             }
         });
+    }
+
+    private void installUpdate(Intent installer) {
+        try {
+            if (getPackageManager().canRequestPackageInstalls()) {
+                pendingInstaller = null;
+                startActivity(installer);
+                return;
+            }
+            pendingInstaller = installer;
+            new AlertDialog.Builder(this).setTitle("Allow Azenta updates")
+                    .setMessage("Android asks you to allow installation from Azenta before opening its package installer.")
+                    .setNegativeButton("Later", (dialog, which) -> pendingInstaller = null)
+                    .setPositiveButton("Open Android settings", (dialog, which) -> {
+                        try {
+                            startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName())), ALLOW_INSTALL);
+                        } catch (ActivityNotFoundException error) {
+                            pendingInstaller = null;
+                            toast("Android installation settings are unavailable.");
+                        }
+                    }).show();
+        } catch (ActivityNotFoundException | SecurityException error) {
+            toast("Android could not open the package installer.");
+        }
     }
 
     private void download(String path,String name){DownloadManager.Request req=new DownloadManager.Request(Uri.parse(NativeAlerts.ORIGIN+path));String ck=cookie();if(ck!=null)req.addRequestHeader("Cookie",ck);req.setTitle(name).setDescription("Downloading from your Azenta workspace").setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,UUID.randomUUID()+"-"+name.replaceAll("[^A-Za-z0-9._ -]","_"));req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(req);}
@@ -1098,6 +1203,11 @@ public final class WorkspaceActivity extends Activity {
         super.onResume();
         resumed=true;
         NativeAlerts.listener = activityListener;
+        long now = System.currentTimeMillis();
+        if (now - getPreferences(0).getLong("last_update_check", 0) >= 3600000L) {
+            getPreferences(0).edit().putLong("last_update_check", now).apply();
+            checkUpdate(false);
+        }
         pollInbox();
         if(currentView.equals("chat"))fetchChatPage(false);
     }

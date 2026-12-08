@@ -26,27 +26,32 @@ function workspacePage(array $u,string $p): void {
             panel('Reporting directory'); $all=people($u); $names=array_column($all,'name','id');
             foreach($all as $person) { echo '<article><strong>'.h($person['name']).'</strong><small>'.h($person['role']).' · '.h($person['email']).'</small>'.(isset($names[$person['manager']])?'<p>Reports to '.h($names[$person['manager']]).'</p>':''); editMember($u,$person); echo '</article>'; } echo '</section>'; break;
         case 'account':
+            echo '<nav class="business-nav"><a href="/?p=notifications">Notification settings</a><a href="/?p=privacy">Privacy notice</a><a href="/?p=privacy_cases">Grievances</a></nav>';
             drawer('Change password'); form('password'); input('Current password','current_password','password'); input('New password (12–72 bytes)','password','password'); endform('Change password'); echo '</details>';
             intro('Workspace','Account & license'); panel($u['name']); echo '<p>'.h($u['email']).'</p><small>'.h($u['role']).' · '.h($u['workspace']).'</small></section>'; panel('Workspace license');
             $used=one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
             echo '<dl><dt>Plan</dt><dd>'.h($u['plan']).'</dd><dt>Valid through (UTC)</dt><dd>'.h($u['expires']).'</dd><dt>Seats used</dt><dd>'.h($used).' / '.h($u['seats']).'</dd></dl><p>Contact your license administrator to change the seat limit or renew access.</p></section>'; form('logout'); endform('Sign out'); break;
         case 'activity':
             $unread=(int)one('SELECT COUNT(*) AS n FROM alerts WHERE user_id=? AND read_at IS NULL',[$u['id']])['n'];
-            $unreadOnly=($_GET['unread']??'')==='1';
-            $filter=$unreadOnly?' AND read_at IS NULL':'';
+            [$unreadOnly,$category,$filter]=activityScope();
             intro('Workspace','Activity',$unread.' unread');
             panel('Recent activity');
             echo '<nav class="activity-filters" aria-label="Activity filters"><a href="/?p=activity"'.(!$unreadOnly?' aria-current="page"':'').'>All</a> <a href="/?p=activity&amp;unread=1"'.($unreadOnly?' aria-current="page"':'').'>Unread</a></nav>';
-            $alerts=rows("SELECT id,kind,destination,created,read_at FROM alerts WHERE user_id=?$filter ORDER BY id DESC LIMIT 50",[$u['id']]);
+            echo '<form class="business-filter" method="get"><input type="hidden" name="p" value="activity">';
+            if ($unreadOnly) echo '<input type="hidden" name="unread" value="1">';
+            selectBox('Category','category',[''=>'All categories']+ALERT_CATEGORIES,$category); endform('Filter');
+            $args=$category!==''?[$u['id'],$category]:[$u['id']];
+            $alerts=rows("SELECT id,kind,category,detail,destination,created,read_at FROM alerts WHERE user_id=?$filter ORDER BY id DESC LIMIT 50",$args);
             if (!$alerts) emptyBox($unreadOnly?'You’re caught up.':'New workspace activity will appear here.');
             if ($unread) { form('read_all_alerts'); endform('Mark all as read'); }
             foreach($alerts as $alert) {
-                echo '<a class="goalrow'.($alert['read_at']?'':' unread').'" href="'.h($alert['destination']).'"><strong>'.h($alert['kind']).'</strong><small>'.h($alert['created']).' UTC · '.($alert['read_at']?'Read':'Unread').'</small></a>';
+                echo '<a class="goalrow'.($alert['read_at']?'':' unread').'" href="'.h($alert['destination']).'"><strong>'.h($alert['kind']).'</strong>'.($alert['detail']?'<span>'.h($alert['detail']).'</span>':'').'<small>'.h(ALERT_CATEGORIES[$alert['category']]??'Workspace').' · '.h($alert['created']).' UTC · '.($alert['read_at']?'Read':'Unread').'</small></a>';
                 if (!$alert['read_at']) { echo '<form method="post"><input type="hidden" name="csrf" value="'.h($_SESSION['csrf']).'"><input type="hidden" name="action" value="read_alert"><input type="hidden" name="alert" value="'.(int)$alert['id'].'"><button>Mark read</button></form>'; }
             }
             echo '</section>'; break;
         case 'platform':
             allow((bool)$u['platform']); intro('Platform administration','Workspace licenses');
+            echo '<nav class="business-nav"><a href="/?p=operations">Operations</a><a href="/?p=privacy_queue">Grievance case queue</a></nav>';
             foreach(rows('SELECT o.*,(SELECT COUNT(*) FROM users WHERE org=o.id) AS members FROM organizations o ORDER BY o.id') as $o) {
                 panel($o['name']); echo '<small>'.(int)$o['members'].' registered members</small>'; form('license',['org'=>$o['id']]); selectBox('Plan','plan',choices(['Trial','Licensed']),$o['plan']); input('Seat limit','seats','number',true,(string)$o['seats']); input('Valid through','expires','date',true,$o['expires']); endform('Save license'); echo '</section>';
             } break;
