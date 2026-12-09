@@ -163,14 +163,14 @@ function businessSearchPage(array $u): void {
     $query=businessSearchQuery($_GET['q']??'');
     $company=($_GET['company']??'all')==='all'?null:requestedCompany($u,$_GET['company']);
     intro('Workspace','Search workspace','Find work, messages, meetings, teammates and business records.');
-    echo '<form class="panel" method="get"><input type="hidden" name="p" value="business_search">';
+    echo '<form class="panel workspace-search-form" method="get" role="search" aria-label="Search workspace"><input type="hidden" name="p" value="business_search">';
+    echo '<div class="workspace-search-entry"><label>Search terms<input type="search" name="q" value="'.h($query).'" placeholder="Name, SKU or reference" enterkeyhint="search" required></label><button type="submit">Search</button></div>';
     selectBox('Company scope','company',['all'=>'All companies']+array_column(permittedCompanyProfiles($u),'name','company'),$company??'all');
-    input('Search','q','search',true,$query);
-    endform('Search');
+    echo '</form>';
     if (!businessSearchTerms($query)) return;
     $items=businessSearchResults($u,$company,$query);
-    panel('Results');
-    if (!$items) emptyBox('No matching records in your access scope.');
+    echo '<section class="panel workspace-search-results" aria-labelledby="workspace-search-results"><h2 id="workspace-search-results">Results</h2>';
+    if (!$items) emptyBox('No matches. Try a shorter search or a different company.');
     foreach($items as $item) {
         echo '<a class="goalrow" href="'.h($item['path']).'"><div><strong>'.h($item['title']).'</strong><small>'.h($item['detail']).'</small></div><span class="tag">'.h($item['type']).'</span></a>';
     }

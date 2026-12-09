@@ -24,10 +24,11 @@ class Browser:
         self.http = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
-    def request(self, path="/", fields=None, expected=200):
+    def request(self, path="/", fields=None, expected=200, headers=None):
         body = urllib.parse.urlencode(fields).encode() if fields else None
+        request = urllib.request.Request(BASE + path, body, headers=headers or {})
         try:
-            response = self.http.open(BASE + path, body, timeout=10)
+            response = self.http.open(request, timeout=10)
         except urllib.error.HTTPError as error:
             response = error
         page = response.read().decode()
@@ -317,6 +318,9 @@ bill_path = "/?p=bill&id=" + bill
 assert "32,000.00" in bills and "Overdue" in bills
 assert any(item["type"] == "Product" and item["title"] == "Lenovo Workstation"
            for item in json.loads(admin.request("/?p=business_lookup&q=workstation+lenovo"))["items"])
+search_page = admin.request("/?p=business_search&company=0&q=workstation+lenovo", headers={"User-Agent": "AzentaBusiness/1"})
+assert 'role="search"' in search_page and 'value="0" selected' in search_page
+assert re.search(r'href="/\?p=catalog_item&amp;id=\d+"><div><strong>Lenovo Workstation</strong>', search_page)
 assert not json.loads(outside.request("/?p=business_lookup&q=Lenovo"))["items"]
 assert not json.loads(employee.request("/?p=business_lookup&q=INV-44"))["items"]
 employee.request("/?p=business_lookup&mode=picker&kinds=vendor&q=North", expected=422)

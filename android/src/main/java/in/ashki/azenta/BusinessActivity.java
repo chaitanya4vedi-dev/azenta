@@ -42,7 +42,7 @@ public final class BusinessActivity extends Activity {
     private static final int SAVE_QUOTATION = 702;
     private static final Set<String> PAGES = new HashSet<>(Arrays.asList(
             "business", "bills", "bill", "quotes", "quote", "quote_document", "quote_logo", "team",
-            "catalog", "catalog_item", "imports", "import_template", "companies", "activity", "privacy",
+            "business_search", "catalog", "catalog_item", "imports", "import_template", "companies", "activity", "privacy",
             "privacy_cases", "privacy_case", "privacy_queue", "notifications", "operations", "platform", "employee_profile"));
     private static final Set<String> NATIVE_DESTINATIONS = new HashSet<>(Arrays.asList(
             "chat", "objective", "task_discussion", "meetings", "app_update"));

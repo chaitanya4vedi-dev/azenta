@@ -156,6 +156,13 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
 .company-picker-options a:hover,.company-picker-options a[aria-current] { color:var(--green); background:#e3f0ea; }
 .company-label { margin:.45rem; color:#183d42; font-weight:800; }
 .company-label span { display:block; font-size:.75rem; color:#426260; font-weight:700; }
+.workspace-search-form { gap:.7rem; width:100%; }
+.workspace-search-entry { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:.55rem; }
+.workspace-search-entry button { min-height:44px; }
+.workspace-search-form>label { min-width:0; }
+.workspace-search-results .goalrow { gap:.65rem; overflow-wrap:anywhere; }
+.workspace-search-results .goalrow>div { min-width:0; }
+.workspace-search-results .tag { white-space:normal; text-align:center; flex-shrink:0; max-width:8rem; }
 .business-inbox {
   background:#e4f1ed;
   color:#143c3d;
