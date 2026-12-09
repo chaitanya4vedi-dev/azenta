@@ -359,7 +359,8 @@ assert sum(item["kind"] == "Meeting starts soon" and "Upcoming reminder fixture"
            for item in meeting_inbox) == 1
 
 xml = b"""<ENVELOPE><LEDGER NAME="Tally XML customer"><GUID>l-400</GUID><PARENT>Sundry Debtors</PARENT>
-<LEDGERMOBILE>+919000000126</LEDGERMOBILE></LEDGER><STOCKITEM NAME="Tally XML item"><GUID>p-400</GUID><PARTNO>SKU-407-Q</PARTNO></STOCKITEM>
+<LEDGERMOBILE>+919000000126</LEDGERMOBILE><ADDRESS.LIST><ADDRESS>&#4;Road\xa0No. 1</ADDRESS></ADDRESS.LIST></LEDGER>
+<STOCKITEM NAME="Tally XML item"><GUID>p-400</GUID><PARTNO>SKU-407-Q</PARTNO></STOCKITEM><STOCKITEM NAME="" />
 <BILLFIXED><BILLNAME>XML invoice</BILLNAME><BILLPARTY>Tally XML customer</BILLPARTY><BILLDATE>20261205</BILLDATE><BILLDUE>20261230</BILLDUE></BILLFIXED><BILLCL>1250.00 Dr</BILLCL></ENVELOPE>"""
 preview = admin.accounting_upload("tally", "auto", "tally.xml", xml)
 assert "3 records recognized" in preview

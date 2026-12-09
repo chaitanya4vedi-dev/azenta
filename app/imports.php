@@ -80,6 +80,26 @@ function businessXml(string $data): SimpleXMLElement {
     return $xml;
 }
 
+function tallyExportXml(string $data): SimpleXMLElement {
+    // Tally emits U+0004 markers in XML exports, including values marked Not Applicable.
+    $markers=['&#4;','&#x4;','&#04;','&#x04;'];
+    $bom=substr($data,0,2);
+    if ($bom==="\xFF\xFE" || $bom==="\xFE\xFF") {
+        $markers=array_map(static function(string $marker) use($bom): string {
+            return implode('',array_map(static fn(string $byte): string=>$bom==="\xFF\xFE"?$byte."\0":"\0".$byte,str_split($marker)));
+        },$markers);
+    } else {
+        $markers[]="\x04";
+        if (preg_match('//u',$data)!==1 && !preg_match('/^\s*<\?xml[^>]*\bencoding\s*=/i',$data)
+            && !str_contains($data,"\0") && function_exists('iconv')) {
+            // Older exports can mix individual Windows-1252 bytes into an undeclared UTF-8 response.
+            $data=preg_replace_callback('/(?:[\xC2-\xDF][\x80-\xBF]|[\xE0-\xEF][\x80-\xBF]{2}|[\xF0-\xF4][\x80-\xBF]{3})(*SKIP)(*F)|[\x80-\xFF]/',
+                static fn(array $match): string=>@iconv('Windows-1252','UTF-8',$match[0])?:$match[0],$data)??$data;
+        }
+    }
+    return businessXml(str_replace($markers,'',$data));
+}
+
 function excelImportRows(string $path,int $sheetNumber=1): Generator {
     if (!class_exists(ZipArchive::class)) fail('This server requires PHP Zip support for XLSX. Excel CSV exports are also accepted.');
     $zip=new ZipArchive();
@@ -166,14 +186,15 @@ function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?st
     }
     if (in_array($kind,['combined','product'],true)) {
         foreach ($xml->xpath('//STOCKITEM') as $node) {
-            $name=(string)($node['NAME']?:$node->NAME);
+            $name=trim((string)($node['NAME']?:$node->NAME));
             $partNumber=tallyTag($node,['PARTNO','PARTNUMBER','SKU']);
             if ($partNumber==='') $partNumber=trim((string)($node->xpath('./PARTNO.LIST/PARTNO')[0]??''));
-            $records[]=['kind'=>'product','external_id'=>(string)$node->GUID?:$name,'name'=>$name,'details'=>(string)$node->DESCRIPTION,
+            $product=['external_id'=>(string)$node->GUID?:$name,'name'=>$name,'details'=>(string)$node->DESCRIPTION,
                 'sku'=>$partNumber,'group'=>(string)$node->PARENT,'category'=>(string)$node->CATEGORY,
                 'unit'=>(string)$node->BASEUNITS,'additional_units'=>(string)$node->ADDITIONALUNITS,
                 'hsn'=>(string)$node->GSTHSNCODE,'opening_balance'=>(string)$node->OPENINGBALANCE,
                 'closing_balance'=>(string)$node->CLOSINGBALANCE];
+            if (array_filter($product,static fn(string $value): bool=>trim($value)!=='')) $records[]=['kind'=>'product']+$product;
         }
     }
     if (in_array($kind,['combined','bill'],true)) {
@@ -255,7 +276,7 @@ function readBusinessExport(string $path,string $kind,string $source,string $cur
     $prefix=file_get_contents($path,false,null,0,64);
     if ($prefix===false) fail('The export could not be read.');
     if (str_starts_with($prefix,"PK\x03\x04")) return importTabular(excelImportRows($path),$kind,$currency);
-    if ($source==='tally' && (str_starts_with(ltrim(str_replace("\xEF\xBB\xBF",'',$prefix)),'<') || preg_match('/^(?:\xFF\xFE|\xFE\xFF)/',$prefix))) return tallyExportRows(businessXml(file_get_contents($path)),$kind,$currency,$partyKind);
+    if ($source==='tally' && (str_starts_with(ltrim(str_replace("\xEF\xBB\xBF",'',$prefix)),'<') || preg_match('/^(?:\xFF\xFE|\xFE\xFF)/',$prefix))) return tallyExportRows(tallyExportXml(file_get_contents($path)),$kind,$currency,$partyKind);
     return importTabular(csvImportRows($path),$kind,$currency);
 }
 

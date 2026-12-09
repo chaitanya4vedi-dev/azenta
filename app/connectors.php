@@ -192,7 +192,7 @@ function tallyResponse(array $config,string $report,string $request): SimpleXMLE
     $configured=$config['requests'][$report]??null;
     $body=$configured?file_get_contents($configured):$request;
     if (!$body) throw new RuntimeException('Tally request template could not be read.');
-    $result=businessXml(connectorRequest($config['url'],['Content-Type: text/xml; charset=utf-8'],$body,true));
+    $result=tallyExportXml(connectorRequest($config['url'],['Content-Type: text/xml; charset=utf-8'],$body,true));
     if ($result->xpath('//LINEERROR | //RESPONSE[not(*) and normalize-space(text())="0"] | //HEADER/STATUS[normalize-space(text())="0"]')) {
         throw new RuntimeException('Tally rejected an export request.');
     }
