@@ -370,11 +370,19 @@ function importAttributes(array $row): string {
     return $json;
 }
 
+function importComparableAttributes(mixed $value): mixed {
+    if (!is_array($value)) return $value;
+    if (!array_is_list($value)) ksort($value,SORT_STRING);
+    return array_map('importComparableAttributes',$value);
+}
+
 function importSameFields(array $current,array $fields): bool {
     foreach ($fields as $column=>$value) {
         $actual=$current[$column];
         if ($column==='attributes') {
-            if (json_decode($actual,true,512,JSON_THROW_ON_ERROR)!=json_decode($value,true,512,JSON_THROW_ON_ERROR)) return false;
+            $left=importComparableAttributes(json_decode($actual,true,512,JSON_THROW_ON_ERROR));
+            $right=importComparableAttributes(json_decode($value,true,512,JSON_THROW_ON_ERROR));
+            if ($left!==$right) return false;
         } elseif ($value===null ? $actual!==null : $actual===null || (string)$actual!==(string)$value) return false;
     }
     return true;
