@@ -338,6 +338,23 @@ if (businessFeed) {
   setInterval(refreshBusinessRecord, 5000);
   document.addEventListener('visibilitychange', refreshBusinessRecord);
 }
+document.addEventListener('click', async event => {
+  const link = event.target.closest?.('a[data-contact-tap]');
+  if (!link || event.defaultPrevented) return;
+  const {contactTap, contactJob, contactKind, contactCsrf, contactVendor, contactQuotation} = link.dataset;
+  const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+  const status = link.closest('[data-catalog-picker], .panel')?.querySelector('[data-contact-feedback]');
+  const body = new URLSearchParams({action: 'business_contact_tap', csrf: contactCsrf,
+    job: contactJob, kind: contactKind, channel: contactTap, vendor: contactVendor || '0',
+    quotation: contactQuotation || '0', request_id: requestId});
+  try {
+    const result = await fetch('/', {method: 'POST', body, keepalive: true, headers: {Accept: 'application/json'}});
+    if (result.status !== 204) throw new Error();
+    if (status) status.textContent = 'Contact tap recorded.';
+  } catch {
+    if (status) status.textContent = 'Tap log could not be saved. You can record a follow-up manually.';
+  }
+});
 (() => {
   const pickers = new WeakMap();
   function setup() {
@@ -371,6 +388,10 @@ if (businessFeed) {
               const link = document.createElement('a');
               link.textContent = label + ' supplier';
               link.href = href;
+              if (label === 'Call' || label === 'WhatsApp') {
+                Object.assign(link.dataset, {contactTap: label.toLowerCase(), contactJob: picker.dataset.job,
+                  contactKind: 'quote', contactCsrf: contact.dataset.contactCsrf, contactVendor: vendor});
+              }
               contact.append(link);
             }
             if (!contact.childElementCount) contact.textContent = 'This supplier has no phone or email on file.';

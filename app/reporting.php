@@ -163,7 +163,7 @@ function updateTask(array $u,int $objective,bool $lead): void {
         $task=one('SELECT * FROM tasks WHERE id=? AND objective=? FOR UPDATE',[number('task'),$objective]);
         allow($task && ($lead || manages($u,(int)$task['owner'])));
         $owner=(int)$task['owner'];
-        if(isset($_POST['owner'])){ $owner=number('owner'); allow($lead && manages($u,$owner)); }
+        if(isset($_POST['owner'])){ $owner=number('owner'); allow($lead && ($owner===(int)$task['owner'] || canAssignTask($u,$owner))); }
         $state=choice('status',STATES);
         if ($state===$task['status'] && $owner===(int)$task['owner']) return;
         query('UPDATE tasks SET status=?,owner=? WHERE id=?',[$state,$owner,$task['id']]);

@@ -1160,49 +1160,69 @@ public final class WorkspaceActivity extends Activity {
     private void taskEditor(JSONObject objective, JSONObject task) {
         boolean editing = task != null;
         LinearLayout form = col();
-        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        form.setPadding(dp(20), dp(18), dp(20), dp(20));
+        ScrollView dialogBody = new ScrollView(this);
+        dialogBody.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(dialogBody).create();
+        dialogHeading(form, editing ? "Edit task" : "Assign a task", dialog);
 
-        EditText name = new EditText(this);
-        name.setHint("Task title");
-        name.setSingleLine(true);
-        name.setText(editing ? task.optString("title") : "");
-        form.addView(name);
-
-        EditText instructions = new EditText(this);
-        instructions.setHint("Instructions (optional)");
+        EditText name = formField(form, "Task title", "e.g. Confirm renewal pricing",
+                editing ? task.optString("title") : "", InputType.TYPE_CLASS_TEXT, 180);
+        EditText instructions = formField(form, "Instructions (optional)", "What does the assignee need to know?",
+                editing && !task.isNull("instructions") ? task.optString("instructions") : "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE, 4000);
+        instructions.setSingleLine(false);
         instructions.setMinLines(2);
         instructions.setMaxLines(4);
-        if (editing && !task.isNull("instructions")) instructions.setText(task.optString("instructions"));
-        form.addView(instructions);
 
-        Spinner owner = editing ? null : memberPicker(form, currentData.optJSONArray("people"), objective.optInt("owner"));
-        Button due = dateInput(form, "Due date", editing ? task.optString("due") : objective.optString("due"));
+        Spinner owner = null;
+        if (!editing) {
+            formCaption(form, "Assigned to");
+            JSONArray assignees = currentData.optJSONArray("taskAssignees");
+            if (assignees == null) assignees = currentData.optJSONArray("people");
+            owner = memberPicker(form, assignees, objective.optInt("owner"));
+            owner.setBackground(outline(WHITE));
+            owner.setContentDescription("Assigned to");
+        }
+        Spinner assignee = owner;
+        formCaption(form, "Due date");
+        Button due = dateInput(form, "Choose date", editing ? task.optString("due") : objective.optString("due"));
 
         String[] priorities = {"Low", "Normal", "High", "Urgent"};
+        formCaption(form, "Priority");
         Spinner priority = new Spinner(this);
         priority.setContentDescription("Task priority");
+        priority.setBackground(outline(WHITE));
         priority.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, priorities));
         int selectedPriority = Arrays.asList(priorities).indexOf(editing ? task.optString("priority") : "Normal");
         priority.setSelection(selectedPriority >= 0 ? selectedPriority : 1);
         form.addView(priority, lp(-1, 48));
 
-        ScrollView dialogBody = new ScrollView(this);
-        dialogBody.addView(form);
-        new AlertDialog.Builder(this)
-                .setTitle(editing ? "Edit task details" : "Assign a task")
-                .setView(dialogBody)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton(editing ? "Save" : "Assign", (dialog, button) -> {
-                    Map<String, String> fields = fields(editing ? "edit_task" : "task");
-                    fields.put("objective", objective.optString("id"));
-                    fields.put("title", name.getText().toString());
-                    fields.put("instructions", instructions.getText().toString());
-                    fields.put("due", due.getTag().toString());
-                    fields.put("priority", priorities[priority.getSelectedItemPosition()]);
-                    if (editing) fields.put("task", task.optString("id"));
-                    else fields.put("owner", String.valueOf(selectedMember(owner)));
-                    post(fields, null);
-                }).show();
+        TextView error = txt("", 13, 0xffa53632, true);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        form.addView(error);
+        Button save = action(editing ? "Save task" : "Assign task", () -> {});
+        form.addView(save, lp(-1, -2));
+        save.setOnClickListener(view -> {
+            String title = name.getText().toString().trim();
+            if (title.isEmpty()) { name.setError("Enter a task title"); name.requestFocus(); return; }
+            Map<String, String> request = fields(editing ? "edit_task" : "task");
+            request.put("objective", objective.optString("id"));
+            request.put("title", title);
+            request.put("instructions", instructions.getText().toString());
+            request.put("due", due.getTag().toString());
+            request.put("priority", priorities[priority.getSelectedItemPosition()]);
+            if (editing) request.put("task", task.optString("id"));
+            else request.put("owner", String.valueOf(selectedMember(assignee)));
+            save.setEnabled(false);
+            error.setText("");
+            hideKeyboard(name);
+            post(request, () -> { dialog.dismiss(); fetch(currentView, false); }, message -> {
+                save.setEnabled(true);
+                error.setText(message);
+            });
+        });
+        showWorkspaceDialog(dialog, Gravity.CENTER);
     }
     private void addInlineAction(LinearLayout parent,String label,Runnable callback){Button b=action(label,callback);LinearLayout.LayoutParams p=lp(-2,40);p.topMargin=dp(8);p.bottomMargin=dp(9);parent.addView(b,p);}
     private void pickUpload(int document,String title){uploadFields=fields("upload");uploadFields.put("objective",String.valueOf(objectiveId));uploadFields.put("document",String.valueOf(document));if(document==0){EditText name=new EditText(this);name.setHint("Document title");new AlertDialog.Builder(this).setTitle("Upload a document").setView(name).setNegativeButton("Cancel",null).setPositiveButton("Choose file",(d,w)->{uploadFields.put("title",name.getText().toString());chooseFile();}).show();}else chooseFile();}

@@ -167,10 +167,15 @@ function action(): never {
         case 'update':
             allow($lead); query('INSERT INTO updates(objective,author,amount,note,created) VALUES(?,?,?,?,?)',[$id,$u['id'],number('amount',0),field('note',4000),gmdate('Y-m-d H:i:s')]); break;
         case 'task':
-            $owner=number('owner'); allow($lead && manages($u,$owner));
+            $owner=number('owner'); allow($lead && canAssignTask($u,$owner));
             $priority=isset($_POST['priority'])?choice('priority',TASK_PRIORITIES):'Normal';
-            query('INSERT INTO tasks(objective,title,owner,due,priority,instructions) VALUES(?,?,?,?,?,?)',
-                [$id,field('title'),$owner,day('due'),$priority,field('instructions',4000,true)]);
+            txn(function()use($u,$id,$owner,$priority) {
+                $title=field('title');
+                query('INSERT INTO tasks(objective,title,owner,due,priority,instructions) VALUES(?,?,?,?,?,?)',
+                    [$id,$title,$owner,day('due'),$priority,field('instructions',4000,true)]);
+                $task=(int)db()->lastInsertId();
+                if ($owner!==(int)$u['id']) addAlerts([$owner],'work','Task assigned','/?p=task_discussion&id='.$task,$title);
+            });
             break;
         case 'edit_task':
             allow($lead);

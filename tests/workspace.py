@@ -332,6 +332,17 @@ team_lead.post(bill_path, "business_assign", kind="bill", job=bill, **{"assignee
 assert not re.search(r'p=bill&amp;id=\d+">Invoice INV-44', team_lead.request("/?p=bills&assignment=unassigned"))
 assert re.search(r'p=bill&amp;id=\d+">Invoice INV-44', team_lead.request("/?p=bills&assignment=" + str(member)))
 assert "My business work" in employee.request("/?p=business")
+assert 'data-contact-tap="call"' in employee.request(bill_path)
+contact_attempt = dict(kind="bill", job=bill, channel="call", vendor="0", request_id=uuid4().hex)
+employee.post(bill_path, "business_contact_tap", expected=204, **contact_attempt)
+employee.post(bill_path, "business_contact_tap", expected=204, **contact_attempt)
+employee.post(bill_path, "business_contact_tap", expected=204, **dict(contact_attempt, channel="whatsapp", request_id=uuid4().hex))
+employee.post(bill_path, "business_contact_log", **dict(contact_attempt, request_id=uuid4().hex), outcome="No answer", details="Try again tomorrow.")
+contact_history = admin.request(bill_path)
+assert '<strong>1</strong><span>Call taps</span>' in contact_history
+assert '<strong>1</strong><span>WhatsApp taps</span>' in contact_history
+assert 'Call · No answer' in contact_history and 'Try again tomorrow.' in contact_history
+outside.request(bill_path, dict(contact_attempt, csrf=re.search(r'name="csrf" value="([^\"]+)"', outside.request())[1], action="business_contact_tap"), expected=422)
 employee.post(bill_path, "business_followup", kind="bill", job=bill, method="Phone", outcome="Payment promised",
               promised="2026-12-11T14:30", timezone="Asia/Kolkata", details="Spoke with the finance lead.")
 assert "2026-12-11 14:30 IST" in admin.request(bill_path)
@@ -427,6 +438,10 @@ second_vendor = re.search(r'<option value="(\d+)">South Vendor · Vendor', creat
 vendor_contact = f"/?p=business_lookup&mode=vendor_contact&job={quote_id}&vendor={vendor_id}"
 assert json.loads(employee.request(vendor_contact))["routes"]["Call"] == "tel:+919000000124"
 outside.request(vendor_contact, expected=422)
+employee.post(quote_path, "business_contact_tap", expected=204, kind="quote", job=quote_id, vendor=vendor_id,
+              channel="whatsapp", request_id=uuid4().hex)
+quote_contact_history = admin.request(quote_path).split('Contact activity', 1)[1].split('</section>', 1)[0]
+assert 'WhatsApp · Link tapped' in quote_contact_history and 'North Vendor' in quote_contact_history
 for browser, vendor_id_now, cost, specs in (
     (admin, vendor_id, "10000", "32 GB / 1 TB"),
     (employee, vendor_id, "9200", "32 GB / 1 TB"),
@@ -523,6 +538,28 @@ assert "Invoice INV-44" not in staff.request("/?p=bills")
 assert len(json.loads(staff.request("/?p=business_lookup&scope=all&q=Lenovo"))["companies"]) == 1
 Browser().post("/?p=join", "join", expected=422, name=staff_name,
                **(staff_fields | {"email":"used"+suffix+"@example.org"}))
+staff_member_name = "Company colleague outside the director's reporting line"
+invited = admin.post("/?p=team", "staff_invite", company_id=company, reissue=0, name=staff_member_name,
+                     role="Employee", designation="Employee", manager=leader)
+company_token = re.findall(r'token=([a-f0-9]{48})', unescape(invited))[-1]
+company_member = Browser()
+company_member.post("/?p=join", "join", token=company_token, name=staff_member_name,
+                    email="companymember"+suffix+"@example.org", password=password)
+company_member_id = native(company_member)["user"]
+director_id = native(staff)["user"]
+staff.post("/", "objective", title="Director assigns within Tekvista", owner=director_id,
+           due="2027-03-10", target=1, unit="request")
+director_goal = next(row["id"] for row in json.loads(staff.request("/?p=api&view=objectives"))["items"]
+                     if row["title"] == "Director assigns within Tekvista")
+director_path = f"/?p=objective&id={director_goal}"
+director_api = json.loads(staff.request(f"/?p=api&view=objective&id={director_goal}"))
+assert company_member_id in {row["id"] for row in director_api["taskAssignees"]}
+staff.post(director_path, "task", expected=422, objective=director_goal, owner=member,
+           title="Outside the assigned company", due="2027-03-06")
+staff.post(director_path, "task", objective=director_goal, owner=company_member_id,
+           title="Collect supplier pricing", due="2027-03-06")
+assert any(row["kind"] == "Task assigned" and row["category"] == "work" and row["detail"] == "Collect supplier pricing"
+           for row in json.loads(company_member.request(f"/?p=native&user={company_member_id}"))["events"])
 second_quote_list = admin.request("/?p=quotes&company=" + company)
 second_product = re.search(r'<option value="(\d+)">Lenovo Workstation · Product', second_quote_list)[1]
 second_customer = re.search(r'<option value="(\d+)">Orbit Industries · Customer', second_quote_list)[1]

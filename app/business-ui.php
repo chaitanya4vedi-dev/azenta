@@ -49,7 +49,10 @@ function businessCatalogPicker(array $u,int $company,string $label,string $name,
     echo '<div class="catalog-picker" data-catalog-picker data-company="'.$company.'" data-kinds="'.h(implode(',',$types)).'" data-job="'.$job.'">';
     echo '<label hidden data-catalog-query>'.h('Find '.$label).'<input type="search" autocomplete="off" placeholder="Type a name or SKU"></label>';
     selectBox($label,$name,$options,$selected);
-    if ($types===['vendor'] && $job>0) echo '<div class="business-work-links" data-vendor-contact aria-live="polite"></div>';
+    if ($types===['vendor'] && $job>0) {
+        echo '<div class="business-work-links" data-vendor-contact data-contact-csrf="'.h($_SESSION['csrf']).'" aria-live="polite"></div>';
+        echo '<small class="contact-feedback" role="status" data-contact-feedback></small>';
+    }
     echo '<small role="status" data-catalog-status></small></div>';
 }
 
@@ -220,16 +223,18 @@ function businessDetail(array $u,int $id,string $kind): void {
     businessNav($u,$bill?'bills':'quotes',$company);
     $party=$job['party']?businessCatalogItem((int)$u['org'],(int)$job['party'],['customer','vendor','contact'],$company):null;
     $members=rows('SELECT u.id,u.name FROM business_assignees a JOIN users u ON u.id=a.member WHERE a.job=? ORDER BY u.name',[$id]);
+    $canContact=businessWritable($u) && businessCanWork($u,$job);
     businessRefreshMarker($kind,$id,$revision);
     echo '<div data-refresh-section="record">';
     panel($bill?'Invoice details':'Pricing request details');
-    echo '<dl><dt>Reference</dt><dd>'.h($job['external_id']).'</dd>';
+    $reference=$bill && $job['source']==='tally' && preg_match('/\A[0-9a-f]{64}\z/',$job['external_id'])?$job['title']:$job['external_id'];
+    echo '<dl><dt>Reference</dt><dd>'.h($reference).'</dd>';
     if ($party) {
         echo '<dt>'.h(CATALOG_TYPES[$party['kind']]).'</dt><dd>'.h($party['name']).'</dd>';
     }
     if ($bill) {
         $local=$job['promised']?(new DateTimeImmutable($job['promised']))->setTimezone(new DateTimeZone('Asia/Kolkata'))->format('Y-m-d H:i').' IST':'—';
-        echo '<dt>Outstanding</dt><dd>'.h($job['state']==='Balance unknown'?'Not reported':$job['currency'].' '.businessAmount((int)$job['balance'])).' of '.h(businessAmount((int)$job['amount'])).'</dd><dt>Due date</dt><dd>'.h(indiaDate($job['due'])).'</dd><dt>Payment promise</dt><dd>'.h($local).'</dd>';
+        echo '<dt>Outstanding</dt><dd>'.h($job['state']==='Balance unknown'?'Not reported':$job['currency'].' '.businessAmount((int)$job['balance']).' of '.businessAmount((int)$job['amount'])).'</dd><dt>Due date</dt><dd>'.h(indiaDate($job['due'])).'</dd><dt>Payment promise</dt><dd>'.h($local).'</dd>';
     } else {
         $product=businessCatalogItem((int)$u['org'],(int)$job['product'],['product'],$company);
         echo '<dt>Product</dt><dd>'.h($product['name']).'</dd>';
@@ -238,8 +243,12 @@ function businessDetail(array $u,int $id,string $kind): void {
     $routes=$party?businessContactRoutes($party):[];
     if ($routes) {
         echo '<div class="business-work-links" aria-label="Company contact">';
-        foreach ($routes as $label=>$route) echo '<a href="'.h($route).'">'.h($label).'</a>';
-        echo '</div>';
+        foreach ($routes as $label=>$route) {
+            $channel=array_search($label,BUSINESS_CONTACT_CHANNELS,true);
+            $tracking=$canContact && $channel?' data-contact-tap="'.$channel.'" data-contact-job="'.$id.'" data-contact-kind="'.$kind.'" data-contact-csrf="'.h($_SESSION['csrf']).'"':'';
+            echo '<a href="'.h($route).'"'.$tracking.'>'.h($label).'</a>';
+        }
+        echo '</div><small class="contact-feedback" role="status" data-contact-feedback></small>';
     }
     if ($job['details']) echo '<p>'.nl2br(h($job['details'])).'</p>';
     if ($bill) {
@@ -265,8 +274,8 @@ function businessDetail(array $u,int $id,string $kind): void {
     }
     if ($bill && businessWritable($u) && businessCanWork($u,$job)) {
         if (!in_array($job['state'],['Paid','Balance unknown'],true)) {
-            drawer('Log a follow-up'); form('business_followup',['job'=>$id,'kind'=>'bill','timezone'=>'Asia/Kolkata','commitment_revision'=>paymentCommitmentRevision($job)]);
-            selectBox('Contact method','method',choices(['Phone','Email','Message','Meeting','Other']));
+            drawer('Log a payment follow-up'); form('business_followup',['job'=>$id,'kind'=>'bill','timezone'=>'Asia/Kolkata','commitment_revision'=>paymentCommitmentRevision($job)]);
+            selectBox('Contact method','method',choices(['Phone','WhatsApp','Email','Message','Meeting','Other']));
             selectBox('Outcome','outcome',choices(['No answer','Reached','Payment promised','Disputed','Other']));
             input('Promised payment date and time (IST)','promised','datetime-local',false);
             area('Notes','details','',false); endform('Record follow-up'); echo '</details>';
@@ -277,6 +286,19 @@ function businessDetail(array $u,int $id,string $kind): void {
         }
     }
     if (!$bill) businessQuoteOffers($u,$job);
+    echo '<div data-refresh-section="contact-history">';
+    businessContactTimeline($id);
+    echo '</div>';
+    if ($canContact) {
+        drawer('Record a contact follow-up');
+        $fields=['job'=>$id,'kind'=>$kind,'request_id'=>bin2hex(random_bytes(16))];
+        form('business_contact_log',$bill?$fields+['vendor'=>0]:$fields);
+        if (!$bill) businessCatalogPicker($u,$company,'Supplier (optional)','vendor',['vendor'],true,0,$id);
+        selectBox('Channel','channel',BUSINESS_CONTACT_CHANNELS);
+        selectBox('Outcome','outcome',choices(BUSINESS_CONTACT_OUTCOMES));
+        area('Follow-up notes','details','',false); endform('Save contact follow-up');
+        echo '</details>';
+    }
     echo '<div data-refresh-section="history">';
     panel('Activity history');
     $events=rows('SELECT e.*,u.name FROM business_events e LEFT JOIN users u ON u.id=e.author WHERE e.job=? ORDER BY e.id DESC LIMIT 200',[$id]);
@@ -288,6 +310,32 @@ function businessDetail(array $u,int $id,string $kind): void {
         echo '</article>';
     }
     echo '</section></div>';
+}
+
+function businessContactTimeline(int $job): void {
+    $counts=array_column(rows('SELECT channel,COUNT(*) AS total FROM business_contact_activity WHERE job=? AND outcome IS NULL GROUP BY channel',[$job]),'total','channel');
+    panel('Contact activity');
+    echo '<div class="contact-counts">';
+    foreach (BUSINESS_CONTACT_CHANNELS as $channel=>$label) {
+        echo '<div><strong>'.(int)($counts[$channel]??0).'</strong><span>'.h($label).' taps</span></div>';
+    }
+    echo '</div><p class="contact-help">Each tap is logged when someone selects Call or WhatsApp. Record the outcome after contacting the company.</p>';
+    $events=rows('SELECT a.channel,a.outcome,a.notes,a.happened,u.name,c.name AS contact_name
+        FROM business_contact_activity a JOIN users u ON u.id=a.author LEFT JOIN business_catalog c ON c.id=a.contact
+        WHERE a.job=? ORDER BY a.id DESC LIMIT 31',[$job]);
+    if ($events) {
+        echo '<ol class="contact-timeline">';
+        foreach (array_slice($events,0,30) as $event) {
+            $label=BUSINESS_CONTACT_CHANNELS[$event['channel']].' · '.($event['outcome']??'Link tapped');
+            $metadata=array_filter([$event['name'],$event['contact_name'],indiaTime($event['happened']).' IST']);
+            echo '<li><strong>'.h($label).'</strong><small>'.h(implode(' · ',$metadata)).'</small>';
+            if ($event['notes']!=='') echo '<p>'.nl2br(h($event['notes'])).'</p>';
+            echo '</li>';
+        }
+        echo '</ol>';
+        if (count($events)>30) echo '<small>Showing the latest 30 entries. Tap counts include all entries.</small>';
+    } else emptyBox('Contact activity will appear here.');
+    echo '</section>';
 }
 
 function businessQuoteOffers(array $u,array $job): void {

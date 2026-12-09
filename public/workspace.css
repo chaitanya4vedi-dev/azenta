@@ -163,6 +163,19 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
 .workspace-search-results .goalrow { gap:.65rem; overflow-wrap:anywhere; }
 .workspace-search-results .goalrow>div { min-width:0; }
 .workspace-search-results .tag { white-space:normal; text-align:center; flex-shrink:0; max-width:8rem; }
+.contact-counts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.55rem; }
+.contact-counts div { display:grid; gap:.12rem; background:#f3f8f5; border:1px solid var(--line); border-radius:.4rem; padding:.65rem .75rem; }
+.contact-counts strong { font-size:1.4rem; line-height:1.15; font-variant-numeric:tabular-nums; }
+.contact-counts span,.contact-help { font-size:.85rem; color:var(--muted); }
+.contact-help { margin:.65rem 0; }
+.contact-feedback { margin-top:.4rem; }
+.contact-feedback:empty { display:none; }
+.contact-timeline { margin:.65rem 0 0; padding:0; list-style:none; overflow-wrap:anywhere; }
+.contact-timeline li { padding:.6rem 0; border-top:1px solid var(--line); }
+.contact-timeline p { margin:.25rem 0 0; }
+.staff-signup-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.7rem 1.2rem; }
+.staff-signup-row>div { flex:1 1 15rem; min-width:0; overflow-wrap:anywhere; }
+.staff-signup-row .tag { display:inline-flex; margin:.35rem 0; }
 .business-inbox {
   background:#e4f1ed;
   color:#143c3d;

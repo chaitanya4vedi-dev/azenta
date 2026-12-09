@@ -153,7 +153,8 @@ function objectivePage(array $u,int $id): void {
     if ($lead) { drawer('Edit objective'); form('edit_goal',$ctx); input('Title','title','text',true,$g['title']); selectBox('Accountable owner','owner',ownerOptions($u),$g['owner']); input('Deadline','due','date',true,$g['due']); input('Target quantity','target','number',true,(string)$g['target']); input('Unit','unit','text',true,$g['unit']); endform('Save objective'); echo '</details>'; drawer('Record progress'); form('update',$ctx); input('Current total achieved','amount','number',true,(string)$g['achieved']); area('Progress note','note'); endform('Save progress'); echo '</details>'; }
     drawer('Who can see this objective?');
     echo '<p class="explain">The owner, task assignees, their reporting managers and workspace admins can see this objective, its tasks, progress notes and document versions.</p><p class="explain">'.($lead?'You can assign tasks, record results and review submissions.':'You can update tasks assigned to your reporting line and submit documents.').'</p></details>';
-    panel('Tasks'); if ($lead) { drawer('Assign a task'); form('task',$ctx); input('Task title','title'); area('Instructions','instructions','',false); selectBox('Priority','priority',choices(TASK_PRIORITIES),'Normal'); selectBox('Assigned to','owner',ownerOptions($u)); input('Due date','due','date',true,$g['due']); endform('Assign task'); echo '</details>'; }
+    $taskOwners=$lead?array_column(taskAssignees($u),'name','id'):[];
+    panel('Tasks'); if ($lead) { drawer('Assign a task'); form('task',$ctx); input('Task title','title'); area('Instructions','instructions','',false); selectBox('Priority','priority',choices(TASK_PRIORITIES),'Normal'); selectBox('Assigned to','owner',$taskOwners,$g['owner']); input('Due date','due','date',true,$g['due']); endform('Assign task'); echo '</details>'; }
     $tasks=rows('SELECT t.*,u.name FROM tasks t JOIN users u ON u.id=t.owner WHERE objective=? ORDER BY due,id',[$id]);
     if (!$tasks) emptyBox('No tasks assigned.');
     foreach($tasks as $t){ echo '<article><h3>'.h($t['title']).'</h3><small>'.h($t['name']).' · Due '.h($t['due']).' · '.h($t['status']).'</small>';
@@ -170,7 +171,7 @@ function objectivePage(array $u,int $id): void {
             echo '</details>';
         }
         echo '<p><a href="/?p=task_discussion&amp;id='.(int)$t['id'].'">Open task discussion</a></p>';
-        if ($lead||manages($u,(int)$t['owner'])) { form('status',$ctx+['task'=>$t['id']]); if ($lead) selectBox('Assigned to','owner',ownerOptions($u),$t['owner']); selectBox('Task status','status',choices(STATES),$t['status']); endform('Update status'); } echo '</article>'; }
+        if ($lead||manages($u,(int)$t['owner'])) { form('status',$ctx+['task'=>$t['id']]); if ($lead) selectBox('Assigned to','owner',$taskOwners+[$t['owner']=>$t['name']],$t['owner']); selectBox('Task status','status',choices(STATES),$t['status']); endform('Update status'); } echo '</article>'; }
     taskHistory($id); echo '</section>'; panel('Documents & reviews');
     $docs=rows('SELECT * FROM documents WHERE objective=? ORDER BY id DESC',[$id]);
     foreach($docs as $d) {

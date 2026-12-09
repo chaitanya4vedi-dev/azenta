@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 
-const PRIVACY_VERSION='2026-12-08';
+const PRIVACY_VERSION='2026-12-09';
+const GRIEVANCE_OFFICER='Chaitanya Chaturvedi';
 const GRIEVANCE_EMAIL='chaitanya4vedi.dev@gmail.com';
 const PRIVACY_CATEGORIES=['Grievance','Access or export','Correction','Erasure','Restriction or objection','Security concern','Other'];
 const PRIVACY_STATUSES=['Received','In review','Awaiting information','Resolved'];
@@ -16,11 +17,11 @@ function privacyPage(?array $u): void {
     panel('Who handles your information');
     echo '<p>Azenta is operated by Maverick Studios in India. If your organization invites you, it controls how its workspace uses your information. Azenta stores and processes workspace information to provide the service. Azenta handles its own account administration, service security, and grievance records.</p></section>';
     panel('Information we process and why');
-    echo '<p>Azenta processes account and organization details, access roles, messages, documents, activity and device identifiers to provide, secure, and support the workspace. Accounting imports may contain customer and vendor contact details, invoice balances, product details and payment follow-ups. Your organization is responsible for its lawful basis for adding these records and for informing the people whose data it adds.</p><p>Azenta relies on performance of the service, legitimate interests in security and support, and applicable legal duties where those grounds apply. Acknowledging this notice records that you have read it.</p></section>';
+    echo '<p>Azenta processes account and organization details, access roles, messages, documents, activity and device identifiers to provide, secure, and support the workspace. Accounting imports may contain customer and vendor contact details, invoice balances, product details and payment follow-ups. Business contact activity includes the team member, contact, channel and time of a Call or WhatsApp tap, along with any outcome or notes the team member enters. Your organization is responsible for its lawful basis for adding these records and for informing the people whose data it adds.</p><p>Azenta relies on performance of the service, legitimate interests in security and support, and applicable legal duties where those grounds apply. Acknowledging this notice records that you have read it.</p></section>';
     panel('Hosting, providers and retention');
     echo '<p>Azenta uses a MySQL service reported by the operator to be in India. Written confirmation of database and backup locations is pending. Android push uses Firebase Cloud Messaging. Where configured, chat signaling uses Pusher and conferencing uses LiveKit. Providers may process identifiers and service data in other jurisdictions depending on their configuration. Azenta uses the workspace and service records for as long as needed for their purpose, subject to applicable legal, contractual, security and backup requirements.</p></section>';
     panel('Your choices and rights');
-    echo '<p>Depending on the law that applies, you may request access, portability, correction, erasure, restriction or object to certain processing. You may also complain to the relevant authority. Azenta or your workspace administrator may need to verify your identity before handling a request.</p><p>For privacy and grievances, contact Azenta’s designated grievance officer, at <a href="mailto:'.h(GRIEVANCE_EMAIL).'">'.h(GRIEVANCE_EMAIL).'</a>. Signed-in users can submit and track a private case.</p>';
+    echo '<p>Depending on the law that applies, you may request access, portability, correction, erasure, restriction or object to certain processing. You may also complain to the relevant authority. Azenta or your workspace administrator may need to verify your identity before handling a request.</p><p>For privacy and grievances, contact '.h(GRIEVANCE_OFFICER).', Azenta’s designated grievance officer, at <a href="mailto:'.h(GRIEVANCE_EMAIL).'">'.h(GRIEVANCE_EMAIL).'</a>. Signed-in users can submit and track a private case.</p>';
     if ($u) {
         echo '<p><a href="/?p=privacy_cases">Open the grievance and privacy center</a></p>';
         if (!one('SELECT user_id FROM privacy_acknowledgements WHERE user_id=? AND version=?',[$u['id'],PRIVACY_VERSION])) {

@@ -96,6 +96,17 @@ function people(array $u): array {
     return array_values(array_filter($all,fn($p)=>isset($ids[(int)$p['id']])));
 }
 function manages(array $u,int $id): bool { return in_array($id,array_map('intval',array_column(people($u),'id')),true); }
+function taskAssignees(array $u): array {
+    if (($u['designation']??null)==='Director' && $u['role']==='General manager' && ($u['staff_company']??null)!==null) {
+        $reports=rows("SELECT id,name,role,enabled FROM users WHERE org=? AND enabled=1 AND staff_company=?
+            AND (id=? OR role IN ('Employee','Team lead','Manager','Senior manager')) ORDER BY name,id",[$u['org'],$u['staff_company'],$u['id']]);
+        return $reports;
+    }
+    return array_values(array_filter(people($u),fn($person)=>(bool)$person['enabled']));
+}
+function canAssignTask(array $u,int $owner): bool {
+    return in_array($owner,array_map('intval',array_column(taskAssignees($u),'id')),true);
+}
 function visibleObjectiveScope(array $members): string {
     if (!$members) return '1=0';
     $ids=implode(',',array_map('intval',array_column($members,'id')));

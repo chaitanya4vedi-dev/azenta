@@ -85,7 +85,7 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         $tasks=rows('SELECT t.id,t.objective,t.owner,t.title,t.due,t.status,t.priority,t.instructions,u.name AS owner_name FROM tasks t JOIN users u ON u.id=t.owner WHERE t.objective=? ORDER BY t.due,t.id',[$id]);
         $updates=rows('SELECT a.amount,a.note,a.created,u.name AS author_name FROM updates a JOIN users u ON u.id=a.author WHERE a.objective=? ORDER BY a.id DESC LIMIT 30',[$id]);
         $docs=rows('SELECT d.id,d.title,v.id AS version_id,v.filename,v.created,v.review,v.feedback,u.name AS author_name FROM documents d LEFT JOIN versions v ON v.id=(SELECT v2.id FROM versions v2 WHERE v2.document=d.id ORDER BY v2.id DESC LIMIT 1) LEFT JOIN users u ON u.id=v.author WHERE d.objective=? ORDER BY d.id DESC',[$id]);
-        echo json_encode($base+['item'=>$g,'canManage'=>$lead,'tasks'=>$tasks,'updates'=>$updates,'documents'=>$docs],JSON_THROW_ON_ERROR);exit;
+        echo json_encode($base+['item'=>$g,'canManage'=>$lead,'taskAssignees'=>$lead?taskAssignees($u):[],'tasks'=>$tasks,'updates'=>$updates,'documents'=>$docs],JSON_THROW_ON_ERROR);exit;
     }
     http_response_code(404);echo json_encode(['error'=>'View not found']);exit;
 }

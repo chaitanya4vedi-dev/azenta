@@ -4,6 +4,8 @@ declare(strict_types=1);
 const BUSINESS_SOURCES=['tally'=>'Tally','odoo'=>'Odoo','zoho'=>'Zoho Books','manual'=>'Manual'];
 const CATALOG_TYPES=['customer'=>'Customer','vendor'=>'Vendor','product'=>'Product','contact'=>'Contact'];
 const BUSINESS_CURRENCIES=['INR','USD','EUR','GBP','AED','SGD','CAD','AUD'];
+const BUSINESS_CONTACT_CHANNELS=['call'=>'Call','whatsapp'=>'WhatsApp'];
+const BUSINESS_CONTACT_OUTCOMES=['Reached','No answer','Left voicemail','Message sent','Reply received','Other'];
 
 function businessLead(array $u): bool {
     return $u['role']!=='Employee';
@@ -165,7 +167,44 @@ function businessPromise(): ?string {
     return localInputTime($value,$zone);
 }
 
+function businessContactAction(array $u,bool $automatic): never {
+    $id=number('job');
+    $kind=choice('kind',['bill','quote']);
+    $vendor=number('vendor',0);
+    $quotation=isset($_POST['quotation'])?number('quotation',0):0;
+    $channel=choice('channel',array_keys(BUSINESS_CONTACT_CHANNELS));
+    $request=field('request_id',32);
+    if (!preg_match('/\A[0-9a-f]{32}\z/',$request)) fail('Invalid contact activity reference.');
+    $outcome=$automatic?null:choice('outcome',BUSINESS_CONTACT_OUTCOMES);
+    $notes=$automatic?'':field('details',2000,true);
+    if (preg_match('//u',$notes)!==1) fail('Check the follow-up notes.');
+    txn(function() use($u,$id,$kind,$vendor,$quotation,$channel,$request,$outcome,$notes,$automatic) {
+        $job=businessJob($u,$id,$kind,true);
+        $party=$job['party'];
+        if ($vendor) {
+            allow($kind==='quote');
+            $party=businessCatalogItem((int)$u['org'],$vendor,['vendor'],(int)$job['company'])['id'];
+        }
+        if ($quotation) {
+            allow($automatic && $kind==='quote' && !$vendor && $channel==='whatsapp');
+            $document=businessQuoteRecord($u,$quotation);
+            allow((int)$document['job']===$id && whatsappNumber(contactPhone($document['customer_phone']??''))!=='');
+        } elseif ($automatic) {
+            allow((bool)$party);
+            $contact=businessCatalogItem((int)$u['org'],(int)$party,['customer','vendor','contact'],(int)$job['company']);
+            allow(isset(businessContactRoutes($contact)[BUSINESS_CONTACT_CHANNELS[$channel]]));
+        }
+        $added=query('INSERT INTO business_contact_activity(job,contact,author,channel,outcome,notes,request_id,happened)
+            VALUES(?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE id=id',
+            [$id,$party,$u['id'],$channel,$outcome,$notes,$request])->rowCount();
+        if ($added) advanceBusinessWorkspace((int)$u['org']);
+    });
+    if ($automatic) { http_response_code(204); exit; }
+    notice('Contact follow-up saved.'); jump($kind,$id);
+}
+
 function businessAction(array $u,string $op): never {
+    if (in_array($op,['business_contact_tap','business_contact_log'],true)) businessContactAction($u,$op==='business_contact_tap');
     if (in_array($op,['business_catalog','business_import','business_brand','business_create','business_assign','business_status'],true)) allow(businessLead($u));
     $org=(int)$u['org'];
     $actor=(int)$u['id'];
@@ -254,7 +293,7 @@ function businessAction(array $u,string $op): never {
             businessEvent($job,$actor,'Assignments updated',$kind==='quote'?($canIssue?'Assigned members can issue quotations.':'Quotation issuance is reserved for leads and admins.'):'');
         } elseif ($op==='business_followup' && $kind==='bill') {
             if (in_array($job['state'],['Paid','Balance unknown'],true)) fail('A known outstanding balance is required to log collections.');
-            $method=choice('method',['Phone','Email','Message','Meeting','Other']);
+            $method=choice('method',['Phone','WhatsApp','Email','Message','Meeting','Other']);
             $outcome=choice('outcome',['No answer','Reached','Payment promised','Disputed','Other']);
             $promise=businessPromise();
             if ($outcome==='Payment promised' && !$promise) fail('Enter when the customer promised to pay.');

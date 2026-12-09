@@ -77,15 +77,20 @@ function staffOnboardingPanel(array $u): void {
         FROM staff_onboarding s JOIN users m ON m.id=s.manager LEFT JOIN staff_onboarding p ON p.id=s.pending_manager
         LEFT JOIN business_companies c ON c.org=s.org AND c.company=s.company WHERE s.org=? ORDER BY s.name',[$u['org']]);
     if (!$staff) return;
-    panel('Staff signup');
+    echo '<section class="panel staff-signup" id="staff-signup"><h2>Staff signup</h2>';
+    echo '<p>Send a private signup link to each person. They can enter their own email and set their own password.</p>';
     foreach ($staff as $person) {
-        $active=(bool)$person['claimed_user'];
-        echo '<article><strong>'.h($person['name']).'</strong><small>'.h($person['designation'].' · '.($active?'Joined':'Invitation pending')).'</small>';
-        echo '<p>'.h(($person['company_name']??$u['workspace']).' · Reports to '.($person['manager_name']??$person['fallback_name'])).'</p>';
-        if ($person['responsibilities']!=='') echo '<small>'.h($person['responsibilities']).'</small>';
-        if (!$active) {
+        $joined=(bool)$person['claimed_user'];
+        $valid=!$joined && $person['expires']>gmdate('Y-m-d H:i:s');
+        $status=$joined?'Joined':($valid?'Invitation pending':'Invitation expired');
+        echo '<article class="staff-signup-row"><div><strong>'.h($person['name']).'</strong><small>'.h($person['designation']).'</small>';
+        echo '<small>'.h(($person['company_name']??$u['workspace']).' · Reports to '.($person['manager_name']??$person['fallback_name'])).'</small>';
+        echo '<span class="tag">'.h($status).'</span>';
+        if ($valid) echo '<small>Signup link expires '.h(indiaTime($person['expires'])).' IST</small>';
+        echo '</div>';
+        if (!$joined) {
             form('staff_invite',['reissue'=>$person['id'],'company_id'=>$person['company']]);
-            endform('Replace signup link');
+            endform($valid?'Replace signup link':'Renew signup link');
         }
         echo '</article>';
     }
