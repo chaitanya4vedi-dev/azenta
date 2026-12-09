@@ -40,7 +40,7 @@ function workspacePage(array $u,string $p): void {
             intro('Workspace','Account & license'); panel($u['name']); echo '<p>'.h($u['email']).'</p><small>'.h(workspaceRole($u,(int)$u['owner_id'])).' · '.h($u['workspace']).'</small>'.($u['platform']?'<p>Platform super admin</p>':'').'</section>'; panel('Workspace license');
             $used=one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
             echo '<dl><dt>Plan</dt><dd>'.h($u['plan']).'</dd><dt>Valid through</dt><dd>'.h(indiaDate($u['expires'])).'</dd><dt>Status</dt><dd>'.h(licenseStatus(licenseDaysRemaining($u['expires']))).'</dd><dt>Seats used</dt><dd>'.h($used).' / '.h($u['seats']).'</dd></dl>';
-            if ($u['platform']) echo '<a href="/?p=platform#license-'.(int)$u['org'].'">Manage this workspace license</a>';
+            if ($u['platform']) echo '<a href="/?p=platform&amp;id='.(int)$u['org'].'#license-'.(int)$u['org'].'">Manage this workspace license</a>';
             else echo '<p>Contact your license administrator to change the seat limit or renew access.</p>';
             echo '</section>';
             if ($u['role']==='Admin' && businessWritable($u)) {
@@ -74,12 +74,16 @@ function workspacePage(array $u,string $p): void {
             allow((bool)$u['platform']); intro('Platform administration','Workspace licenses');
             echo '<nav class="business-nav"><a href="/?p=operations">Operations</a><a href="/?p=privacy_queue">Grievance case queue</a></nav>';
             echo '<p>Administrators receive reminders 30, 14, 7, 3 and 1 days before expiry, on the final day, and after expiry.</p>';
-            foreach(rows('SELECT o.*,(SELECT COUNT(*) FROM users WHERE org=o.id AND enabled=1) AS members
-                FROM organizations o ORDER BY o.expires,o.id') as $o) {
+            $licenses=rows('SELECT o.*,(SELECT COUNT(*) FROM users WHERE org=o.id AND enabled=1) AS members FROM organizations o ORDER BY o.expires,o.id');
+            $focus=filter_var($_GET['id']??null,FILTER_VALIDATE_INT);
+            $index=array_search($focus,array_map('intval',array_column($licenses,'id')),true);
+            $licensePage=pagination(count($licenses),focusOffset:$index===false?null:$index);
+            foreach(pageItems($licenses,$licensePage) as $o) {
                 echo '<section class="panel license-panel" id="license-'.(int)$o['id'].'"><h2>'.h($o['name']).'</h2>';
                 echo '<p><strong>'.h(licenseStatus(licenseDaysRemaining($o['expires']))).'</strong> · '.(int)$o['members'].' / '.(int)$o['seats'].' seats in use</p>';
                 form('license',['org'=>$o['id']]); selectBox('Plan','plan',choices(['Trial','Licensed']),$o['plan']); input('Seat limit','seats','number',true,(string)$o['seats']); input('Valid through','expires','date',true,$o['expires']); endform('Save license'); echo '</section>';
-            } break;
+            }
+            webPagination($licensePage,label:'Workspace licenses'); break;
         default: fail('Page unavailable.');
     }
 }
@@ -99,8 +103,10 @@ function meetingsPage(array $u): void {
         if ($meeting['past'] || !empty($meeting['cancelled_at'])) $past[]=$meeting;
         else $upcoming[]=$meeting;
     }
+    $focus=(int)($_GET['id']??0);
     echo '<section class="meeting-group"><div class="meeting-group-header"><h2>Upcoming</h2><span class="meeting-zone">India Standard Time</span></div>';
     $upcomingPage=pagination(count($upcoming),'upcoming_page');
+    $upcoming=meetingFocusFirst($upcoming,$focus);
     if (!$upcoming) emptyBox('No upcoming meetings.');
     $day=null;
     foreach (pageItems($upcoming,$upcomingPage) as $meeting) {
@@ -117,15 +123,21 @@ function meetingsPage(array $u): void {
     webPagination($upcomingPage,'upcoming_page','Upcoming meetings');
     echo '</section>';
     if ($past) {
-        $focus=(int)($_GET['id']??0);
         $showPast=isset($_GET['history_page']) || isset($_GET['history_page_size']) || in_array($focus,array_map('intval',array_column($past,'id')),true);
         $historyPage=pagination(count($past),'history_page');
         echo '<details class="drawer meeting-history"'.($showPast?' open':'').'><summary>Meeting history · '.count($past).'</summary><div>';
-        foreach (pageItems(array_reverse($past),$historyPage) as $meeting) meetingCard($u,$meeting,$writable,$calling);
+        foreach (pageItems(meetingFocusFirst(array_reverse($past),$focus),$historyPage) as $meeting) meetingCard($u,$meeting,$writable,$calling);
         webPagination($historyPage,'history_page','Meeting history');
         echo '</div></details>';
     }
     echo '</div>';
+}
+
+function meetingFocusFirst(array $meetings,int $focus): array {
+    if (!$focus) return $meetings;
+    $index=array_search($focus,array_map('intval',array_column($meetings,'id')),true);
+    if ($index!==false && $index>0) array_unshift($meetings,...array_splice($meetings,$index,1));
+    return $meetings;
 }
 
 function meetingScheduler(?array $meeting=null): void {

@@ -81,12 +81,13 @@ function notice(string $text): void { $_SESSION['notice']=$text; }
 function allow(bool $ok): void { if (!$ok) fail('You do not have access to this action.'); }
 function txn(callable $fn): mixed { db()->beginTransaction(); try { $v=$fn(); db()->commit(); return $v; } catch(Throwable $e){ db()->rollBack(); throw $e; } }
 const PAGE_SIZES=[10,25,50,100];
-function pagination(int $total,string $key='page',int $default=25): array {
+function pagination(int $total,string $key='page',int $default=25,?int $focusOffset=null): array {
     $sizeKey=$key==='page'?'size':$key.'_size';
     $requested=filter_var($_GET[$sizeKey]??null,FILTER_VALIDATE_INT);
     $size=in_array($requested,PAGE_SIZES,true)?$requested:$default;
     $pages=max(1,(int)ceil($total/$size));
-    $page=max(1,min($pages,filter_var($_GET[$key]??null,FILTER_VALIDATE_INT)?:1));
+    $fallback=$focusOffset===null?1:intdiv($focusOffset,$size)+1;
+    $page=max(1,min($pages,filter_var($_GET[$key]??null,FILTER_VALIDATE_INT)?:$fallback));
     return ['page'=>$page,'pages'=>$pages,'size'=>$size,'total'=>$total,'offset'=>($page-1)*$size];
 }
 function pageItems(array $items,array $page): array {

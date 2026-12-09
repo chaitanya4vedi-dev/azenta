@@ -296,7 +296,7 @@ subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
 license_alerts = lambda browser: json.loads(browser.request("/?p=api&view=inbox&category=licenses"))["items"]
 owner_reminders = [notice for notice in license_alerts(admin) if "Alpha" + suffix in notice["detail"]]
 assert len(owner_reminders) == 1 and "7 days remaining" in owner_reminders[0]["detail"]
-assert owner_reminders[0]["destination"] == "/?p=platform#license-" + org
+assert owner_reminders[0]["destination"] == f"/?p=platform&id={org}#license-{org}"
 assert any(notice["destination"] == "/?p=account" for notice in license_alerts(workspace_admin))
 assert not license_alerts(employee)
 admin.post("/?p=platform", "license", org=org, plan="Licensed", expires="2099-01-01", seats=15)
@@ -692,11 +692,18 @@ tasks_url = "/?p=api&view=tasks&filter=Urgent&q=Paging+task&size=10"
 task_pages = [json.loads(employee.request(tasks_url + "&page=" + str(page))) for page in (1, 2)]
 assert [page["pagination"]["total"] for page in task_pages] == [13, 13]
 assert [len(page["items"]) for page in task_pages] == [10, 3]
+assert 'Page 2 of 2' in employee.request("/?p=tasks&filter=Urgent&q=Paging+task&size=10&page=2")
 assert not ({item["id"] for item in task_pages[0]["items"]} & {item["id"] for item in task_pages[1]["items"]})
 inbox_one = json.loads(employee.request("/?p=api&view=inbox&category=chat&size=10&page=1"))
 inbox_two = json.loads(employee.request("/?p=api&view=inbox&category=chat&size=10&page=2"))
 assert inbox_one["pagination"]["total"] == inbox_two["pagination"]["total"] > 10
 assert inbox_one["items"][-1]["id"] > inbox_two["items"][0]["id"]
+history = json.loads(employee.request("/?p=api&view=meetings&group=history&page=1&size=10"))
+upcoming = json.loads(employee.request("/?p=api&view=meetings&group=upcoming&page=1&size=10"))
+assert history["pagination"]["total"] >= 1 and all(item["past"] for item in history["items"])
+assert upcoming["pagination"]["total"] >= 1 and not any(item["past"] for item in upcoming["items"])
+focused = json.loads(employee.request(f"/?p=api&view=meetings&group=upcoming&page=1&size=10&id={meeting}"))
+assert focused["items"][0]["id"] == int(meeting) and focused["items"][0]["past"]
 print("Passed: filtered pagination, page sizes, total and last-page bounds, chat history, tasks and inbox.")
 
 android_dir = Path("public/android")

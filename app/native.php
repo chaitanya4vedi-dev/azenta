@@ -42,25 +42,8 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         exit;
     }
     if ($view==='tasks') {
-        $visible=visibleObjectiveScope($people);
-        $today=indiaToday();
-        $args=[$u['org']];
-        $filter=match($_GET['filter']??'All') {
-            'Open'=>" AND t.status<>'Done' AND t.owner=".(int)$u['id'],
-            'Today'=>" AND t.due=?",
-            'Overdue'=>" AND t.status<>'Done' AND t.due<?",
-            'Urgent'=>" AND t.status<>'Done' AND t.priority='Urgent'",
-            'Blocked'=>" AND t.status='Blocked'",
-            'Done'=>" AND t.status='Done'",
-            default=>'',
-        };
-        if (in_array($_GET['filter']??'', ['Today','Overdue'],true)) $args[]=$today;
-        $terms=businessSearchTerms(businessSearchQuery($_GET['q']??''));
-        $filter.=businessSearchMatches($terms,['t.title','o.title','u.name','t.instructions']);
-        [$tasks,$page]=queryPage('SELECT t.id,t.objective,t.owner,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title,u.name AS owner_name',
-            " FROM tasks t JOIN objectives o ON o.id=t.objective JOIN users u ON u.id=t.owner WHERE o.org=? AND $visible$filter",
-            ' ORDER BY t.due,t.id',[...$args,...$terms]);
-        echo json_encode($base+['today'=>$today,'items'=>$tasks,'pagination'=>$page],JSON_THROW_ON_ERROR);exit;
+        [$tasks,$page]=taskListPage($u,$people);
+        echo json_encode($base+['today'=>indiaToday(),'items'=>$tasks,'pagination'=>$page],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='inbox') {
         [$unreadOnly,$category,$scope]=activityScope();
@@ -77,11 +60,17 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         echo json_encode($base+$batch+['peer'=>$peer,'peerName'=>$person['name']??'Workspace','directory'=>$directory,'readOnly'=>$u['expires']<indiaToday()],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='meetings') {
-        $page=pagination((int)one('SELECT COUNT(*) AS n FROM meetings WHERE org=?',[$u['org']])['n']);
+        $past="(m.cancelled_at IS NOT NULL OR TIMESTAMPADD(MINUTE,m.duration_minutes,m.starts)<=UTC_TIMESTAMP())";
+        $group=$_GET['group']??'all';
+        if ($id && ($focus=one("SELECT $past AS past FROM meetings m WHERE m.org=? AND m.id=?",[$u['org'],$id]))) {
+            $group=$focus['past']?'history':'upcoming';
+        }
+        $scope=match($group) {'history'=>" AND $past",'upcoming'=>" AND NOT $past",default=>''};
+        $page=pagination((int)one("SELECT COUNT(*) AS n FROM meetings m WHERE m.org=?$scope",[$u['org']])['n']);
         $items=rows('SELECT m.id,m.host,m.title,m.starts,m.duration_minutes,m.url,m.agenda,m.minutes,m.revision,m.cancelled_at,u.name AS host_name,a.response,
-            (m.cancelled_at IS NOT NULL OR TIMESTAMPADD(MINUTE,m.duration_minutes,m.starts)<=UTC_TIMESTAMP()) AS past
+            '.$past.' AS past
             FROM meetings m JOIN users u ON u.id=m.host LEFT JOIN attendance a ON a.meeting=m.id AND a.member_id=?
-            WHERE m.org=? ORDER BY (m.id=?) DESC,past,CASE WHEN past=0 THEN m.starts END,m.starts DESC,m.id DESC LIMIT '.$page['size'].' OFFSET '.$page['offset'],[$u['id'],$u['org'],$id]);
+            WHERE m.org=?'.$scope.' ORDER BY (m.id=?) DESC,past,CASE WHEN past=0 THEN m.starts END,m.starts DESC,m.id DESC LIMIT '.$page['size'].' OFFSET '.$page['offset'],[$u['id'],$u['org'],$id]);
         $readOnly=$u['expires']<indiaToday();
         $managed=array_fill_keys(array_column($members,'id'),true);
         $now=gmdate('Y-m-d H:i:s');

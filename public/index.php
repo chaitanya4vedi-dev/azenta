@@ -118,6 +118,7 @@ try {
             if ($u['expires']<indiaToday()) echo '<p class="notice">License expired. Workspace records are read-only.</p>';
             if ($p==='home'||$p==='objectives') overview($u,$p==='home');
             elseif ($p==='objective') objectivePage($u,$id);
+            elseif ($p==='tasks') workspaceTasksPage($u);
             elseif ($p==='business_search') businessSearchPage($u);
             elseif ($p==='task_discussion') taskDiscussionPage($u,$id);
             elseif ($p==='conference') conferencePage($u,$id);

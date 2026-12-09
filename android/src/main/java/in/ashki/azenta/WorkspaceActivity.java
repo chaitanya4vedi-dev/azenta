@@ -606,11 +606,12 @@ public final class WorkspaceActivity extends Activity {
             case "objective" -> "&id=" + objectiveId + objectivePageQuery();
             case "chat" -> "&peer=" + chatPeer;
             case "task_discussion" -> "&id=" + discussionTaskId;
-            case "meetings" -> "&id=" + meetingFocusId;
+            case "meetings" -> "&id=" + meetingFocusId + "&group=" + (showPastMeetings ? "history" : "upcoming");
             case "inbox" -> (unreadOnly ? "&unread=1" : "") + "&category=" + enc(inboxCategory);
             case "tasks" -> "&filter=" + enc(taskFilter) + "&q=" + enc(taskSearch);
             default -> "";
-        } + "&page=" + listPages.getOrDefault(view, 1) + "&size=" + listSizes.getOrDefault(view, 25);
+        } + "&page=" + ("meetings".equals(view) && meetingFocusId != 0 ? 1 : listPages.getOrDefault(view, 1))
+                + "&size=" + listSizes.getOrDefault(view, 25);
         pageRequest = io.submit(() -> {
             HttpURLConnection connection = null;
             try {
@@ -673,6 +674,7 @@ public final class WorkspaceActivity extends Activity {
     }
 
     private void goToPage(String view, String key, int page) {
+        if ("meetings".equals(view)) meetingFocusId = 0;
         listPages.put(key, page);
         fetch(view, true);
     }
@@ -1630,21 +1632,14 @@ public final class WorkspaceActivity extends Activity {
         LinearLayout results = col();
         body.addView(results, lp(-1, -2));
         String[] tabs = {"Upcoming", "History"};
-        Runnable draw = () -> {
-            results.removeAllViews();
-            for (JSONObject meeting : items) {
-                if (pastMeeting(meeting) == showPastMeetings) meetingCard(results, data, meeting);
-            }
-            if (results.getChildCount() == 0) empty(inlineCard(results), showPastMeetings ? "No meetings in your history." : "No upcoming meetings.");
-        };
-        drawFilters(filters, tabs, showPastMeetings ? "History" : "Upcoming", new Consumer<String>() {
-            @Override public void accept(String tab) {
-                showPastMeetings = "History".equals(tab);
-                drawFilters(filters, tabs, tab, this);
-                draw.run();
-            }
+        drawFilters(filters, tabs, showPastMeetings ? "History" : "Upcoming", tab -> {
+            showPastMeetings = "History".equals(tab);
+            goToPage("meetings", 1);
         });
-        draw.run();
+        for (JSONObject meeting : items) {
+            if (pastMeeting(meeting) == showPastMeetings) meetingCard(results, data, meeting);
+        }
+        if (results.getChildCount() == 0) empty(inlineCard(results), showPastMeetings ? "No meetings in your history." : "No upcoming meetings.");
     }
 
     private boolean pastMeeting(JSONObject meeting) {

@@ -104,7 +104,7 @@ function navShell(array $u,string $p): void {
     echo '<div class="shell"><aside>';
     brand();
     echo '<p class="workspace">'.h($u['workspace']).'</p>';
-    $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'activity'=>['Activity','◉'],'business'=>['Business work','▧'],'bills'=>['Outstanding bills','▧'],'quotes'=>['Quotations','▥'],'privacy_cases'=>['Privacy & grievances','◇'],'account'=>['Account & license','◇']];
+    $items=['home'=>['Overview','▦'],'objectives'=>['Objectives','◎'],'tasks'=>['Tasks','▤'],'meetings'=>['Meetings','▤'],'chat'=>['Workspace chat','◫'],'team'=>['People','♧'],'activity'=>['Activity','◉'],'business'=>['Business work','▧'],'bills'=>['Outstanding bills','▧'],'quotes'=>['Quotations','▥'],'privacy_cases'=>['Privacy & grievances','◇'],'account'=>['Account & license','◇']];
     $items=['business_search'=>['Search','⌕']]+$items;
     if ($u['platform']) $items['platform']=['Platform admin','⚙'];
     $quick=['home'=>'Overview','objectives'=>'Targets','chat'=>'Chat','meetings'=>'Agenda','business'=>'Business','activity'=>'Activity'];
@@ -177,6 +177,7 @@ function overview(array $u,bool $home): void {
     if ($home) {
         workload($u,$goals);
         panel('My open tasks');
+        echo '<p><a href="/?p=tasks&amp;filter=Open">View all open tasks</a></p>';
         $tasks=rows("SELECT t.*,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? AND t.status<>'Done' ORDER BY t.due",[$u['org'],$u['id']]);
         if (!$tasks) emptyBox('Your assigned tasks will appear here.');
         $taskPage=pagination(count($tasks),'tasks_page');

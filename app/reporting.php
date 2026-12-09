@@ -215,3 +215,43 @@ function taskDiscussionPage(array $u,int $id): void {
     echo '</section>';
 }
 
+function taskListPage(array $u,array $people): array {
+    $visible=visibleObjectiveScope($people);
+    $today=indiaToday();
+    $args=[$u['org']];
+    $filter=match($_GET['filter']??'All') {
+        'Open'=>" AND t.status<>'Done' AND t.owner=".(int)$u['id'],
+        'Today'=>" AND t.due=?",
+        'Overdue'=>" AND t.status<>'Done' AND t.due<?",
+        'Urgent'=>" AND t.status<>'Done' AND t.priority='Urgent'",
+        'Blocked'=>" AND t.status='Blocked'",
+        'Done'=>" AND t.status='Done'",
+        default=>'',
+    };
+    if (in_array($_GET['filter']??'', ['Today','Overdue'],true)) $args[]=$today;
+    $terms=businessSearchTerms(businessSearchQuery($_GET['q']??''));
+    $filter.=businessSearchMatches($terms,['t.title','o.title','u.name','t.instructions']);
+    [$tasks,$page]=queryPage('SELECT t.id,t.objective,t.owner,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title,u.name AS owner_name',
+        " FROM tasks t JOIN objectives o ON o.id=t.objective JOIN users u ON u.id=t.owner WHERE o.org=? AND $visible$filter",
+        ' ORDER BY t.due,t.id',[...$args,...$terms]);
+    return [$tasks,$page];
+}
+
+function workspaceTasksPage(array $u): void {
+    intro('My work','Tasks','Find work across your reporting line.');
+    echo '<form class="panel business-filter" method="get"><input type="hidden" name="p" value="tasks">';
+    pageSizeField();
+    input('Search tasks','q','search',false,businessSearchQuery($_GET['q']??''));
+    selectBox('Filter','filter',choices(['All','Open','Today','Overdue','Urgent','Blocked','Done']),$_GET['filter']??'All');
+    endform('Apply filters');
+    [$tasks,$page]=taskListPage($u,people($u));
+    panel('Task list');
+    webPagination($page,label:'Tasks');
+    if (!$tasks) emptyBox('No tasks match these filters.');
+    foreach ($tasks as $task) {
+        echo '<a class="goalrow" href="/?p=task_discussion&amp;id='.(int)$task['id'].'"><div><strong>'.h($task['title']).'</strong><small>'
+            .h($task['objective_title'].' · '.$task['owner_name'].' · '.indiaDate($task['due'])).'</small></div><span class="tag">'.h($task['status']).'</span></a>';
+    }
+    if ($page['pages']>1) webPagination($page,label:'Tasks');
+    echo '</section>';
+}

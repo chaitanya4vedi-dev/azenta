@@ -41,7 +41,7 @@ function remindWorkspaceLicenses(): void {
         $detail=$workspace['name'].' · '.$workspace['plan'].' · '.licenseStatus($days).' · Valid through '.indiaDate($workspace['expires']);
         $title=$days<0?'Workspace license expired':'Workspace license reminder';
         addAlerts(array_diff($admins,$platform),'licenses',$title,'/?p=account',$detail);
-        addAlerts($platform,'licenses',$title,'/?p=platform#license-'.$workspace['id'],$detail);
+        addAlerts($platform,'licenses',$title,'/?p=platform&id='.$workspace['id'].'#license-'.$workspace['id'],$detail);
     });
 }
 
