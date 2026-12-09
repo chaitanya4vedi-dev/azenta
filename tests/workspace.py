@@ -199,6 +199,15 @@ assert "directory" not in first_batch
 last_batch = json.loads(employee.request(delta_path + str(first_batch["messages"][-1]["id"])))
 assert not last_batch["hasMore"]
 assert [row["body"] for row in last_batch["messages"]] == [f"Workspace message {i}" for i in range(60, 63)]
+chat_url = "/?p=api&view=chat&size=10&page="
+chat_one = json.loads(employee.request(chat_url + "1"))
+chat_two = json.loads(employee.request(chat_url + "2"))
+assert chat_one["pagination"]["total"] == 63 and chat_one["pagination"]["pages"] == 7
+assert [row["body"] for row in chat_one["messages"]] == [f"Workspace message {i}" for i in range(53, 63)]
+assert [row["body"] for row in chat_two["messages"]] == [f"Workspace message {i}" for i in range(43, 53)]
+chat_web = employee.request("/?p=chat&page=2&size=10")
+assert "Page 2 of 7" in chat_web and 'rel="prev"' in chat_web and 'rel="next"' in chat_web
+assert 'data-history="1"' in chat_web and "Workspace message 43" in chat_web and "Workspace message 62" not in chat_web
 outside.request(direct_path + "&delta=1&after=0", expected=422)
 Browser().request(delta_path + "0", expected=401)
 
@@ -659,6 +668,36 @@ assert "Workstation fixture invoice" not in admin.request("/?p=bills")
 admin.post("/?p=companies&company=" + company, "business_tally_revoke", company_id=company)
 assert post_tally(company, 401)["error"]
 print("Passed: one-time Tally key, company-specific sync and key revocation.")
+
+catalog_fixture = ("kind,external_id,name\n" + "".join(f"product,PAGER-{idx:02},Pagination fixture {idx:02}\n" for idx in range(23))).encode()
+catalog_preview = admin.accounting_upload("tally", "product", "pagination.csv", catalog_fixture, company=company)
+admin.commit_accounting(catalog_preview, "product", company=company)
+catalog_url = f"/?p=catalog&company={company}&q=Pagination+fixture&filter=product"
+catalog_one = admin.request(catalog_url + "&page=1&size=10")
+catalog_two = admin.request(catalog_url + "&page=2&size=10")
+catalog_last = admin.request(catalog_url + "&page=999999&size=10")
+assert "Page 1 of 3" in catalog_one and "1–10 of 23" in catalog_one
+assert "Page 2 of 3" in catalog_two and "11–20 of 23" in catalog_two
+assert "Page 3 of 3" in catalog_last and "21–23 of 23" in catalog_last
+assert 'rel="prev"' not in catalog_one and 'rel="next"' not in catalog_last
+assert all(f"Pagination fixture {index:02}" in catalog_two for index in range(3, 13))
+assert "Pagination fixture 02" not in catalog_two and "Pagination fixture 13" not in catalog_two
+assert "Page 1 of 1" in admin.request(catalog_url + "&size=50")
+assert "0 results" in admin.request(catalog_url.replace("Pagination+fixture", "Unmatchedfixture") + "&page=400")
+csrf= native(admin)["csrf"]
+for index in range(13):
+    admin.request("/", dict(action="task", csrf=csrf, objective=goal, owner=member, title=f"Paging task {index:02}",
+                            due="2027-03-06", priority="Urgent"))
+tasks_url = "/?p=api&view=tasks&filter=Urgent&q=Paging+task&size=10"
+task_pages = [json.loads(employee.request(tasks_url + "&page=" + str(page))) for page in (1, 2)]
+assert [page["pagination"]["total"] for page in task_pages] == [13, 13]
+assert [len(page["items"]) for page in task_pages] == [10, 3]
+assert not ({item["id"] for item in task_pages[0]["items"]} & {item["id"] for item in task_pages[1]["items"]})
+inbox_one = json.loads(employee.request("/?p=api&view=inbox&category=chat&size=10&page=1"))
+inbox_two = json.loads(employee.request("/?p=api&view=inbox&category=chat&size=10&page=2"))
+assert inbox_one["pagination"]["total"] == inbox_two["pagination"]["total"] > 10
+assert inbox_one["items"][-1]["id"] > inbox_two["items"][0]["id"]
+print("Passed: filtered pagination, page sizes, total and last-page bounds, chat history, tasks and inbox.")
 
 android_dir = Path("public/android")
 manifest = android_dir / "release.json"

@@ -164,6 +164,7 @@ function businessSearchPage(array $u): void {
     $company=($_GET['company']??'all')==='all'?null:requestedCompany($u,$_GET['company']);
     intro('Workspace','Search workspace','Find work, messages, meetings, teammates and business records.');
     echo '<form class="panel workspace-search-form" method="get" role="search" aria-label="Search workspace"><input type="hidden" name="p" value="business_search">';
+    pageSizeField();
     echo '<div class="workspace-search-entry"><label>Search terms<input type="search" name="q" value="'.h($query).'" placeholder="Name, SKU or reference" enterkeyhint="search" required></label><button type="submit">Search</button></div>';
     selectBox('Company scope','company',['all'=>'All companies']+array_column(permittedCompanyProfiles($u),'name','company'),$company??'all');
     echo '</form>';
@@ -171,8 +172,9 @@ function businessSearchPage(array $u): void {
     $items=businessSearchResults($u,$company,$query);
     echo '<section class="panel workspace-search-results" aria-labelledby="workspace-search-results"><h2 id="workspace-search-results">Results</h2>';
     if (!$items) emptyBox('No matches. Try a shorter search or a different company.');
-    foreach($items as $item) {
+    $list=pagination(count($items));
+    foreach(pageItems($items,$list) as $item) {
         echo '<a class="goalrow" href="'.h($item['path']).'"><div><strong>'.h($item['title']).'</strong><small>'.h($item['detail']).'</small></div><span class="tag">'.h($item['type']).'</span></a>';
     }
-    echo '</section>';
+    webPagination($list,label:'Search results'); echo '</section>';
 }

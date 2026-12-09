@@ -67,6 +67,7 @@ function businessAssignmentFields(array $u,int $company,array $selected=[]): voi
 function businessFilter(string $page,string $search,array $options=[],string $current='',int $company=0,array $assignmentOptions=[],string $assignment=''): void {
     echo '<form method="get" class="business-filter"><input type="hidden" name="p" value="'.h($page).'"><input type="hidden" name="company" value="'.$company.'">';
     input('Search','q','search',false,$search);
+    pageSizeField();
     if ($options) selectBox('Filter','filter',$options,$current);
     if ($assignmentOptions) selectBox('Assigned to','assignment',$assignmentOptions,$assignment);
     endform('Apply');
@@ -121,7 +122,7 @@ function businessList(array $u,string $kind): void {
         $filterKeys=in_array($filter,$quickFilters,true)?$quickFilters:[...$quickFilters,$filter];
         echo '<nav class="business-quick-filters" aria-label="'.($bill?'Invoice status':'Pricing request status').'">';
         foreach ($filterKeys as $key) {
-            $url='/?'.http_build_query(['p'=>$page,'company'=>$company,'q'=>$search,'filter'=>$key,'assignment'=>$assignment]);
+            $url='/?'.http_build_query(['p'=>$page,'company'=>$company,'q'=>$search,'filter'=>$key,'assignment'=>$assignment,'size'=>pagination(0)['size']]);
             echo '<a href="'.h($url).'"'.($key===$filter?' aria-current="page"':'').'>'.h($options[$key]).'</a>';
         }
         echo '</nav>';
@@ -174,14 +175,15 @@ function businessList(array $u,string $kind): void {
     $cursor=max(0,(int)($_GET['before']??0));
     $cursorSql=$cursor?' AND j.id<?':'';
     $assigned=$lead?',(SELECT GROUP_CONCAT(m.name ORDER BY m.name SEPARATOR \' · \') FROM business_assignees a JOIN users m ON m.id=a.member WHERE a.job=j.id AND m.enabled=1) AS owners':'';
-    $items=rows("SELECT j.id,j.title,j.currency,j.balance,j.due,j.promised,j.state,j.source,c.name AS party,c.kind AS party_kind,p.name AS product$assigned$base$cursorSql ORDER BY j.id DESC LIMIT 101",$cursor?[...$args,$cursor]:$args);
+    [$items,$listing]=queryPage("SELECT j.id,j.title,j.currency,j.balance,j.due,j.promised,j.state,j.source,c.name AS party,c.kind AS party_kind,p.name AS product$assigned",$base.$cursorSql,' ORDER BY j.id DESC',$cursor?[...$args,$cursor]:$args);
     if ($search!=='' || $filter!==$defaultFilter || $assignment!=='' || $cursor) {
         $resetUrl='/?'.http_build_query(['p'=>$page,'company'=>$company]);
         echo '<div class="business-list-actions"><a href="'.h($resetUrl).'">Reset view</a></div>';
     }
+    webPagination($listing,label:$bill?'Invoices':'Pricing requests');
     if (!$items) { emptyBox('No records match this view.'); echo '</div>'; return; }
     echo '<div class="panel table-scroll business-records"><table class="business-table business-list-table" aria-label="'.($bill?'Invoices':'Pricing requests').'"><thead><tr><th scope="col">'.($bill?'Invoice':'Request').'</th><th scope="col">Party</th><th scope="col">'.($bill?'Outstanding':'Product').'</th>'.($bill?'<th scope="col">Due</th>':'').($lead?'<th scope="col">Assigned to</th>':'').'<th scope="col">Status</th></tr></thead><tbody>';
-    foreach (array_slice($items,0,100) as $item) {
+    foreach ($items as $item) {
         $pageLink=$bill?'bill':'quote';
         $late=$bill && $item['balance'] && $item['due'] && $item['due']<indiaToday();
         echo '<tr><td data-label="'.($bill?'Invoice':'Request').'"><a href="/?p='.$pageLink.'&amp;id='.(int)$item['id'].'">'.h($item['title']).'</a><small>'.h(BUSINESS_SOURCES[$item['source']]).'</small></td><td data-label="Party">'.h($item['party']??'—').($bill?'<small>'.($item['party_kind']==='vendor'?'Payable':'Receivable').'</small>':'').'</td><td data-label="'.($bill?'Outstanding':'Product').'">'.h($bill?($item['state']==='Balance unknown'?'Not reported':$item['currency'].' '.businessAmount((int)$item['balance'])):$item['product']).'</td>';
@@ -190,7 +192,7 @@ function businessList(array $u,string $kind): void {
         echo '<td data-label="Status"><span class="business-status">'.h($item['state']).'</span></td></tr>';
     }
     echo '</tbody></table></div>';
-    if (count($items)>100) echo '<a href="/?'.h(http_build_query(['p'=>$page,'company'=>$company,'q'=>$search,'filter'=>$filter,'assignment'=>$assignment,'before'=>$items[99]['id']])).'">Next page</a>';
+    if ($listing['pages']>1) webPagination($listing,label:$bill?'Invoices':'Pricing requests');
     echo '</div>';
 }
 
@@ -301,7 +303,7 @@ function businessDetail(array $u,int $id,string $kind): void {
     }
     echo '<div data-refresh-section="history">';
     panel('Activity history');
-    $events=rows('SELECT e.*,u.name FROM business_events e LEFT JOIN users u ON u.id=e.author WHERE e.job=? ORDER BY e.id DESC LIMIT 200',[$id]);
+    [$events,$eventsPage]=queryPage('SELECT e.*,u.name',' FROM business_events e LEFT JOIN users u ON u.id=e.author WHERE e.job=?',' ORDER BY e.id DESC',[$id],'events_page');
     if (!$events) emptyBox('No activity recorded.');
     foreach ($events as $event) {
         echo '<article><strong>'.h($event['event']).'</strong><small>'.h(($event['name']??'Accounting sync').' · '.indiaTime($event['happened']).' IST').'</small>';
@@ -309,7 +311,7 @@ function businessDetail(array $u,int $id,string $kind): void {
         if ($event['details']) echo '<p>'.nl2br(h($event['details'])).'</p>';
         echo '</article>';
     }
-    echo '</section></div>';
+    webPagination($eventsPage,'events_page','Activity history'); echo '</section></div>';
 }
 
 function businessContactTimeline(int $job): void {
@@ -320,12 +322,12 @@ function businessContactTimeline(int $job): void {
         echo '<div><strong>'.(int)($counts[$channel]??0).'</strong><span>'.h($label).' taps</span></div>';
     }
     echo '</div><p class="contact-help">Each tap is logged when someone selects Call or WhatsApp. Record the outcome after contacting the company.</p>';
-    $events=rows('SELECT a.channel,a.outcome,a.notes,a.happened,u.name,COALESCE(a.contact_name,c.name) AS contact_name
-        FROM business_contact_activity a JOIN users u ON u.id=a.author LEFT JOIN business_catalog c ON c.id=a.contact
-        WHERE a.job=? ORDER BY a.id DESC LIMIT 31',[$job]);
+    [$events,$contactPage]=queryPage('SELECT a.channel,a.outcome,a.notes,a.happened,u.name,COALESCE(a.contact_name,c.name) AS contact_name',
+        ' FROM business_contact_activity a JOIN users u ON u.id=a.author LEFT JOIN business_catalog c ON c.id=a.contact
+        WHERE a.job=?',' ORDER BY a.id DESC',[$job],'contact_page');
     if ($events) {
         echo '<ol class="contact-timeline">';
-        foreach (array_slice($events,0,30) as $event) {
+        foreach ($events as $event) {
             $label=BUSINESS_CONTACT_CHANNELS[$event['channel']].' · '.($event['outcome']??'Link tapped');
             $metadata=array_filter([$event['name'],$event['contact_name'],indiaTime($event['happened']).' IST']);
             echo '<li><strong>'.h($label).'</strong><small>'.h(implode(' · ',$metadata)).'</small>';
@@ -333,9 +335,8 @@ function businessContactTimeline(int $job): void {
             echo '</li>';
         }
         echo '</ol>';
-        if (count($events)>30) echo '<small>Showing the latest 30 entries. Tap counts include all entries.</small>';
     } else emptyBox('Contact activity will appear here.');
-    echo '</section>';
+    webPagination($contactPage,'contact_page','Contact activity'); echo '</section>';
 }
 
 function businessQuoteOffers(array $u,array $job): void {
@@ -352,6 +353,7 @@ function businessQuoteOffers(array $u,array $job): void {
     }
     echo '<div data-refresh-section="offers">';
     panel('Vendor offer comparison');
+    $offerPage=pagination(count($offers),'offers_page');
     if (!$offers) emptyBox('No vendor offers recorded.');
     else {
         if ($variants) {
@@ -374,7 +376,7 @@ function businessQuoteOffers(array $u,array $job): void {
             echo '</div>';
         }
         echo '<div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Vendor</th><th scope="col">Configuration</th><th scope="col">Unit price</th><th scope="col">Availability</th><th scope="col">Recorded by</th></tr></thead><tbody>';
-        foreach ($offers as $offer) {
+        foreach (pageItems($offers,$offerPage) as $offer) {
             $current=isset($active[$offer['id']]);
             $conflict=$current && count($vendorPrices[$offer['vendor']][$offer['spec_hash']])>1;
             $lowest=$current && (int)$offer['unit_amount']===$best[$offer['spec_hash']];
@@ -382,7 +384,7 @@ function businessQuoteOffers(array $u,array $job): void {
         }
         echo '</tbody></table></div>';
     }
-    echo '</section></div>';
+    webPagination($offerPage,'offers_page','Vendor offers'); echo '</section></div>';
     if (businessWritable($u) && businessCanWork($u,$job)) {
         drawer('Record vendor offer'); form('business_offer',['job'=>$id,'kind'=>'quote']);
         businessCatalogPicker($u,$company,'vendor','vendor',['vendor'],false,null,$id);
@@ -407,11 +409,11 @@ function businessQuoteOffers(array $u,array $job): void {
             }
         }
     }
-    $documents=rows('SELECT id,created FROM business_quotes WHERE job=? ORDER BY id DESC',[$id]);
+    [$documents,$quotePage]=queryPage('SELECT id,created',' FROM business_quotes WHERE job=?',' ORDER BY id DESC',[$id],'quotes_page');
     if ($documents) {
         panel('Issued quotations');
         foreach ($documents as $document) echo '<a class="goalrow" href="/?p=quote_document&amp;id='.(int)$document['id'].'"><strong>AZ-'.h(str_pad((string)$document['id'],6,'0',STR_PAD_LEFT)).'</strong><small>'.h(indiaTime($document['created'])).' IST</small></a>';
-        echo '</section>';
+        webPagination($quotePage,'quotes_page','Issued quotations'); echo '</section>';
     }
 }
 
@@ -512,21 +514,23 @@ function businessCatalogPage(array $u,int $id=0): void {
     array_push($args,...$terms);
     $cursor=max(0,(int)($_GET['before']??0));
     if ($cursor) { $where.=' AND id<?'; $args[]=$cursor; }
-    $items=rows("SELECT id,name,kind,source,phone,email,JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.sku')) AS sku,
+    [$items,$listing]=queryPage("SELECT id,name,kind,source,phone,email,JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.sku')) AS sku,
         JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.category')) AS category,
         JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.unit')) AS unit,
-        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.closing_balance')) AS stock FROM business_catalog WHERE org=? AND company=?$where ORDER BY id DESC LIMIT 101",$args);
+        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.closing_balance')) AS stock"," FROM business_catalog WHERE org=? AND company=?$where",' ORDER BY id DESC',$args);
     echo '<div data-refresh-section="workspace">';
+    $query=['p'=>'catalog','company'=>$company,'q'=>$search,'filter'=>$filter]+($cursor?['before'=>$cursor]:[]);
+    webPagination($listing,label:'Catalog',query:$query);
     if (!$items) { emptyBox($search!=='' || $filter!=='' || $cursor?'No catalog entries match.':'This company has no catalog entries yet.'); echo '</div>'; return; }
     echo '<div class="panel table-scroll catalog-records"><table class="business-table catalog-table"><thead><tr><th scope="col">Name</th><th scope="col">Type and source</th><th scope="col">Product or contact details</th></tr></thead><tbody>';
-    foreach (array_slice($items,0,100) as $row) {
+    foreach ($items as $row) {
         $primary=$row['kind']==='product'?(($row['sku']??'')!==''?'SKU '.$row['sku']:''):$row['phone'];
         $secondary=$row['kind']==='product'?implode(' · ',array_filter([$row['category'],$row['unit'],$row['stock']!==null && $row['stock']!==''?'Stock '.$row['stock']:null])):$row['email'];
         if ($primary==='' && !$secondary) $primary='Open record';
         echo '<tr><td><a href="/?p=catalog_item&amp;id='.(int)$row['id'].'">'.h($row['name']).'</a></td><td><span class="catalog-type">'.h(CATALOG_TYPES[$row['kind']].' · '.BUSINESS_SOURCES[$row['source']]).'</span></td><td>'.h($primary).($secondary?'<small>'.h($secondary).'</small>':'').'</td></tr>';
     }
     echo '</tbody></table></div>';
-    if (count($items)>100) echo '<a href="/?'.h(http_build_query(['p'=>'catalog','company'=>$company,'q'=>$search,'filter'=>$filter,'before'=>$items[99]['id']])).'">Next page</a>';
+    if ($listing['pages']>1) webPagination($listing,label:'Catalog',query:$query);
     echo '</div>';
 }
 
@@ -630,10 +634,10 @@ function businessImportsPage(array $u): void {
         echo '<article><strong>'.h($label).'</strong><small>'.h((isset($connections[$source]) || ($source==='tally' && $profile['tally_key_hash']))?($last?'Last sync '.indiaTime($last['created']).' IST · '.$last['row_count'].' records':'Configured · first sync pending'):'Operator setup required').'</small></article>';
     }
     echo '</section>'; panel('Import history');
-    $history=rows('SELECT i.*,u.name FROM business_imports i LEFT JOIN users u ON u.id=i.author WHERE i.org=? AND i.company=? ORDER BY i.id DESC LIMIT 50',[$u['org'],$company]);
+    [$history,$historyPage]=queryPage('SELECT i.*,u.name',' FROM business_imports i LEFT JOIN users u ON u.id=i.author WHERE i.org=? AND i.company=?',' ORDER BY i.id DESC',[$u['org'],$company]);
     if (!$history) emptyBox('No imports yet.');
     foreach ($history as $item) echo '<article><strong>'.h(BUSINESS_SOURCES[$item['source']]).' · '.(int)$item['row_count'].' records</strong><small>'.h(($item['name']??'Scheduled sync').' · '.indiaTime($item['created']).' IST').'</small></article>';
-    echo '</section></div>';
+    webPagination($historyPage,label:'Import history'); echo '</section></div>';
 }
 
 function accountingCompanySummary(int $org,int $company): void {

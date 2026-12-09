@@ -12,6 +12,40 @@ function form(string $op,array $hidden=[],bool $upload=false): void {
     foreach (['action'=>$op,'csrf'=>$_SESSION['csrf']]+$hidden as $k=>$v) echo '<input type="hidden" name="'.h($k).'" value="'.h($v).'">';
 }
 function endform(string $label): void { echo '<button type="submit">'.h($label).'</button></form>'; }
+function webPagination(array $page,string $key='page',string $label='Results',?array $query=null,string $anchor=''): void {
+    $sizeKey=$key==='page'?'size':$key.'_size';
+    $query=array_filter($query??$_GET,'is_scalar');
+    unset($query[$key],$query[$sizeKey]);
+    $current=$page['page']; $last=$page['pages']; $size=$page['size'];
+    $url=fn(int $number): string=>'/?'.http_build_query($query+[$key=>$number,$sizeKey=>$size]).$anchor;
+    $link=function(string $caption,int $number,string $attributes='') use($url): void {
+        echo '<a href="'.h($url($number)).'"'.$attributes.'>'.h($caption).'</a>';
+    };
+    echo '<nav class="pagination" aria-label="'.h($label.' pagination').'"><div class="pagination-summary">';
+    echo '<strong>Page '.$current.' of '.$last.'</strong><small>';
+    echo $page['total']?number_format($page['offset']+1).'–'.number_format(min($page['total'],$page['offset']+$size)).' of '.number_format($page['total']):'0 results';
+    echo '</small></div><div class="pagination-links">';
+    if ($current>1) $link('Previous',$current-1,' rel="prev"'); else echo '<span aria-disabled="true">Previous</span>';
+    if ($last>1) {
+        $numbers=array_unique([1,...range(max(1,$current-1),min($last,$current+1)),$last]);
+        $lastShown=0;
+        foreach ($numbers as $number) {
+            if ($lastShown && $number>$lastShown+1) echo '<span aria-hidden="true">…</span>';
+            if ($number===$current) echo '<span aria-current="page" aria-label="Page '.$number.'">'.$number.'</span>';
+            else $link((string)$number,$number,' aria-label="Page '.$number.'"');
+            $lastShown=$number;
+        }
+    }
+    if ($current<$last) $link('Next',$current+1,' rel="next"'); else echo '<span aria-disabled="true">Next</span>';
+    echo '</div><form method="get" action="/'.h($anchor).'">';
+    foreach ($query as $name=>$value) echo '<input type="hidden" name="'.h($name).'" value="'.h($value).'">';
+    selectBox('Per page',$sizeKey,array_combine(PAGE_SIZES,PAGE_SIZES),$size); endform('Apply');
+    echo '</nav>';
+}
+function pageSizeField(string $key='size'): void {
+    $size=filter_var($_GET[$key]??null,FILTER_VALIDATE_INT);
+    if (in_array($size,PAGE_SIZES,true)) echo '<input type="hidden" name="'.h($key).'" value="'.$size.'">';
+}
 function copyableValue(string $label,string $value,string $button): void {
     echo '<div class="copy-value" data-copy-value><label>'.h($label).'<input type="text" readonly value="'.h($value).'"></label><button type="button" hidden>'.h($button).'</button><small role="status"></small></div>';
 }
@@ -121,6 +155,7 @@ function overview(array $u,bool $home): void {
         $states=['all'=>'All objectives','open'=>'Open','late'=>'Past deadline','complete'=>'Target reached'];
         $state=is_string($_GET['state']??null)&&isset($states[$_GET['state']])?$_GET['state']:'all';
         echo '<form method="get" class="panel"><input type="hidden" name="p" value="objectives">';
+        pageSizeField();
         input('Search title or owner','q','search',false,$term);
         selectBox('Status','state',$states,$state); endform('Filter objectives');
         $goals=array_values(array_filter($goals,function(array $goal)use($term,$state):bool{
@@ -136,14 +171,17 @@ function overview(array $u,bool $home): void {
     }
     panel($home?'Upcoming deadlines':'Objectives');
     if (!$goals && !$home && ($term!==''||$state!=='all')) emptyBox('No objectives match these filters.');
-    else goalList($home?array_slice($goals,0,6):$goals);
+    else goalList($home?array_slice($goals,0,6):pageItems($goals,pagination(count($goals))));
+    if (!$home) webPagination(pagination(count($goals)),label:'Objectives');
     echo '</section>';
     if ($home) {
         workload($u,$goals);
         panel('My open tasks');
         $tasks=rows("SELECT t.*,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? AND t.status<>'Done' ORDER BY t.due",[$u['org'],$u['id']]);
         if (!$tasks) emptyBox('Your assigned tasks will appear here.');
-        foreach($tasks as $t) echo '<a class="goalrow" href="/?p=objective&amp;id='.(int)$t['objective'].'"><div><strong>'.h($t['title']).'</strong><small>'.h($t['objective_title']).' · Due '.h($t['due']).'</small></div><span class="tag">'.h($t['status']).'</span></a>'; echo '</section>';
+        $taskPage=pagination(count($tasks),'tasks_page');
+        foreach(pageItems($tasks,$taskPage) as $t) echo '<a class="goalrow" href="/?p=objective&amp;id='.(int)$t['objective'].'"><div><strong>'.h($t['title']).'</strong><small>'.h($t['objective_title']).' · Due '.h($t['due']).'</small></div><span class="tag">'.h($t['status']).'</span></a>';
+        webPagination($taskPage,'tasks_page','My open tasks'); echo '</section>';
     }
 }
 function objectivePage(array $u,int $id): void {
@@ -155,7 +193,7 @@ function objectivePage(array $u,int $id): void {
     echo '<p class="explain">The owner, task assignees, their reporting managers and workspace admins can see this objective, its tasks, progress notes and document versions.</p><p class="explain">'.($lead?'You can assign tasks, record results and review submissions.':'You can update tasks assigned to your reporting line and submit documents.').'</p></details>';
     $taskOwners=$lead?array_column(taskAssignees($u),'name','id'):[];
     panel('Tasks'); if ($lead) { drawer('Assign a task'); form('task',$ctx); input('Task title','title'); area('Instructions','instructions','',false); selectBox('Priority','priority',choices(TASK_PRIORITIES),'Normal'); selectBox('Assigned to','owner',$taskOwners,$g['owner']); input('Due date','due','date',true,$g['due']); endform('Assign task'); echo '</details>'; }
-    $tasks=rows('SELECT t.*,u.name FROM tasks t JOIN users u ON u.id=t.owner WHERE objective=? ORDER BY due,id',[$id]);
+    [$tasks,$taskPage]=queryPage('SELECT t.*,u.name',' FROM tasks t JOIN users u ON u.id=t.owner WHERE objective=?',' ORDER BY t.due,t.id',[$id],'tasks_page');
     if (!$tasks) emptyBox('No tasks assigned.');
     foreach($tasks as $t){ echo '<article><h3>'.h($t['title']).'</h3><small>'.h($t['name']).' · Due '.h($t['due']).' · '.h($t['status']).'</small>';
         echo '<p class="tag">'.h($t['priority']).' priority</p>';
@@ -172,8 +210,9 @@ function objectivePage(array $u,int $id): void {
         }
         echo '<p><a href="/?p=task_discussion&amp;id='.(int)$t['id'].'">Open task discussion</a></p>';
         if ($lead||manages($u,(int)$t['owner'])) { form('status',$ctx+['task'=>$t['id']]); if ($lead) selectBox('Assigned to','owner',$taskOwners+[$t['owner']=>$t['name']],$t['owner']); selectBox('Task status','status',choices(STATES),$t['status']); endform('Update status'); } echo '</article>'; }
+    webPagination($taskPage,'tasks_page','Tasks');
     taskHistory($id); echo '</section>'; panel('Documents & reviews');
-    $docs=rows('SELECT * FROM documents WHERE objective=? ORDER BY id DESC',[$id]);
+    [$docs,$documentPage]=queryPage('SELECT *',' FROM documents WHERE objective=?',' ORDER BY id DESC',[$id],'docs_page');
     foreach($docs as $d) {
         echo '<article><h3>'.h($d['title']).'</h3>';
         $versions=rows('SELECT v.*,u.name FROM versions v JOIN users u ON u.id=v.author WHERE document=? ORDER BY v.id DESC',[$d['id']]);
@@ -183,9 +222,11 @@ function objectivePage(array $u,int $id): void {
             if ($lead && $idx===0) { drawer('Review version'); form('review',$ctx+['version'=>$v['id']]); selectBox('Decision','review',choices(['Approved','Changes requested'])); area('Feedback','feedback'); endform('Save decision'); echo '</details>'; }
         } drawer('Upload revision'); form('upload',$ctx+['document'=>$d['id']],true); input('File (up to 8 MB)','file','file'); endform('Upload revision'); echo '</details></article>';
     }
+    webPagination($documentPage,'docs_page','Documents');
     drawer('Add document'); form('upload',$ctx+['document'=>0],true); input('Document title','title'); input('File (up to 8 MB)','file','file'); endform('Upload document'); echo '</details></section>';
-    panel('Progress history'); $log=rows('SELECT a.*,u.name FROM updates a JOIN users u ON u.id=a.author WHERE objective=? ORDER BY a.id DESC',[$id]);
+    panel('Progress history'); [$log,$progressPage]=queryPage('SELECT a.*,u.name',' FROM updates a JOIN users u ON u.id=a.author WHERE objective=?',' ORDER BY a.id DESC',[$id],'progress_page');
     if (!$log) emptyBox('Progress notes will appear here.');
-    foreach($log as $a) echo '<article><strong>'.h($a['amount']).' '.h($g['unit']).'</strong><p>'.nl2br(h($a['note'])).'</p><small>'.h($a['name']).' · '.h(indiaTime($a['created'])).' IST</small></article>'; echo '</section>';
+    foreach($log as $a) echo '<article><strong>'.h($a['amount']).' '.h($g['unit']).'</strong><p>'.nl2br(h($a['note'])).'</p><small>'.h($a['name']).' · '.h(indiaTime($a['created'])).' IST</small></article>';
+    webPagination($progressPage,'progress_page','Progress history'); echo '</section>';
 }
 

@@ -80,6 +80,23 @@ function jump(string $page='home',int $id=0): never { header('Location: /?p='.ra
 function notice(string $text): void { $_SESSION['notice']=$text; }
 function allow(bool $ok): void { if (!$ok) fail('You do not have access to this action.'); }
 function txn(callable $fn): mixed { db()->beginTransaction(); try { $v=$fn(); db()->commit(); return $v; } catch(Throwable $e){ db()->rollBack(); throw $e; } }
+const PAGE_SIZES=[10,25,50,100];
+function pagination(int $total,string $key='page',int $default=25): array {
+    $sizeKey=$key==='page'?'size':$key.'_size';
+    $requested=filter_var($_GET[$sizeKey]??null,FILTER_VALIDATE_INT);
+    $size=in_array($requested,PAGE_SIZES,true)?$requested:$default;
+    $pages=max(1,(int)ceil($total/$size));
+    $page=max(1,min($pages,filter_var($_GET[$key]??null,FILTER_VALIDATE_INT)?:1));
+    return ['page'=>$page,'pages'=>$pages,'size'=>$size,'total'=>$total,'offset'=>($page-1)*$size];
+}
+function pageItems(array $items,array $page): array {
+    return array_slice($items,$page['offset'],$page['size']);
+}
+function queryPage(string $select,string $from,string $order,array $args,string $key='page',int $default=25): array {
+    $page=pagination((int)one('SELECT COUNT(*) AS n'.$from,$args)['n'],$key,$default);
+    $items=$page['total']?rows($select.$from.$order.' LIMIT '.$page['size'].' OFFSET '.$page['offset'],$args):[];
+    return [$items,$page];
+}
 const ROLES=['Employee','Team lead','Manager','Senior manager','General manager','Admin'];
 const STATES=['Planned','In progress','Blocked','Done'];
 function people(array $u): array {

@@ -85,11 +85,12 @@ function privacyCasesPage(array $u,bool $queue=false): void {
         selectBox('Request type','category',choices(PRIVACY_CATEGORIES)); input('Subject','subject');
         area('What would you like help with?','body'); endform('Submit case'); echo '</details>';
     }
-    $cases=$queue?rows("SELECT * FROM privacy_cases ORDER BY status='Resolved',id DESC LIMIT 200"):rows('SELECT * FROM privacy_cases WHERE requester=? ORDER BY id DESC LIMIT 200',[$u['id']]);
+    [$cases,$page]=$queue?queryPage('SELECT *',' FROM privacy_cases'," ORDER BY status='Resolved',id DESC",[])
+        :queryPage('SELECT *',' FROM privacy_cases WHERE requester=?',' ORDER BY id DESC',[$u['id']]);
     panel($queue?'Cases across workspaces':'Your cases');
     if (!$cases) emptyBox('There are no cases to display.');
     foreach ($cases as $case) echo '<a class="goalrow" href="/?p=privacy_case&amp;id='.(int)$case['id'].'"><strong>'.h($case['subject']).'</strong><small>#'.(int)$case['id'].' · '.h($case['category'].' · '.$case['status']).'</small></a>';
-    echo '</section>';
+    webPagination($page,label:'Cases'); echo '</section>';
 }
 
 function grievancePhone(): string {
@@ -107,8 +108,9 @@ function privacyCasePage(array $u,int $id): void {
     $phone=grievancePhone();
     if ($phone && $case['phone_shared']) echo '<p>Grievance officer direct line <a href="tel:'.h($phone).'">'.h($phone).'</a></p>';
     panel('Conversation');
-    $replies=rows('SELECT r.*,u.name,u.email,u.platform FROM privacy_replies r JOIN users u ON u.id=r.author WHERE r.case_id=? ORDER BY r.id',[$id]);
-    foreach ($replies as $reply) echo '<article><strong>'.h(isPlatformAdmin($reply)?'Grievance officer':$reply['name']).'</strong><small>'.h(indiaTime($reply['created'])).' IST</small><p>'.nl2br(h($reply['body'])).'</p></article>';
+    [$replies,$page]=queryPage('SELECT r.*,u.name,u.email,u.platform',' FROM privacy_replies r JOIN users u ON u.id=r.author WHERE r.case_id=?',' ORDER BY r.id DESC',[$id]);
+    foreach (array_reverse($replies) as $reply) echo '<article><strong>'.h(isPlatformAdmin($reply)?'Grievance officer':$reply['name']).'</strong><small>'.h(indiaTime($reply['created'])).' IST</small><p>'.nl2br(h($reply['body'])).'</p></article>';
+    webPagination($page,label:'Case replies');
     form('privacy_reply',['case'=>$id]);
     if ($u['platform']) {
         selectBox('Case status','status',choices(PRIVACY_STATUSES),$case['status']);
@@ -122,12 +124,12 @@ function operationsPage(array $u): void {
     intro('Platform administration','Operations','Monitor scheduled accounting connections, notification delivery and pricing discrepancies.');
     echo '<p><a href="/?p=privacy_queue">Grievance case queue</a> · <a href="/?p=platform">Workspace licenses</a></p>';
     panel('Incidents');
-    $incidents=rows('SELECT * FROM operational_incidents ORDER BY resolved IS NOT NULL,last_seen DESC LIMIT 100');
+    [$incidents,$page]=queryPage('SELECT *',' FROM operational_incidents',' ORDER BY resolved IS NOT NULL,last_seen DESC,fingerprint',[]);
     if (!$incidents) emptyBox('No incidents recorded.');
     foreach ($incidents as $incident) {
         echo '<article><strong>'.h($incident['component']).'</strong><small>'.h(($incident['resolved']?'Resolved':'Open').' · '.indiaTime($incident['last_seen']).' IST · '.$incident['occurrences'].' occurrences').'</small>';
         if (!$incident['resolved']) { form('resolve_incident',['fingerprint'=>$incident['fingerprint']]); endform('Resolve'); }
         echo '</article>';
     }
-    echo '</section>';
+    webPagination($page,label:'Incidents'); echo '</section>';
 }

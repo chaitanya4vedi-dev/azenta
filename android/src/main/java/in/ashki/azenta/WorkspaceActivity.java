@@ -44,6 +44,8 @@ public final class WorkspaceActivity extends Activity {
     private String discussionReturnView;
     private String taskFilter="Open";
     private String taskSearch="";
+    private final Map<String,Integer> listPages = new HashMap<>();
+    private final Map<String,Integer> listSizes = new HashMap<>();
     private boolean unreadOnly, showPastMeetings;
     private String inboxCategory = "";
     private Intent pendingInstaller;
@@ -601,14 +603,14 @@ public final class WorkspaceActivity extends Activity {
             if (ticket == requestId && navigating) navigationProgress.setVisibility(View.VISIBLE);
         }, 180);
         String query = "/?p=api&view=" + enc(view) + switch (view) {
-            case "objective" -> "&id=" + objectiveId;
+            case "objective" -> "&id=" + objectiveId + objectivePageQuery();
             case "chat" -> "&peer=" + chatPeer;
             case "task_discussion" -> "&id=" + discussionTaskId;
             case "meetings" -> "&id=" + meetingFocusId;
             case "inbox" -> (unreadOnly ? "&unread=1" : "") + "&category=" + enc(inboxCategory);
+            case "tasks" -> "&filter=" + enc(taskFilter) + "&q=" + enc(taskSearch);
             default -> "";
-        };
-        meetingFocusId = 0;
+        } + "&page=" + listPages.getOrDefault(view, 1) + "&size=" + listSizes.getOrDefault(view, 25);
         pageRequest = io.submit(() -> {
             HttpURLConnection connection = null;
             try {
@@ -624,14 +626,19 @@ public final class WorkspaceActivity extends Activity {
                         currentData = data;
                         taskSearch = "";
                         taskFilter = "Open";
+                        listPages.clear();
+                        listSizes.clear();
                         showLogin(false);
                     } else if (data != null) {
                         boolean changed = !view.equals(currentView);
                         if ("chat".equals(currentView)) chatGeneration++;
                         currentView = view;
                         currentData = data;
+                        JSONObject pagination = data.optJSONObject("pagination");
+                        if (pagination != null) listPages.put(view, pagination.optInt("page", 1));
                         drawBottom();
                         render(view, data);
+                        if (pagination != null && !"chat".equals(view)) paginationBar(body, view, view, pagination);
                         if (navigate && changed) {
                             body.animate().cancel();
                             body.setAlpha(.86f);
@@ -660,6 +667,80 @@ public final class WorkspaceActivity extends Activity {
         navigating = false;
         navigationProgress.setVisibility(View.INVISIBLE);
         return true;
+    }
+    private void goToPage(String view, int page) {
+        goToPage(view, view, page);
+    }
+
+    private void goToPage(String view, String key, int page) {
+        listPages.put(key, page);
+        fetch(view, true);
+    }
+
+    private String objectivePageQuery() {
+        StringBuilder query = new StringBuilder();
+        for (String section : Arrays.asList("tasks_page", "docs_page", "progress_page")) {
+            String key = "objective:" + objectiveId + ":" + section;
+            query.append("&").append(section).append("=").append(listPages.getOrDefault(key, 1));
+            query.append("&").append(section).append("_size=").append(listSizes.getOrDefault(key, 25));
+        }
+        return query.toString();
+    }
+
+    private void objectivePager(LinearLayout parent, JSONObject data, String section) {
+        JSONObject sections = data.optJSONObject("sections");
+        JSONObject page = sections == null ? null : sections.optJSONObject(section);
+        if (page != null) paginationBar(parent, "objective", "objective:" + objectiveId + ":" + section, page);
+    }
+
+    private void paginationBar(LinearLayout parent, String view, String key, JSONObject pagination) {
+        int page = pagination.optInt("page", 1);
+        int pages = pagination.optInt("pages", 1);
+        int size = pagination.optInt("size", 25);
+        int total = pagination.optInt("total");
+        LinearLayout panel = col();
+        panel.setBackground(outline(WHITE));
+        panel.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams position = lp(-1, -2);
+        position.topMargin = dp(12);
+        position.bottomMargin = dp(8);
+        if (parent == body && !"task_discussion".equals(view)) parent.addView(panel, Math.min(3, parent.getChildCount()), position);
+        else parent.addView(panel, position);
+        panel.addView(txt("Page " + page + " of " + pages + " · " + total + " items", 14, INK, true));
+        LinearLayout controls = row();
+        panel.addView(controls, lp(-1, -2));
+        Button previous = action("Previous", () -> goToPage(view, key, page - 1));
+        previous.setEnabled(page > 1);
+        controls.addView(previous, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button next = action("Next", () -> goToPage(view, key, page + 1));
+        next.setEnabled(page < pages);
+        LinearLayout.LayoutParams nextPosition = new LinearLayout.LayoutParams(0, dp(48), 1);
+        nextPosition.setMarginStart(dp(8));
+        controls.addView(next, nextPosition);
+        List<String> sizes = Arrays.asList("10", "25", "50", "100");
+        LinearLayout options = row();
+        panel.addView(options, lp(-1, -2));
+        addInlineAction(options, size + " per page", () ->
+                showChoices("Items per page", sizes, null, sizes.indexOf(String.valueOf(size)), index -> {
+                    listSizes.put(key, Integer.parseInt(sizes.get(index)));
+                    goToPage(view, key, 1);
+                }));
+        if (pages > 2) addInlineAction(options, "Go to page", () -> {
+            LinearLayout field = col();
+            field.setPadding(dp(16), 0, dp(16), 0);
+            EditText number = formField(field, "Page number", "1 to " + pages, String.valueOf(page), InputType.TYPE_CLASS_NUMBER, 10);
+            AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Go to page").setView(field)
+                    .setNegativeButton("Cancel", null).setPositiveButton("Go", null).create();
+            dialog.show();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+                try {
+                    int requested = Integer.parseInt(number.getText().toString());
+                    if (requested < 1 || requested > pages) throw new NumberFormatException();
+                    dialog.dismiss();
+                    goToPage(view, key, requested);
+                } catch (NumberFormatException invalid) { number.setError("Enter a page from 1 to " + pages); }
+            });
+        });
     }
     private void captureSession(HttpURLConnection connection) {
         for (Map.Entry<String,List<String>> header : connection.getHeaderFields().entrySet()) {
@@ -1030,61 +1111,31 @@ public final class WorkspaceActivity extends Activity {
         LinearLayout.LayoutParams filtersLayout = lp(-1, -2);
         filtersLayout.topMargin = dp(12);
         body.addView(filters, filtersLayout);
-        LinearLayout list = col();
-        LinearLayout.LayoutParams listLayout = lp(-1, -2);
-        listLayout.topMargin = dp(8);
-        body.addView(list, listLayout);
-        JSONArray items = data.optJSONArray("items");
-        LocalDate today = LocalDate.parse(data.optString("today", LocalDate.now().toString()));
-        int member = user().optInt("id");
-        Runnable drawTasks = () -> {
-            list.removeAllViews();
-            String term = search.getText().toString().trim().toLowerCase(Locale.ROOT);
-            for (int i = 0; items != null && i < items.length(); i++) {
-                JSONObject task = items.optJSONObject(i);
-                String status = task.optString("status");
-                String due = task.optString("due");
-                boolean open = !"Done".equals(status);
-                boolean matchesFilter = switch (taskFilter) {
-                    case "Open" -> open && task.optInt("owner") == member;
-                    case "Today" -> today.toString().equals(due);
-                    case "Overdue" -> open && !due.isEmpty() && due.compareTo(today.toString()) < 0;
-                    case "Urgent" -> open && "Urgent".equals(task.optString("priority"));
-                    case "Blocked" -> "Blocked".equals(status);
-                    case "Done" -> !open;
-                    default -> true;
-                };
-                String searchable = task.optString("title") + " " + task.optString("objective_title")
-                        + " " + task.optString("owner_name") + " " + task.optString("instructions");
-                if (matchesFilter && searchable.toLowerCase(Locale.ROOT).contains(term)) taskCard(list, task);
-            }
-            if (list.getChildCount() == 0) {
-                empty(inlineCard(list), "Nothing matches this filter. Try another status or search term.");
-            }
+        Runnable applySearch = () -> {
+            taskSearch = search.getText().toString().trim();
+            hideKeyboard(search);
+            goToPage("tasks", 1);
         };
-        String[] names = {"Open", "Today", "Overdue", "Urgent", "Blocked", "Done", "All"};
-        Consumer<String> choose = name -> {
-            taskFilter = name;
-            for (int i = 0; i < filters.getChildCount(); i++) {
-                LinearLayout line = (LinearLayout) filters.getChildAt(i);
-                for (int j = 0; j < line.getChildCount(); j++) {
-                    Button filter = (Button) line.getChildAt(j);
-                    styleFilter(filter, name.contentEquals(filter.getText()));
-                }
-            }
-            drawTasks.run();
-        };
-        drawFilters(filters, names, taskFilter, choose);
-        search.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
-            public void onTextChanged(CharSequence text, int start, int before, int count) {
-                taskSearch = text.toString();
-                drawTasks.run();
-            }
-            public void afterTextChanged(android.text.Editable text) {}
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.setOnEditorActionListener((field, actionId, event) -> {
+            if (actionId != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            applySearch.run();
+            return true;
         });
-        drawTasks.run();
+        addInlineAction(body, "Apply search", applySearch);
+        String[] names = {"Open", "Today", "Overdue", "Urgent", "Blocked", "Done", "All"};
+        drawFilters(filters, names, taskFilter, name -> {
+            taskFilter = name;
+            applySearch.run();
+        });
+        JSONArray items = data.optJSONArray("items");
+        if (items == null || items.length() == 0) {
+            empty(card(), "Nothing matches this filter. Try another status or search term.");
+            return;
+        }
+        for (int i = 0; i < items.length(); i++) taskCard(body, items.optJSONObject(i));
     }
+
     private void addDiscussionButton(LinearLayout parent, JSONObject task) {
         LinearLayout.LayoutParams layout = lp(-1, 48);
         layout.topMargin = dp(8);
@@ -1145,9 +1196,9 @@ public final class WorkspaceActivity extends Activity {
     }
     private void chooseStatus(JSONObject t){String[] states={"Planned","In progress","Blocked","Done"};new AlertDialog.Builder(this).setTitle("Update task").setItems(states,(d,n)->{Map<String,String>f=fields("status");f.put("objective",t.optString("objective"));f.put("task",t.optString("id"));f.put("status",states[n]);post(f,null);}).show();}
     private void objective(JSONObject d){JSONObject o=d.optJSONObject("item");if(o==null){title("Targets","Objective unavailable","Refresh the workspace and try again.");return;}title("Objective",o.optString("title"),o.optString("owner_name")+" · Due "+displayDate(o.optString("due")));LinearLayout progress=card();progress.addView(txt("Progress   "+o.optString("achieved")+" / "+o.optString("target")+" "+o.optString("unit"),18,INK,true));ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(Math.max(1,o.optInt("target")));bar.setProgress(o.optInt("achieved"));bar.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));progress.addView(bar,lp(-1,8));if(d.optBoolean("canManage")){addAction("Edit objective",()->editObjective(o));addAction("Record progress",()->recordProgress(o));addAction("Assign a task",()->assignTask(o));}
-        LinearLayout tasks=card();tasks.addView(txt("Tasks",18,INK,true));JSONArray ta=d.optJSONArray("tasks");if(ta==null||ta.length()==0)empty(tasks,"No tasks on this objective yet.");else for(int i=0;i<ta.length();i++){JSONObject t=ta.optJSONObject(i);LinearLayout c=inlineCard(tasks);c.addView(txt(t.optString("title"),15,INK,true));c.addView(txt(t.optString("owner_name")+" · "+t.optString("status")+" · "+t.optString("due")+" · "+t.optString("priority","Normal"),12,MUTED,false));if(d.optBoolean("canManage"))c.addView(action("Edit task details",()->taskEditor(o,t)));if(d.optBoolean("canManage")||t.optInt("owner")==user().optInt("id"))c.addView(action("Change status",()->chooseStatus(t)));addDiscussionButton(c,t); }
-        LinearLayout docs=card();docs.addView(txt("Documents & reviews",18,INK,true));JSONArray da=d.optJSONArray("documents");addInlineAction(docs,"＋  Upload a document",()->pickUpload(0,""));if(da==null||da.length()==0)empty(docs,"Objective files and review decisions appear here.");else for(int i=0;i<da.length();i++){JSONObject f=da.optJSONObject(i);LinearLayout c=inlineCard(docs);c.addView(txt(f.optString("title"),15,INK,true));c.addView(txt(f.optString("filename")+" · "+f.optString("review"),12,MUTED,false));if(!f.optString("feedback").isEmpty())c.addView(txt("Reviewer: "+f.optString("feedback"),12,MUTED,false));LinearLayout documentActions=row();c.addView(documentActions);if(f.has("version_id")){Button a=action("Download",()->download("/?p=file&id="+f.optInt("version_id"),f.optString("filename")));documentActions.addView(a,lp(-2,38));if(d.optBoolean("canManage")){Button review=action("Review",()->reviewDocument(f));LinearLayout.LayoutParams vp=lp(-2,38);vp.leftMargin=dp(7);documentActions.addView(review,vp);}}Button revision=action("Upload revision",()->pickUpload(f.optInt("id"),f.optString("title")));LinearLayout.LayoutParams rp=lp(-2,38);rp.leftMargin=dp(7);documentActions.addView(revision,rp);}
-        LinearLayout history=card();history.addView(txt("Progress history",18,INK,true));JSONArray updates=d.optJSONArray("updates");if(updates==null||updates.length()==0)empty(history,"No progress updates recorded yet.");else for(int i=0;i<updates.length();i++){JSONObject u=updates.optJSONObject(i);LinearLayout c=inlineCard(history);c.addView(txt(u.optString("amount")+" · "+u.optString("author_name"),14,INK,true));c.addView(txt(u.optString("note")+" · "+displayIndiaTime(u.optString("created")),12,MUTED,false));}}
+        LinearLayout tasks=card();tasks.addView(txt("Tasks",18,INK,true));objectivePager(tasks,d,"tasks_page");JSONArray ta=d.optJSONArray("tasks");if(ta==null||ta.length()==0)empty(tasks,"No tasks on this objective yet.");else for(int i=0;i<ta.length();i++){JSONObject t=ta.optJSONObject(i);LinearLayout c=inlineCard(tasks);c.addView(txt(t.optString("title"),15,INK,true));c.addView(txt(t.optString("owner_name")+" · "+t.optString("status")+" · "+t.optString("due")+" · "+t.optString("priority","Normal"),12,MUTED,false));if(d.optBoolean("canManage"))c.addView(action("Edit task details",()->taskEditor(o,t)));if(d.optBoolean("canManage")||t.optInt("owner")==user().optInt("id"))c.addView(action("Change status",()->chooseStatus(t)));addDiscussionButton(c,t); }
+        LinearLayout docs=card();docs.addView(txt("Documents & reviews",18,INK,true));objectivePager(docs,d,"docs_page");JSONArray da=d.optJSONArray("documents");addInlineAction(docs,"＋  Upload a document",()->pickUpload(0,""));if(da==null||da.length()==0)empty(docs,"Objective files and review decisions appear here.");else for(int i=0;i<da.length();i++){JSONObject f=da.optJSONObject(i);LinearLayout c=inlineCard(docs);c.addView(txt(f.optString("title"),15,INK,true));c.addView(txt(f.optString("filename")+" · "+f.optString("review"),12,MUTED,false));if(!f.optString("feedback").isEmpty())c.addView(txt("Reviewer: "+f.optString("feedback"),12,MUTED,false));LinearLayout documentActions=row();c.addView(documentActions);if(f.has("version_id")){Button a=action("Download",()->download("/?p=file&id="+f.optInt("version_id"),f.optString("filename")));documentActions.addView(a,lp(-2,38));if(d.optBoolean("canManage")){Button review=action("Review",()->reviewDocument(f));LinearLayout.LayoutParams vp=lp(-2,38);vp.leftMargin=dp(7);documentActions.addView(review,vp);}}Button revision=action("Upload revision",()->pickUpload(f.optInt("id"),f.optString("title")));LinearLayout.LayoutParams rp=lp(-2,38);rp.leftMargin=dp(7);documentActions.addView(revision,rp);}
+        LinearLayout history=card();history.addView(txt("Progress history",18,INK,true));objectivePager(history,d,"progress_page");JSONArray updates=d.optJSONArray("updates");if(updates==null||updates.length()==0)empty(history,"No progress updates recorded yet.");else for(int i=0;i<updates.length();i++){JSONObject u=updates.optJSONObject(i);LinearLayout c=inlineCard(history);c.addView(txt(u.optString("amount")+" · "+u.optString("author_name"),14,INK,true));c.addView(txt(u.optString("note")+" · "+displayIndiaTime(u.optString("created")),12,MUTED,false));}}
     private void recordProgress(JSONObject o){LinearLayout f=col();EditText amount=new EditText(this);amount.setHint("Total achieved");amount.setInputType(InputType.TYPE_CLASS_NUMBER);f.addView(amount);EditText note=new EditText(this);note.setHint("What changed?");f.addView(note);new AlertDialog.Builder(this).setTitle("Record progress").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{Map<String,String>x=fields("update");x.put("objective",String.valueOf(objectiveId));x.put("amount",amount.getText().toString());x.put("note",note.getText().toString());post(x,null);}).show();}
     private void editObjective(JSONObject objective) { objectiveEditor(objective); }
     private void reviewDocument(JSONObject file){LinearLayout f=col();Spinner decision=new Spinner(this);decision.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Approved","Changes requested"}));f.addView(decision);EditText feedback=new EditText(this);feedback.setHint("Reviewer feedback");feedback.setMinLines(2);f.addView(feedback);new AlertDialog.Builder(this).setTitle("Review document").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Save review",(dialog,which)->{Map<String,String>x=fields("review");x.put("objective",String.valueOf(objectiveId));x.put("version",file.optString("version_id"));x.put("review",decision.getSelectedItem().toString());x.put("feedback",feedback.getText().toString());post(x,null);}).show();}
@@ -1243,7 +1294,7 @@ public final class WorkspaceActivity extends Activity {
         body.addView(filters, lp(-1, -2));
         drawFilters(filters, new String[]{"All", "Unread"}, unreadOnly ? "Unread" : "All", filter -> {
             unreadOnly = "Unread".equals(filter);
-            fetch("inbox", false);
+            goToPage("inbox", 1);
         });
         JSONObject categories = data.optJSONObject("categories");
         if (categories != null) {
@@ -1255,7 +1306,7 @@ public final class WorkspaceActivity extends Activity {
                     showChoices("Notification category", new ArrayList<>(options.values()), null, keys.indexOf(inboxCategory), index -> {
                         if (!inboxCategory.equals(keys.get(index))) {
                             inboxCategory = keys.get(index);
-                            fetch("inbox", false);
+                            goToPage("inbox", 1);
                         }
                     }));
         }
@@ -1337,6 +1388,7 @@ public final class WorkspaceActivity extends Activity {
         }
         if ("meetings".equals(page)) {
             meetingFocusId = id;
+            listPages.put("meetings", 1);
             return "meetings";
         }
         return switch (page == null ? "" : page) {
@@ -1373,17 +1425,20 @@ public final class WorkspaceActivity extends Activity {
                 int selected = ids.get(position);
                 if (selected != chatPeer) {
                     chatPeer = selected;
+                    listPages.put("chat", 1);
                     open("chat");
                 }
             }));
         earlierMessages = action("Load earlier messages", () -> fetchChatPage(true));
         body.addView(earlierMessages, lp(-1, -2));
-        earlierMessages.setVisibility(data.optBoolean("hasMore") ? View.VISIBLE : View.GONE);
+        JSONObject pagination = data.optJSONObject("pagination");
+        if (pagination != null) paginationBar(chatHeader, "chat", "chat", pagination);
+        earlierMessages.setVisibility(pagination == null && data.optBoolean("hasMore") ? View.VISIBLE : View.GONE);
         chatMessages = col();
         body.addView(chatMessages, lp(-1, -2));
         appendMessages(data.optJSONArray("messages"), false);
         if (lastMessage == 0) empty(chatMessages, "No messages in this conversation yet.");
-        buildComposer(peer, data.optBoolean("readOnly"));
+        if (listPages.getOrDefault("chat", 1) == 1) buildComposer(peer, data.optBoolean("readOnly"));
         scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 
@@ -1493,6 +1548,7 @@ public final class WorkspaceActivity extends Activity {
     }
 
     private void fetchChatPage(boolean earlier) {
+        if (listPages.getOrDefault("chat", 1) > 1) return;
         if (navigating) return;
         if (!currentView.equals("chat") || !chatComposer.isShown() || chatMessages == null) return;
         if (chatPageLoading) {

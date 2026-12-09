@@ -172,11 +172,11 @@ function updateTask(array $u,int $objective,bool $lead): void {
     });
 }
 function taskHistory(int $objective): void {
-    $log=rows('SELECT h.*,t.title,u.name AS author_name,a.name AS assignee_name FROM task_history h JOIN tasks t ON t.id=h.task JOIN users u ON u.id=h.author JOIN users a ON a.id=h.assignee WHERE t.objective=? ORDER BY h.id DESC',[$objective]);
+    [$log,$page]=queryPage('SELECT h.*,t.title,u.name AS author_name,a.name AS assignee_name',' FROM task_history h JOIN tasks t ON t.id=h.task JOIN users u ON u.id=h.author JOIN users a ON a.id=h.assignee WHERE t.objective=?',' ORDER BY h.id DESC',[$objective],'task_history');
     if(!$log)return;
-    drawer('Task activity · '.count($log));
+    echo '<details class="drawer"'.(isset($_GET['task_history'])||isset($_GET['task_history_size'])?' open':'').'><summary>Task activity · '.$page['total'].'</summary>';
     foreach($log as $row)echo '<article class="explain"><strong>'.h($row['title']).'</strong><p>'.h($row['old_status']).' → '.h($row['new_status']).' · Assigned to '.h($row['assignee_name']).'</p><small>'.h($row['author_name']).' · '.h(indiaTime($row['created'])).' IST</small></article>';
-    echo '</details>';
+    webPagination($page,'task_history','Task activity'); echo '</details>';
 }
 
 const TASK_PRIORITIES=['Low','Normal','High','Urgent'];
@@ -190,8 +190,8 @@ function discussionTask(array $u,int $id): array {
 
 function taskDiscussion(array $u,int $id): array {
     $task=discussionTask($u,$id);
-    $comments=rows('SELECT c.id,c.body,c.created,u.name AS author_name FROM task_comments c JOIN users u ON u.id=c.author WHERE c.task=? ORDER BY c.id DESC LIMIT 100',[$id]);
-    return ['task'=>$task,'comments'=>array_reverse($comments)];
+    [$comments,$page]=queryPage('SELECT c.id,c.body,c.created,u.name AS author_name',' FROM task_comments c JOIN users u ON u.id=c.author WHERE c.task=?',' ORDER BY c.id DESC',[$id]);
+    return ['task'=>$task,'comments'=>array_reverse($comments),'pagination'=>$page];
 }
 
 function taskDiscussionPage(array $u,int $id): void {
@@ -206,6 +206,7 @@ function taskDiscussionPage(array $u,int $id): void {
         echo '<article><strong>'.h($comment['author_name']).'</strong><p>'.nl2br(h($comment['body'])).'</p><small>'.h(indiaTime($comment['created'])).' IST</small></article>';
     }
     if (!$discussion['comments']) emptyBox('No comments yet.');
+    webPagination($discussion['pagination'],label:'Comments');
     if ($u['expires']>=indiaToday()) {
         form('task_comment',['task'=>$id]);
         area('Add a comment','body');

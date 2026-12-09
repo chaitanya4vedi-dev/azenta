@@ -73,9 +73,9 @@ function inviteStaff(array $u): never {
 }
 
 function staffOnboardingPanel(array $u): void {
-    $staff=rows('SELECT s.*,m.name AS fallback_name,p.name AS manager_name,c.name AS company_name
-        FROM staff_onboarding s JOIN users m ON m.id=s.manager LEFT JOIN staff_onboarding p ON p.id=s.pending_manager
-        LEFT JOIN business_companies c ON c.org=s.org AND c.company=s.company WHERE s.org=? ORDER BY s.name',[$u['org']]);
+    [$staff,$page]=queryPage('SELECT s.*,m.name AS fallback_name,p.name AS manager_name,c.name AS company_name',
+        ' FROM staff_onboarding s JOIN users m ON m.id=s.manager LEFT JOIN staff_onboarding p ON p.id=s.pending_manager
+        LEFT JOIN business_companies c ON c.org=s.org AND c.company=s.company WHERE s.org=?',' ORDER BY s.name,s.id',[$u['org']],'invites_page');
     if (!$staff) return;
     echo '<section class="panel staff-signup" id="staff-signup"><h2>Staff signup</h2>';
     echo '<p>Send a private signup link to each person. They can enter their own email and set their own password.</p>';
@@ -94,7 +94,7 @@ function staffOnboardingPanel(array $u): void {
         }
         echo '</article>';
     }
-    echo '</section>';
+    webPagination($page,'invites_page','Staff signup',anchor:'#staff-signup'); echo '</section>';
 }
 
 function canEditMember(array $u,array $person): bool {

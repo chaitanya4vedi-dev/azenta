@@ -29,10 +29,11 @@ function workspacePage(array $u,string $p): void {
                 endform('Create staff signup link'); echo '</details>';
                 staffOnboardingPanel($u);
             }
-            panel('Reporting directory'); $all=people($u); $names=array_column($all,'name','id');
-            foreach($all as $person) { echo '<article><strong>'.h($person['name']).'</strong><small>'.h($person['roleLabel']).' · '.h($person['email']).'</small>'.(isset($names[$person['manager']])?'<p>Reports to '.h($names[$person['manager']]).'</p>':'');
+            panel('Reporting directory'); $all=people($u); $names=array_column($all,'name','id'); $directoryPage=pagination(count($all));
+            foreach(pageItems($all,$directoryPage) as $person) { echo '<article><strong>'.h($person['name']).'</strong><small>'.h($person['roleLabel']).' · '.h($person['email']).'</small>'.(isset($names[$person['manager']])?'<p>Reports to '.h($names[$person['manager']]).'</p>':'');
                 if ($person['responsibilities']) echo '<small>'.h($person['responsibilities']).'</small>';
-                editMember($u,$person); echo '</article>'; } echo '</section>'; break;
+                editMember($u,$person); echo '</article>'; }
+            webPagination($directoryPage,label:'Reporting directory'); echo '</section>'; break;
         case 'account':
             echo '<nav class="business-nav"><a href="/?p=employee_profile">Employee profile</a><a href="/?p=notifications">Notification settings</a><a href="/?p=privacy">Privacy notice</a><a href="/?p=privacy_cases">Grievances</a></nav>';
             drawer('Change password'); form('password'); input('Current password','current_password','password'); input('New password (12–72 bytes)','password','password'); endform('Change password'); echo '</details>';
@@ -55,16 +56,19 @@ function workspacePage(array $u,string $p): void {
             panel('Recent activity');
             echo '<nav class="activity-filters" aria-label="Activity filters"><a href="/?p=activity"'.(!$unreadOnly?' aria-current="page"':'').'>All</a> <a href="/?p=activity&amp;unread=1"'.($unreadOnly?' aria-current="page"':'').'>Unread</a></nav>';
             echo '<form class="business-filter" method="get"><input type="hidden" name="p" value="activity">';
+            pageSizeField();
             if ($unreadOnly) echo '<input type="hidden" name="unread" value="1">';
             selectBox('Category','category',[''=>'All categories']+ALERT_CATEGORIES,$category); endform('Filter');
             $args=$category!==''?[$u['id'],$category]:[$u['id']];
-            $alerts=rows("SELECT id,kind,category,detail,destination,created,read_at FROM alerts WHERE user_id=?$filter ORDER BY id DESC LIMIT 50",$args);
+            [$alerts,$activityPage]=queryPage('SELECT id,kind,category,detail,destination,created,read_at'," FROM alerts WHERE user_id=?$filter",' ORDER BY id DESC',$args);
+            webPagination($activityPage,label:'Activity');
             if (!$alerts) emptyBox($unreadOnly?'You’re caught up.':'New workspace activity will appear here.');
             if ($unread) { form('read_all_alerts'); endform('Mark all as read'); }
             foreach($alerts as $alert) {
                 echo '<a class="goalrow'.($alert['read_at']?'':' unread').'" href="'.h($alert['destination']).'"><strong>'.h($alert['kind']).'</strong>'.($alert['detail']?'<span>'.h($alert['detail']).'</span>':'').'<small>'.h(ALERT_CATEGORIES[$alert['category']]??'Workspace').' · '.h(indiaTime($alert['created'])).' IST · '.($alert['read_at']?'Read':'Unread').'</small></a>';
                 if (!$alert['read_at']) { echo '<form method="post"><input type="hidden" name="csrf" value="'.h($_SESSION['csrf']).'"><input type="hidden" name="action" value="read_alert"><input type="hidden" name="alert" value="'.(int)$alert['id'].'"><button>Mark read</button></form>'; }
             }
+            if ($activityPage['pages']>1) webPagination($activityPage,label:'Activity');
             echo '</section>'; break;
         case 'platform':
             allow((bool)$u['platform']); intro('Platform administration','Workspace licenses');
@@ -96,9 +100,10 @@ function meetingsPage(array $u): void {
         else $upcoming[]=$meeting;
     }
     echo '<section class="meeting-group"><div class="meeting-group-header"><h2>Upcoming</h2><span class="meeting-zone">India Standard Time</span></div>';
+    $upcomingPage=pagination(count($upcoming),'upcoming_page');
     if (!$upcoming) emptyBox('No upcoming meetings.');
     $day=null;
-    foreach ($upcoming as $meeting) {
+    foreach (pageItems($upcoming,$upcomingPage) as $meeting) {
         $date=indiaTime($meeting['starts'],'Y-m-d');
         if ($date!==$day) {
             if ($day!==null) echo '</div>';
@@ -109,12 +114,15 @@ function meetingsPage(array $u): void {
         meetingCard($u,$meeting,$writable,$calling);
     }
     if ($day!==null) echo '</div>';
+    webPagination($upcomingPage,'upcoming_page','Upcoming meetings');
     echo '</section>';
     if ($past) {
         $focus=(int)($_GET['id']??0);
-        $showPast=in_array($focus,array_map('intval',array_column($past,'id')),true);
+        $showPast=isset($_GET['history_page']) || isset($_GET['history_page_size']) || in_array($focus,array_map('intval',array_column($past,'id')),true);
+        $historyPage=pagination(count($past),'history_page');
         echo '<details class="drawer meeting-history"'.($showPast?' open':'').'><summary>Meeting history · '.count($past).'</summary><div>';
-        foreach (array_reverse($past) as $meeting) meetingCard($u,$meeting,$writable,$calling);
+        foreach (pageItems(array_reverse($past),$historyPage) as $meeting) meetingCard($u,$meeting,$writable,$calling);
+        webPagination($historyPage,'history_page','Meeting history');
         echo '</div></details>';
     }
     echo '</div>';

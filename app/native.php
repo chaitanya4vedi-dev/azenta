@@ -22,7 +22,8 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         validatePeer($u,$peer);
         echo json_encode(chatBatch($u,$peer,$after,$before,$before<=0),JSON_THROW_ON_ERROR); exit;
     }
-    $members=array_values(array_filter(people($u),fn($person)=>(bool)$person['enabled']));
+    $people=people($u);
+    $members=array_values(array_filter($people,fn($person)=>(bool)$person['enabled']));
     $base=['user'=>['id'=>(int)$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role'],'roleLabel'=>workspaceRole($u,(int)$u['owner_id']),'workspace'=>$u['workspace'],'platform'=>(bool)$u['platform'],'companyReview'=>businessCanReview($u),'catalogAccess'=>businessCanBrowseCatalog($u)],'people'=>$members,'csrf'=>$csrf];
     if ($view==='home') {
         $gs=goals($u);
@@ -31,38 +32,56 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         $done=count(array_filter($gs,fn($g)=>$g['achieved']>=$g['target']));
         echo json_encode($base+['date'=>indiaToday('l, j F Y'),'metrics'=>['active'=>count($gs)-$done,'late'=>count(array_filter($gs,fn($g)=>$g['due']<indiaToday()&&$g['achieved']<$g['target'])),'complete'=>$done,'openTasks'=>count(array_filter($tasks,fn($t)=>$t['status']!=='Done'))],'objectives'=>array_slice($gs,0,5),'tasks'=>array_slice($tasks,0,6),'activity'=>$alerts],JSON_THROW_ON_ERROR); exit;
     }
-    if ($view==='objectives') {echo json_encode($base+['items'=>goals($u)],JSON_THROW_ON_ERROR);exit;}
+    if ($view==='objectives' || $view==='team') {
+        $items=$view==='team'?$people:goals($u);
+        $page=pagination(count($items));
+        echo json_encode($base+['items'=>pageItems($items,$page),'pagination'=>$page],JSON_THROW_ON_ERROR);exit;
+    }
     if ($view==='task_discussion') {
         echo json_encode($base+taskDiscussion($u,$id)+['readOnly'=>$u['expires']<indiaToday()],JSON_THROW_ON_ERROR);
         exit;
     }
     if ($view==='tasks') {
-        $visible=array_map('intval',array_column(goals($u),'id'));
-        $tasks=[];
-        if ($visible) {
-            $marks=implode(',',array_fill(0,count($visible),'?'));
-            $tasks=rows("SELECT t.id,t.objective,t.owner,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title,u.name AS owner_name FROM tasks t JOIN objectives o ON o.id=t.objective JOIN users u ON u.id=t.owner WHERE o.org=? AND t.objective IN ($marks) ORDER BY t.due,t.id LIMIT 300",array_merge([$u['org']],$visible));
-        }
-        echo json_encode($base+['today'=>indiaToday(),'items'=>$tasks],JSON_THROW_ON_ERROR);exit;
+        $visible=visibleObjectiveScope($people);
+        $today=indiaToday();
+        $args=[$u['org']];
+        $filter=match($_GET['filter']??'All') {
+            'Open'=>" AND t.status<>'Done' AND t.owner=".(int)$u['id'],
+            'Today'=>" AND t.due=?",
+            'Overdue'=>" AND t.status<>'Done' AND t.due<?",
+            'Urgent'=>" AND t.status<>'Done' AND t.priority='Urgent'",
+            'Blocked'=>" AND t.status='Blocked'",
+            'Done'=>" AND t.status='Done'",
+            default=>'',
+        };
+        if (in_array($_GET['filter']??'', ['Today','Overdue'],true)) $args[]=$today;
+        $terms=businessSearchTerms(businessSearchQuery($_GET['q']??''));
+        $filter.=businessSearchMatches($terms,['t.title','o.title','u.name','t.instructions']);
+        [$tasks,$page]=queryPage('SELECT t.id,t.objective,t.owner,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title,u.name AS owner_name',
+            " FROM tasks t JOIN objectives o ON o.id=t.objective JOIN users u ON u.id=t.owner WHERE o.org=? AND $visible$filter",
+            ' ORDER BY t.due,t.id',[...$args,...$terms]);
+        echo json_encode($base+['today'=>$today,'items'=>$tasks,'pagination'=>$page],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='inbox') {
         [$unreadOnly,$category,$scope]=activityScope();
         $args=$category!==''?[$u['id'],$category]:[$u['id']];
-        $items=rows("SELECT id,kind,category,detail,destination,created,read_at FROM alerts WHERE user_id=?$scope ORDER BY id DESC LIMIT 100",$args);
+        [$items,$page]=queryPage('SELECT id,kind,category,detail,destination,created,read_at'," FROM alerts WHERE user_id=?$scope",' ORDER BY id DESC',$args);
         $unread=(int)one('SELECT COUNT(*) AS n FROM alerts WHERE user_id=? AND read_at IS NULL',[$u['id']])['n'];
-        echo json_encode($base+['items'=>$items,'unread'=>$unread,'categories'=>ALERT_CATEGORIES],JSON_THROW_ON_ERROR);
+        echo json_encode($base+['items'=>$items,'pagination'=>$page,'unread'=>$unread,'categories'=>ALERT_CATEGORIES],JSON_THROW_ON_ERROR);
         exit;
     }
     if ($view==='chat') {
         $person=validatePeer($u,$peer);
         $directory=rows('SELECT id,name,role FROM users WHERE org=? AND id<>? AND enabled=1 ORDER BY name',[$u['org'],$u['id']]);
-        echo json_encode($base+chatBatch($u,$peer,$after,$before,$after>0)+['peer'=>$peer,'peerName'=>$person['name']??'Workspace','directory'=>$directory,'readOnly'=>$u['expires']<indiaToday()],JSON_THROW_ON_ERROR);exit;
+        $batch=isset($_GET['page']) && !$after && !$before?chatHistoryPage($u,$peer):chatBatch($u,$peer,$after,$before,$after>0);
+        echo json_encode($base+$batch+['peer'=>$peer,'peerName'=>$person['name']??'Workspace','directory'=>$directory,'readOnly'=>$u['expires']<indiaToday()],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='meetings') {
+        $page=pagination((int)one('SELECT COUNT(*) AS n FROM meetings WHERE org=?',[$u['org']])['n']);
         $items=rows('SELECT m.id,m.host,m.title,m.starts,m.duration_minutes,m.url,m.agenda,m.minutes,m.revision,m.cancelled_at,u.name AS host_name,a.response,
             (m.cancelled_at IS NOT NULL OR TIMESTAMPADD(MINUTE,m.duration_minutes,m.starts)<=UTC_TIMESTAMP()) AS past
             FROM meetings m JOIN users u ON u.id=m.host LEFT JOIN attendance a ON a.meeting=m.id AND a.member_id=?
-            WHERE m.org=? ORDER BY (m.id=?) DESC,past,CASE WHEN past=0 THEN m.starts END,m.starts DESC,m.id DESC LIMIT 100',[$u['id'],$u['org'],$id]);
+            WHERE m.org=? ORDER BY (m.id=?) DESC,past,CASE WHEN past=0 THEN m.starts END,m.starts DESC,m.id DESC LIMIT '.$page['size'].' OFFSET '.$page['offset'],[$u['id'],$u['org'],$id]);
         $readOnly=$u['expires']<indiaToday();
         $managed=array_fill_keys(array_column($members,'id'),true);
         $now=gmdate('Y-m-d H:i:s');
@@ -73,9 +92,8 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
             $item['minutesRevision']=hash('sha256',$item['minutes']);
         }
         unset($item);
-        echo json_encode($base+['items'=>$items,'focus'=>$id,'readOnly'=>$readOnly,'nativeCalling'=>!$readOnly&&conferenceConfig()!==null],JSON_THROW_ON_ERROR);exit;
+        echo json_encode($base+['items'=>$items,'pagination'=>$page,'focus'=>$id,'readOnly'=>$readOnly,'nativeCalling'=>!$readOnly&&conferenceConfig()!==null],JSON_THROW_ON_ERROR);exit;
     }
-    if ($view==='team') {echo json_encode($base+['items'=>people($u)],JSON_THROW_ON_ERROR);exit;}
     if ($view==='account') {
         $used=(int)one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
         $days=licenseDaysRemaining($u['expires']);
@@ -83,10 +101,15 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
     }
     if ($view==='objective') {
         $g=goal($u,$id);$lead=manages($u,(int)$g['owner']);
-        $tasks=rows('SELECT t.id,t.objective,t.owner,t.title,t.due,t.status,t.priority,t.instructions,u.name AS owner_name FROM tasks t JOIN users u ON u.id=t.owner WHERE t.objective=? ORDER BY t.due,t.id',[$id]);
-        $updates=rows('SELECT a.amount,a.note,a.created,u.name AS author_name FROM updates a JOIN users u ON u.id=a.author WHERE a.objective=? ORDER BY a.id DESC LIMIT 30',[$id]);
-        $docs=rows('SELECT d.id,d.title,v.id AS version_id,v.filename,v.created,v.review,v.feedback,u.name AS author_name FROM documents d LEFT JOIN versions v ON v.id=(SELECT v2.id FROM versions v2 WHERE v2.document=d.id ORDER BY v2.id DESC LIMIT 1) LEFT JOIN users u ON u.id=v.author WHERE d.objective=? ORDER BY d.id DESC',[$id]);
-        echo json_encode($base+['item'=>$g,'canManage'=>$lead,'taskAssignees'=>$lead?taskAssignees($u):[],'tasks'=>$tasks,'updates'=>$updates,'documents'=>$docs],JSON_THROW_ON_ERROR);exit;
+        [$tasks,$taskPage]=queryPage('SELECT t.id,t.objective,t.owner,t.title,t.due,t.status,t.priority,t.instructions,u.name AS owner_name',
+            ' FROM tasks t JOIN users u ON u.id=t.owner WHERE t.objective=?',' ORDER BY t.due,t.id',[$id],'tasks_page');
+        [$updates,$progressPage]=queryPage('SELECT a.amount,a.note,a.created,u.name AS author_name',
+            ' FROM updates a JOIN users u ON u.id=a.author WHERE a.objective=?',' ORDER BY a.id DESC',[$id],'progress_page');
+        [$docs,$docPage]=queryPage('SELECT d.id,d.title,v.id AS version_id,v.filename,v.created,v.review,v.feedback,u.name AS author_name',
+            ' FROM documents d LEFT JOIN versions v ON v.id=(SELECT v2.id FROM versions v2 WHERE v2.document=d.id ORDER BY v2.id DESC LIMIT 1) LEFT JOIN users u ON u.id=v.author WHERE d.objective=?',
+            ' ORDER BY d.id DESC',[$id],'docs_page');
+        echo json_encode($base+['item'=>$g,'canManage'=>$lead,'taskAssignees'=>$lead?taskAssignees($u):[],'tasks'=>$tasks,'updates'=>$updates,'documents'=>$docs,
+            'sections'=>['tasks_page'=>$taskPage,'progress_page'=>$progressPage,'docs_page'=>$docPage]],JSON_THROW_ON_ERROR);exit;
     }
     http_response_code(404);echo json_encode(['error'=>'View not found']);exit;
 }

@@ -178,6 +178,17 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
 .staff-signup-row>div { flex:1 1 15rem; min-width:0; overflow-wrap:anywhere; }
 .staff-signup-row .tag { display:inline-flex; margin:.35rem 0; }
 .license-panel { scroll-margin-top:5rem; }
+.pagination { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.65rem 1rem; margin:.65rem 0 1rem; padding:.65rem; border:1px solid var(--line); border-radius:.6rem; background:var(--paper); }
+.pagination-summary strong { font-size:.9rem; }
+.pagination-links,.pagination form { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem; margin:0; }
+.pagination-links a,.pagination-links span { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; padding:.3rem .55rem; border-radius:.35rem; text-decoration:none; font-size:.84rem; font-weight:700; }
+.pagination-links a { border:1px solid var(--line); }
+.pagination-links a:hover,.pagination-links [aria-current] { background:#e3f0ea; color:var(--green); }
+.pagination-links [aria-disabled] { color:var(--muted); }
+.pagination form { align-items:end; gap:.5rem; }
+.pagination form label { font-size:.75rem; }
+.pagination form :is(select,button) { min-height:44px; width:auto; padding:.35rem .65rem; font-size:.84rem; }
+@media(max-width:540px) { .pagination-links { order:3; width:100%; } }
 .business-inbox {
   background:#e4f1ed;
   color:#143c3d;
