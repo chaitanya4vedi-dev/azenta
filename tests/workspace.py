@@ -588,15 +588,15 @@ assert 'data-refresh-section="catalog-detail"' in company_item
 assert json.loads(company_member.request(f'/?p=business_revision&kind=catalog_item&id={second_product}'))['revision'] > 0
 company_member.request(f'/?p=catalog_item&id={product_id}', expected=422)
 company_member.request(f'/?p=business_revision&kind=catalog_item&id={product_id}', expected=422)
-assert not json.loads(company_member.request('/?p=business_lookup&scope=all&q=North+Vendor'))['items']
+assert not json.loads(company_member.request('/?p=business_lookup&scope=all&q=Azenta-SKU-42'))['items']
 company_member.post(f'/?p=catalog_item&id={second_product}', 'business_catalog', expected=422,
                     kind='product', record=second_product, company_id=company, name='Unauthorized edit')
 admin.post('/?p=catalog', 'business_company_switch', page='catalog', selected_company=company)
 other_session = Browser()
 other_session.post('/?p=login', 'login', email=json.loads(admin.request('/?p=api&view=account'))['user']['email'], password=password)
-assert 'Agile Innotech Fixture' in other_session.request('/?p=catalog')
+assert '<strong>Agile Innotech Fixture</strong>' in other_session.request('/?p=catalog')
 admin.post('/?p=catalog', 'business_company_switch', page='catalog', selected_company=0)
-assert 'Agile Innotech Fixture' not in other_session.request('/?p=catalog')
+assert '<strong>Agile Innotech Fixture</strong>' not in other_session.request('/?p=catalog')
 admin.post("/?p=quotes&company=" + company, "business_create", expected=422, company_id=company,
            kind="quote", party=second_customer, product=product_id, title="Wrong company", currency="INR")
 new_quote = admin.post("/?p=quotes&company=" + company, "business_create", company_id=company,
