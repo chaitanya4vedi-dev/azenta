@@ -81,8 +81,8 @@ function businessXml(string $data): SimpleXMLElement {
 }
 
 function tallyExportXml(string $data): SimpleXMLElement {
-    // Tally emits U+0004 markers in XML exports, including values marked Not Applicable.
-    $markers=['&#4;','&#x4;','&#04;','&#x04;'];
+    // Tally can emit U+0004/U+0005 markers in master and Day Book XML exports.
+    $markers=['&#4;','&#x4;','&#04;','&#x04;','&#5;','&#x5;','&#05;','&#x05;'];
     $bom=substr($data,0,2);
     if ($bom==="\xFF\xFE" || $bom==="\xFE\xFF") {
         $markers=array_map(static function(string $marker) use($bom): string {
@@ -90,6 +90,7 @@ function tallyExportXml(string $data): SimpleXMLElement {
         },$markers);
     } else {
         $markers[]="\x04";
+        $markers[]="\x05";
         if (preg_match('//u',$data)!==1 && !preg_match('/^\s*<\?xml[^>]*\bencoding\s*=/i',$data)
             && !str_contains($data,"\0") && function_exists('iconv')) {
             // Older exports can mix individual Windows-1252 bytes into an undeclared UTF-8 response.

@@ -403,13 +403,26 @@ function businessCatalogPage(array $u,int $id=0): void {
     if ($record) {
         panel($record['name']);
         echo '<p>'.h(CATALOG_TYPES[$record['kind']].' · '.BUSINESS_SOURCES[$record['source']]).'</p>';
+        $attributes=json_decode($record['attributes'],true,512,JSON_THROW_ON_ERROR);
+        $fields=$record['kind']==='product'
+            ? ['sku'=>'SKU','group'=>'Product group','category'=>'Category','unit'=>'Unit','hsn'=>'HSN','closing_balance'=>'Stock balance']
+            : ['contact_person'=>'Contact person','gstin'=>'GSTIN','parent'=>'Ledger group'];
+        $facts=[];
+        foreach ($fields as $key=>$label) {
+            $value=$attributes[$key]??'';
+            if (is_scalar($value) && trim((string)$value)!=='') $facts[$label]=$value;
+        }
+        if ($facts) {
+            echo '<dl class="accounting-facts">';
+            foreach ($facts as $label=>$value) echo '<div><dt>'.h($label).'</dt><dd>'.h($value).'</dd></div>';
+            echo '</dl>';
+        }
         if (businessWritable($u)) {
             form('business_catalog',['record'=>$id,'company_id'=>$company,'kind'=>$record['kind'],'catalog_revision'=>catalogRevision($record)]);
             businessCatalogFields($record); endform('Save changes');
         } else {
             echo '<dl><dt>Phone</dt><dd>'.h($record['phone']).'</dd><dt>Email</dt><dd>'.h($record['email']).'</dd></dl><p>'.nl2br(h($record['details'])).'</p>';
         }
-        $attributes=json_decode($record['attributes'],true,512,JSON_THROW_ON_ERROR);
         if ($attributes) echo '<details><summary>Source details</summary><pre class="source-data">'.h(json_encode($attributes,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)).'</pre></details>';
         echo '</section>'; return;
     }
@@ -472,8 +485,8 @@ function companySettingsPage(array $u): void {
     }
     echo '<p><a href="/?p=tally_workstation">Download the Windows workstation connector</a></p>';
     echo '<ol><li>Extract the package on the computer that runs Tally. From the extracted folder, run <code>.\bin\Test-AzentaTally.ps1</code> in PowerShell to check port 9000.</li>';
-    echo '<li>With PHP 8.2+ and SimpleXML, DOM and OpenSSL available, run <code>php bin/tally-workstation.php --preview "C:\path\private-tally-config.php"</code> to check local record counts.</li>';
-    echo '<li>When the company and counts are correct, run the same command without <code>--preview</code> to send the records. Windows Task Scheduler can repeat that command.</li></ol>';
+    echo '<li>With PHP 8.2+ and SimpleXML, DOM and OpenSSL available, run <code>.\bin\Sync-AzentaTally.ps1 -ConfigPath "C:\path\private-tally-config.php"</code> to preview local record counts.</li>';
+    echo '<li>When the company and counts are correct, add <code>-Upload</code> to send the records. Windows Task Scheduler can repeat that command while Tally and the company are open.</li></ol>';
     echo '<p><a href="/?p=imports&amp;company='.$company.'">Import a file or view the last sync</a></p></section>';
 }
 
@@ -483,18 +496,29 @@ function businessImportsPage(array $u): void {
     $company=requestedCompany($u,$_GET['company']??0);
     businessNav($u,'imports',$company);
     businessRefreshMarker('imports',0,businessWorkspaceRevision((int)$u['org']));
-    panel('Import from Tally, Odoo or Zoho Books');
-    echo '<div class="import-guides"><details><summary>Export from TallyPrime</summary><ol><li>Open the correct Tally company.</li><li>Use <strong>Go To</strong> and open <strong>Bills Receivable</strong> or <strong>Bills Payable</strong>. Choose the bill-wise report with party, bill reference, due date and pending amount.</li><li>Use <strong>Alt+E → Current</strong> and export as Excel or XML. Import each report separately and select its direction below.</li><li>Export Ledger masters and Stock Items separately for contacts and product details. Import these first when possible.</li></ol><p><a href="/?p=companies&amp;company='.$company.'">Set up recurring Tally workstation sync</a></p></details><details><summary>Export from Odoo</summary><p>Open Accounting → Customers → Invoices or Vendors → Bills. Select the target company and export the identifier, partner, currency, invoice total, amount due and due date. Export Contacts and Products from their list views with the same source identifiers.</p></details><details><summary>Export from Zoho Books</summary><p>Open the right Zoho organisation. Use the export menu in Sales → Invoices, Purchases → Bills, Customers, Vendors or Items. Include the record ID, party, currency, total, balance and due date for invoices.</p></details></div>';
-    echo '<p>Upload an Excel (.xlsx), CSV, or Tally XML export to the selected company. Review the sample rows and column mapping before committing.</p><p><a href="/?p=import_template" download>Download the Excel-ready CSV template</a> · <a href="/?p=companies&amp;company='.$company.'">Connect TallyPrime for recurring imports</a></p>';
+    $profile=businessCompany((int)$u['org'],$company);
+    accountingCompanySummary((int)$u['org'],$company);
+    echo '<div class="accounting-paths"><section class="panel"><h2>Upload an export</h2>';
+    echo '<p>Import Excel (.xlsx), CSV, or Tally XML. Azenta previews the file before saving it to '.h($profile['name']).'.</p><a href="#accounting-upload">Choose an export file</a></section>';
+    echo '<section class="panel"><h2>Connect TallyPrime</h2><p>Set up the connector on the computer where Tally runs to transfer catalogs and bills over HTTPS.</p>';
+    echo '<a href="/?p=companies&amp;company='.$company.'">'.($profile['tally_key_hash']?'Manage Tally connection':'Set up Tally connection').'</a></section></div>';
+    echo '<section class="panel accounting-upload" id="accounting-upload"><h2>Upload accounting data</h2>';
+    echo '<details class="accounting-export-guide"><summary>How to export from TallyPrime</summary><ol><li>Open the company you want to sync.</li><li>Open Stock Items, Ledgers, Bills Receivable, or Bills Payable.</li><li>Use <strong>Alt+E → Current</strong> and choose Excel (.xlsx) or XML.</li><li>Upload ledgers and stock items first. Upload receivables and payables separately and choose the matching bill direction.</li></ol></details>';
+    echo '<details class="accounting-export-guide"><summary>Export from Odoo or Zoho Books</summary><p>Export contacts and products from their respective lists. Export customer invoices and vendor bills with the record ID, party, currency, invoice total, outstanding balance, and due date.</p></details>';
     if (businessWritable($u)) {
         form('business_import',['company_id'=>$company],true);
+        echo '<label class="accounting-file">Accounting export <small>Excel, CSV, TSV, or Tally XML · Up to 8 MB</small><input type="file" name="import" required accept=".csv,.tsv,.xlsx,.xml,text/plain,text/csv,text/xml"></label>';
         selectBox('Source system','source',BUSINESS_SOURCES);
-        selectBox('Data in this file','kind',['auto'=>'Detect from headers','combined'=>'Combined export (kind column)']+CATALOG_TYPES+['bill'=>'Invoices and outstanding bills']);
+        selectBox('Report in this file','kind',['auto'=>'Detect from the file','combined'=>'Combined export (kind column)']+CATALOG_TYPES+['bill'=>'Invoices and outstanding bills']);
         selectBox('Bill direction','bill_direction',['auto'=>'Auto or use mapped party type','customer'=>'Receivables from customers','vendor'=>'Payables to vendors']);
+        echo '<details class="accounting-export-guide"><summary>Currency and Excel worksheet</summary><div class="pair">';
         selectBox('Default currency','currency',choices(BUSINESS_CURRENCIES),'INR');
-        echo '<label>Accounting export (up to 8 MB)<input type="file" name="import" required accept=".csv,.tsv,.xlsx,.xml,text/plain,text/csv,text/xml"></label>';
-        input('Excel sheet number','sheet','number',true,'1');
-        endform('Preview column mapping');
+        input('Excel worksheet number','sheet','number',true,'1');
+        echo '</div></details>';
+        endform('Preview import');
+        echo '<p><a href="/?p=import_template" download>Download the Excel-ready CSV template</a></p>';
+    } else {
+        emptyBox('Imports are unavailable while the workspace is read-only.');
     }
     echo '</section>';
     if (businessWritable($u) && ($preview=accountingPreview()) && (int)($preview['company']??0)===$company) renderAccountingPreview($preview);
@@ -503,7 +527,6 @@ function businessImportsPage(array $u): void {
     $configPath=dirname(__DIR__).'/config.php';
     $config=is_readable($configPath)?require $configPath:[];
     $connections=accountingConnections($config,(int)$u['org'],$company);
-    $profile=businessCompany((int)$u['org'],$company);
     foreach (['tally'=>'Tally XML over HTTP','odoo'=>'Odoo API','zoho'=>'Zoho Books API'] as $source=>$label) {
         $last=one('SELECT created,row_count FROM business_imports WHERE org=? AND company=? AND source=? AND author IS NULL ORDER BY id DESC LIMIT 1',[$u['org'],$company,$source]);
         echo '<article><strong>'.h($label).'</strong><small>'.h((isset($connections[$source]) || ($source==='tally' && $profile['tally_key_hash']))?($last?'Last sync '.indiaTime($last['created']).' IST · '.$last['row_count'].' records':'Configured · first sync pending'):'Operator setup required').'</small></article>';
@@ -513,6 +536,36 @@ function businessImportsPage(array $u): void {
     if (!$history) emptyBox('No imports yet.');
     foreach ($history as $item) echo '<article><strong>'.h(BUSINESS_SOURCES[$item['source']]).' · '.(int)$item['row_count'].' records</strong><small>'.h(($item['name']??'Scheduled sync').' · '.indiaTime($item['created']).' IST').'</small></article>';
     echo '</section></div>';
+}
+
+function accountingCompanySummary(int $org,int $company): void {
+    $catalog=array_column(rows('SELECT kind,COUNT(*) AS records FROM business_catalog WHERE org=? AND company=? GROUP BY kind',[$org,$company]),'records','kind');
+    $bills=rows("SELECT j.currency,c.kind,SUM(j.balance) AS balance,COUNT(*) AS records
+        FROM business_jobs j LEFT JOIN business_catalog c ON c.id=j.party
+        WHERE j.org=? AND j.company=? AND j.kind='bill' AND j.balance>0 GROUP BY j.currency,c.kind ORDER BY j.currency,c.kind",[$org,$company]);
+    $last=one('SELECT source,created,row_count FROM business_imports WHERE org=? AND company=? ORDER BY id DESC LIMIT 1',[$org,$company]);
+    $count=array_sum(array_column($bills,'records'));
+    echo '<section class="accounting-overview" data-refresh-section="accounting-summary"><div class="accounting-overview-heading"><h2>Company records</h2><p>';
+    echo $last?h(BUSINESS_SOURCES[$last['source']].' · '.number_format((int)$last['row_count']).' rows processed · '.indiaTime($last['created']).' IST'):'Ready for the first import';
+    echo '</p></div><div class="accounting-stats">';
+    foreach (['product'=>'Products','customer'=>'Customers','vendor'=>'Vendors','bill'=>'Outstanding bills'] as $key=>$label) {
+        $query=$key==='bill'?['p'=>'bills','filter'=>'outstanding']:['p'=>'catalog','filter'=>$key];
+        echo '<a href="/?'.h(http_build_query($query+['company'=>$company])).'"><span>'.h($label).'</span><strong>'.number_format($key==='bill'?$count:(int)($catalog[$key]??0)).'</strong></a>';
+    }
+    echo '</div>';
+    if ($bills) {
+        $totals=[];
+        foreach ($bills as $bill) {
+            $label=match($bill['kind']) {'vendor'=>'Payable','customer'=>'Receivable',default=>'Unclassified'};
+            $totals[$label][$bill['currency']]=($totals[$label][$bill['currency']]??0)+(int)$bill['balance'];
+        }
+        echo '<dl class="accounting-facts accounting-balances">';
+        foreach ($totals as $label=>$currencies) foreach ($currencies as $currency=>$amount) {
+            echo '<div><dt>'.h($label).'</dt><dd>'.h($currency.' '.businessAmount($amount)).'</dd></div>';
+        }
+        echo '</dl>';
+    }
+    echo '</section>';
 }
 
 function downloadImportTemplate(array $u): never {
@@ -541,6 +594,12 @@ function renderAccountingPreview(array $preview): void {
     selectBox('Record type','kind',['combined'=>'Combined export']+CATALOG_TYPES+['bill'=>'Invoices and outstanding bills'],$kind);
     if ($preview['xml']) {
         echo '<p>'.count($records).' records recognized in the XML. Catalog and invoice IDs match existing records from this source.</p>';
+        $counts=array_count_values(array_column($records,'kind'));
+        if ($counts) {
+            echo '<dl class="accounting-facts">';
+            foreach ($counts as $type=>$count) echo '<div><dt>'.h(CATALOG_TYPES[$type]??'Invoice').'</dt><dd>'.number_format($count).'</dd></div>';
+            echo '</dl>';
+        }
     } else {
         $labels=[''=>'Keep as additional source detail','kind'=>'Record type','external_id'=>'External ID / SKU / invoice reference',
             'name'=>'Display name / invoice number','phone'=>'Phone','email'=>'Email','details'=>'Details',

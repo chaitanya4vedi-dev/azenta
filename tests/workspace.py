@@ -359,12 +359,15 @@ assert sum(item["kind"] == "Meeting starts soon" and "Upcoming reminder fixture"
            for item in meeting_inbox) == 1
 
 xml = b"""<ENVELOPE><LEDGER NAME="Tally XML customer"><GUID>l-400</GUID><PARENT>Sundry Debtors</PARENT>
-<LEDGERMOBILE>+919000000126</LEDGERMOBILE><ADDRESS.LIST><ADDRESS>&#4;Road\xa0No. 1</ADDRESS></ADDRESS.LIST></LEDGER>
+<LEDGERMOBILE>+919000000126</LEDGERMOBILE><ADDRESS.LIST><ADDRESS>&#4;Road\xa0No.\x05 1</ADDRESS></ADDRESS.LIST></LEDGER>
 <STOCKITEM NAME="Tally XML item"><GUID>p-400</GUID><PARTNO>SKU-407-Q</PARTNO></STOCKITEM><STOCKITEM NAME="" />
 <BILLFIXED><BILLNAME>XML invoice</BILLNAME><BILLPARTY>Tally XML customer</BILLPARTY><BILLDATE>20261205</BILLDATE><BILLDUE>20261230</BILLDUE></BILLFIXED><BILLCL>1250.00 Dr</BILLCL></ENVELOPE>"""
 preview = admin.accounting_upload("tally", "auto", "tally.xml", xml)
 assert "3 records recognized" in preview
 assert "3 source records processed" in admin.commit_accounting(preview, "combined")
+imports_page = admin.request("/?p=imports")
+assert 'data-refresh-section="accounting-summary"' in imports_page and 'id="accounting-upload"' in imports_page
+assert "Company records" in imports_page and "Connect TallyPrime" in imports_page
 assert "XML invoice" in admin.request("/?p=bills")
 assert "Tally XML item" in admin.request("/?p=catalog")
 sku_lookup = json.loads(admin.request("/?p=business_lookup&mode=picker&kinds=product&q=sku-407-q"))["items"]
