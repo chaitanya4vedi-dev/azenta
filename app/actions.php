@@ -24,7 +24,7 @@ function action(): never {
         } else {
             if (field('privacy_ack',1,true)!=='1' || field('privacy_version',20,true)!==PRIVACY_VERSION) fail('Read and acknowledge the current privacy notice to create an account.');
             $name=field('name',120);
-            $id=txn(function() use($op,$name,$email,$pass,$hash) {
+            [$id,$org]=txn(function() use($op,$name,$email,$pass,$hash) {
                 $manager=null; $role='Admin'; $staff=null;
                 if ($op==='join') {
                     $token=hash('sha256',field('token',100));
@@ -51,8 +51,13 @@ function action(): never {
                 if ($staff) completeStaffClaim($staff,$id,$email);
                 if ($op==='register') query('UPDATE organizations SET owner_id=? WHERE id=?',[$id,$org]);
                 recordPrivacyAcknowledgement($id);
-                return $id;
+                if ($op==='join') {
+                    $members=workspaceAlertRecipients($org);
+                    addAlerts(array_diff($members,[$id]),'team','New member joined','/?p=team',$name.' joined your workspace.');
+                }
+                return [$id,$org];
             });
+            if ($op==='join') register_shutdown_function('dispatchAfterResponse',$org);
         }
         signedIn($id); $_SESSION['secret']='Save your private account recovery code: '.$code; jump();
     }

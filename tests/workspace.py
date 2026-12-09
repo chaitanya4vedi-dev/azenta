@@ -108,6 +108,12 @@ invite = admin.post("/?p=team", "invite", email=email, role="Employee", manager=
 token = re.search(r'token=([a-f0-9]{48})', unescape(invite))[1]
 employee.post("/?p=join", "join", token=token, email=email, name="Member", password=password)
 member = native(employee)["user"]
+def category_alerts(browser, category):
+    return json.loads(browser.request("/?p=api&view=inbox&category=" + category))["items"]
+assert [entry["detail"] for entry in category_alerts(admin, "team")] == ["Member joined your workspace."]
+assert category_alerts(outside, "team") == []
+Browser().post("/?p=join", "join", expected=422, token=token, email=email, name="Member", password=password)
+assert len(category_alerts(admin, "team")) == 1
 assert json.loads(admin.request("/?p=api&view=team"))["user"]["roleLabel"] == "Workspace owner"
 assert not json.loads(admin.request("/?p=api&view=team"))["user"]["platform"]
 employee.post("/", "invite", expected=422, email="invalid" + suffix + "@example.org", role="Admin", manager=leader)
@@ -648,20 +654,36 @@ print("Passed: company isolation, shared assignees, company stationery, GST quot
 company_key_page = admin.post("/?p=companies&company=" + company, "business_tally_key", company_id=company)
 company_key = re.search(r"'connector_key' => '([a-f0-9]{64})'", unescape(company_key_page))[1]
 assert company_key not in admin.request("/?p=companies&company=" + company)
+legacy_stock = b'<ENVELOPE><STOCKITEM NAME="Workstation fixture stock"><PARTNO>SYNC-1</PARTNO></STOCKITEM></ENVELOPE>'
+admin.commit_accounting(admin.accounting_upload("tally", "product", "legacy.xml", legacy_stock, company=company), "product", company)
+stock_lookup = "/?p=business_lookup&mode=picker&kinds=product&q=SYNC-1&company=" + company
+legacy_product = json.loads(admin.request(stock_lookup))["items"][0]["id"]
+previous_batch = category_alerts(admin, "accounting")[0]["id"]
 tally_payload = json.dumps([{"kind":"bill","external_id":"INV-44","name":"Workstation fixture invoice",
                              "currency":"INR","amount":"80000","balance":"74000",
-                             "party_id":"C-1","due":"2026-12-31"}]).encode()
-def post_tally(company_number, expected):
+                             "party_id":"C-1","due":"2026-12-31"},
+                            {"kind":"product","external_id":"stable-stock-id","name":"Workstation fixture stock",
+                             "sku":"SYNC-1","closing_balance":"3 PCS"}]).encode()
+def post_tally(company_number, expected, stamp_offset=0):
     request = urllib.request.Request(BASE + "/?p=tally_sync", tally_payload, headers={
         "Content-Type":"application/json","X-Azenta-Workspace":org,"X-Azenta-Company":str(company_number),
-        "X-Azenta-Timestamp":str(int(time.time())),"X-Azenta-Connector-Key":company_key})
+        "X-Azenta-Timestamp":str(int(time.time()) + stamp_offset),"X-Azenta-Connector-Key":company_key})
     try:
         response = urllib.request.urlopen(request, timeout=8)
     except urllib.error.HTTPError as error:
         response = error
     assert response.status == expected, (response.status,response.read())
     return json.load(response)
-assert post_tally(company, 200) == {"records":1}
+assert post_tally(company, 200) == {"records":2}
+batch, earlier_batch, *_ = category_alerts(admin, "accounting")
+assert batch["kind"] == "Accounting data updated"
+assert "1 product, 1 invoice" in batch["detail"] and earlier_batch["id"] == previous_batch
+assert category_alerts(outside, "accounting") == []
+assert category_alerts(company_member, "accounting")[0]["kind"] == "Accounting data updated"
+assert "Invoice imported" not in [item["kind"] for item in category_alerts(admin, "collections")]
+assert [record["id"] for record in json.loads(admin.request(stock_lookup))["items"]] == [legacy_product]
+assert post_tally(company, 200, 20) == {"records":2}
+assert category_alerts(admin, "accounting")[0]["id"] == batch["id"]
 assert post_tally(0, 401)["error"]
 assert "74,000.00" in admin.request("/?p=bills&company=" + company)
 assert "Workstation fixture invoice" not in admin.request("/?p=bills")
@@ -736,6 +758,16 @@ if not manifest.exists() and not fixture.exists():
                            "app_version":98,"release_channel":0,"release_alert":alert_id}, expected=204)
         diagnostics = admin.request("/?p=notifications")
         assert "Blocked on device" in diagnostics and "Release alert posted" in diagnostics
+        newer_fixture = android_dir / "azenta-100.apk"
+        try:
+            manifest.write_text(json.dumps({"versionCode":100,"versionName":"1.100","delivery":"review"}))
+            newer_fixture.write_bytes(b"newer fixture")
+            subprocess.run(["php", "bin/workspace-jobs.php", "--release-only"], check=True)
+            update_alerts = category_alerts(admin, "updates")
+            assert next(row for row in update_alerts if row["destination"] == "/?p=app_update&id=99")["read_at"] is not None
+            assert next(row for row in update_alerts if row["destination"] == "/?p=app_update&id=100")["read_at"] is None
+        finally:
+            newer_fixture.unlink(missing_ok=True)
     finally:
         fixture.unlink(missing_ok=True)
         manifest.unlink(missing_ok=True)

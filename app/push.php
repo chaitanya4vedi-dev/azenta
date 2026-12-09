@@ -52,7 +52,7 @@ function dispatchPendingPush(int $org=0,int $user=0): void {
                 $data=['event'=>'sync','user'=>(string)$device['user_id'],'alert'=>(string)$device['id'],
                     'kind'=>$device['kind'],'category'=>$device['category'],'destination'=>$device['destination']];
                 $android=['priority'=>'HIGH','ttl'=>'86400s'];
-                if (in_array($device['category'],['chat','updates','licenses'],true)
+                if (in_array($device['category'],['chat','updates','licenses','team','accounting'],true)
                     || ($device['category']==='meetings' && $device['kind']==='Push delivery test')) $data['detail']=$device['detail'];
                 else $android['collapse_key']='azenta-inbox';
                 if ($device['category']==='updates') $android['ttl']='604800s';

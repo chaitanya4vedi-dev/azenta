@@ -145,8 +145,9 @@ function businessRecipients(int $org,int $job): array {
         AND (u.role<>'Employee' OR EXISTS(SELECT 1 FROM business_assignees a WHERE a.job=j.id AND a.member=u.id)) ORDER BY u.id",[$job,$org]),'id');
 }
 
-function businessEvent(array $job,?int $actor,string $event,string $notes='',?string $promise=null): void {
+function businessEvent(array $job,?int $actor,string $event,string $notes='',?string $promise=null,bool $notify=true): void {
     query('INSERT INTO business_events(job,author,event,details,happened,promised) VALUES(?,?,?,?,UTC_TIMESTAMP(),?)',[$job['id'],$actor,$event,$notes,$promise]);
+    if (!$notify) return; // Accounting batch imports publish one workspace alert after all rows are applied.
     advanceBusinessWorkspace((int)$job['org']);
     $bill=$job['kind']==='bill';
     addAlerts(businessRecipients((int)$job['org'],(int)$job['id']),$bill?'collections':'quotations',$event,'/?p='.($bill?'bill':'quote').'&id='.$job['id'],businessCompany((int)$job['org'],(int)($job['company']??0))['name'].' · '.$job['title']);

@@ -152,34 +152,51 @@ function tallyWorkstationCompanyIsLoaded(array $config): bool {
 }
 
 function tallyBusinessRows(array $config): Generator {
+    if (!tallyWorkstationCompanyIsLoaded($config)) throw new RuntimeException('The configured Tally company is not open.');
     $company=htmlspecialchars($config['company'],ENT_XML1|ENT_QUOTES,'UTF-8');
     $currency=businessCurrency($config['currency']??'INR');
     $variables='<STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>'.$company.'</SVCURRENTCOMPANY></STATICVARIABLES>';
-    $masters=[
-        'Ledgers'=>['Ledger','combined',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN']],
-        'Stock Items'=>['Stock Item','product',['Name','GUID','Parent','Category','PartNo','Description','BaseUnits','AdditionalUnits','GSTHSNCode','OpeningBalance','ClosingBalance']],
-    ];
-    foreach ($masters as $report=>[$type,$kind,$fields]) {
-        $id=$type==='Ledger'?'AzentaLedgerImport':'AzentaStockImport';
-        $methods=implode('',array_map(fn($field)=>'<NATIVEMETHOD>'.$field.'</NATIVEMETHOD>',$fields));
-        $request='<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>'.$id.'</ID></HEADER><BODY><DESC>'.$variables.
-            '<TDL><TDLMESSAGE><COLLECTION NAME="'.$id.'"><TYPE>'.$type.'</TYPE>'.$methods.'</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>';
-        yield from tallyExportRows(tallyResponse($config,$report,$request),$kind,$currency);
-    }
-    if (isset($config['voucher_from']) || isset($config['voucher_to'])) {
-        $from=tallyVoucherDate($config['voucher_from']??null);
-        $to=tallyVoucherDate($config['voucher_to']??null);
-        if ($to<$from || $from->diff($to)->days>366) throw new RuntimeException('Choose an invoice history period of up to 366 days.');
+    $groups=tallyHierarchy(tallyCollection($config,'Groups','Group',['Name','Parent'],$variables),'GROUP');
+    $ledgers=tallyCollection($config,'Ledgers','Ledger',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN'],$variables);
+    yield from tallyExportRows($ledgers,'combined',$currency,groups:$groups);
+    $stock=tallyCollection($config,'Stock Items','Stock Item',['Name','GUID','Parent','Category','PartNo','Description','BaseUnits','AdditionalUnits','GSTHSNCode','OpeningBalance','ClosingBalance'],$variables);
+    yield from tallyExportRows($stock,'product',$currency);
+    $window=tallyVoucherWindow($config);
+    if ($window) {
+        [$from,$to]=$window;
+        $voucherTypes=tallyHierarchy(tallyCollection($config,'Voucher Types','Voucher Type',['Name','Parent'],$variables),'VOUCHERTYPE');
         $dates='<SVFROMDATE TYPE="Date">'.$from->format('d-M-Y').'</SVFROMDATE><SVTODATE TYPE="Date">'.$to->format('d-M-Y').'</SVTODATE>';
         $parameters=str_replace('</STATICVARIABLES>',$dates.'</STATICVARIABLES>',$variables);
         $request='<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Data</TYPE><ID>DayBook</ID></HEADER>'
             .'<BODY><DESC>'.$parameters.'</DESC></BODY></ENVELOPE>';
-        yield from tallyVoucherRows(tallyResponse($config,'Day Book',$request),$currency);
+        yield from tallyVoucherRows(tallyResponse($config,'Day Book',$request),$currency,$voucherTypes);
     }
     foreach (['Bills Receivable'=>'customer','Bills Payable'=>'vendor'] as $report=>$type) {
         $request='<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>'.$report.'</REPORTNAME>'.$variables.'</REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>';
         yield from tallyExportRows(tallyResponse($config,$report,$request),'bill',$currency,$type);
     }
+}
+
+function tallyCollection(array $config,string $report,string $type,array $fields,string $variables): SimpleXMLElement {
+    $id='Azenta'.str_replace(' ','',$type).'Import';
+    $methods=implode('',array_map(fn($field)=>'<NATIVEMETHOD>'.$field.'</NATIVEMETHOD>',$fields));
+    $request='<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>'.$id.'</ID></HEADER><BODY><DESC>'.$variables
+        .'<TDL><TDLMESSAGE><COLLECTION NAME="'.$id.'"><TYPE>'.$type.'</TYPE>'.$methods.'</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>';
+    return tallyResponse($config,$report,$request);
+}
+
+function tallyVoucherWindow(array $config): ?array {
+    if (isset($config['voucher_from']) || isset($config['voucher_to'])) {
+        $from=tallyVoucherDate($config['voucher_from']??null);
+        $to=tallyVoucherDate($config['voucher_to']??null);
+        if ($to<$from || $from->diff($to)->days>366) throw new RuntimeException('Choose an invoice history period of up to 366 days.');
+        return [$from,$to];
+    }
+    if (!isset($config['voucher_days'])) return null;
+    $days=filter_var($config['voucher_days'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>366]]);
+    if ($days===false) throw new RuntimeException('Use a rolling invoice history of 1 to 366 days.');
+    $to=new DateTimeImmutable('today',new DateTimeZone('Asia/Kolkata'));
+    return [$to->modify('-'.($days-1).' days'),$to];
 }
 
 function tallyVoucherDate(mixed $value): DateTimeImmutable {
@@ -200,7 +217,7 @@ function tallyResponse(array $config,string $report,string $request): SimpleXMLE
         $body=tallyUnicodeEncoding($body)?$encoded:"\xFF\xFE".$encoded;
     } elseif ($encoding!=='utf-8') throw new RuntimeException('Use utf-16 or utf-8 for the Tally connection.');
     $result=tallyExportXml(connectorRequest($config['url'],['Content-Type: text/xml; charset='.$encoding],$body,true));
-    if ($result->xpath('//LINEERROR | //RESPONSE[not(*) and normalize-space(text())="0"] | //HEADER/STATUS[normalize-space(text())="0"]')) {
+    if (strtoupper($result->getName())!=='ENVELOPE' || $result->xpath('//LINEERROR | //RESPONSE[not(*) and normalize-space(text())="0"] | //HEADER/STATUS[normalize-space(text())="0"]')) {
         throw new RuntimeException('Tally rejected an export request.');
     }
     return $result;
