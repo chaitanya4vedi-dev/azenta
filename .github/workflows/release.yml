@@ -94,7 +94,8 @@ jobs:
           "$apksigner" verify --verbose --print-certs "$apk" > play/apk-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > play/apk-permissions.txt
           digest=$(sha256sum "dist/azenta-$AZENTA_VERSION_CODE.apk" | cut -d' ' -f1)
-          jq -n --argjson code "$AZENTA_VERSION_CODE" --arg hash "$digest" '{versionCode:$code,versionName:("1."+($code|tostring)),sha256:$hash}' > dist/release.json
+          jq -n --argjson code "$AZENTA_VERSION_CODE" --arg hash "$digest" --argjson bytes "$(stat -c %s "$apk")" \
+            '{versionCode:$code,versionName:("1."+($code|tostring)),sha256:$hash,bytes:$bytes}' > dist/release.json
           cp dist/release.json play/
       - name: Exercise native Android startup
         uses: reactivecircus/android-emulator-runner@v2

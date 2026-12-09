@@ -2177,12 +2177,16 @@ public final class WorkspaceActivity extends Activity {
         }
         String hash = release.optString("sha256");
         String versionName = release.optString("versionName");
-        boolean partial = AppUpdate.hasPartial(this, version, hash);
+        long total = release.optLong("bytes", -1);
+        long saved = AppUpdate.partialBytes(this, version, hash);
+        String message = "Version " + versionName + " is available.";
+        if (saved > 0) message += "\n\n" + updateSize(saved, total) + " saved. Resume from there.";
+        else if (total > 0) message += "\n\nDownload size " + updateSize(total, -1) + ".";
         updateDialog = new AlertDialog.Builder(this)
                 .setTitle("Update Azenta")
-                .setMessage("Version " + versionName + (partial ? " is ready to resume downloading." : " is available."))
+                .setMessage(message)
                 .setNegativeButton("Later", null)
-                .setPositiveButton(partial ? "Resume download" : "Download", (dialog, button) -> fetchUpdate(version, hash, versionName))
+                .setPositiveButton(saved > 0 ? "Resume download" : "Download", (dialog, button) -> fetchUpdate(version, hash, versionName, total))
                 .show();
     }
 
@@ -2194,16 +2198,22 @@ public final class WorkspaceActivity extends Activity {
         }
     }
 
-    private void fetchUpdate(int version, String hash, String versionName) {
+    private String updateSize(long current, long total) {
+        String size = android.text.format.Formatter.formatFileSize(this, current);
+        return total > 0 ? size + " of " + android.text.format.Formatter.formatFileSize(this, total) : size;
+    }
+
+    private void fetchUpdate(int version, String hash, String versionName, long total) {
         updateDownloading = true;
+        long saved = AppUpdate.partialBytes(this, version, hash);
         LinearLayout panel = col();
         panel.setPadding(dp(22), dp(20), dp(22), dp(18));
         panel.setBackgroundColor(CANVAS);
         panel.addView(txt("Azenta " + versionName, 15, GREEN, true));
-        TextView stage = txt(AppUpdate.hasPartial(this, version, hash) ? "Resuming download" : "Connecting", 23, INK, true);
+        TextView stage = txt("", 23, INK, true);
         ViewCompat.setAccessibilityHeading(stage, true);
         panel.addView(stage);
-        TextView percent = txt("—", 31, GREEN, true);
+        TextView percent = txt("", 31, GREEN, true);
         percent.setPadding(0, dp(8), 0, dp(5));
         panel.addView(percent);
         ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -2213,23 +2223,51 @@ public final class WorkspaceActivity extends Activity {
         progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(LINE));
         progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GREEN));
         panel.addView(progress, lp(-1, 12));
-        TextView detail = txt("Azenta saves progress so you can resume if the connection drops.", 13, MUTED, false);
+        TextView amount = txt("", 14, INK, true);
+        amount.setPadding(0, dp(9), 0, 0);
+        panel.addView(amount);
+        TextView detail = txt("", 13, MUTED, false);
         detail.setPadding(0, dp(9), 0, 0);
         panel.addView(detail);
+        Consumer<AppUpdate.Progress> render = transfer -> {
+            boolean resumed = transfer.resumedFrom() > 0;
+            switch (transfer.stage()) {
+                case CONNECTING -> {
+                    stage.setText(resumed ? "Resuming download" : "Connecting");
+                    detail.setText(resumed ? "Continuing from saved progress." : "Connecting to the Azenta server.");
+                }
+                case TRANSFERRING -> {
+                    stage.setText(resumed ? "Resuming download" : "Downloading update");
+                    detail.setText(resumed ? "Resumed from " + updateSize(transfer.resumedFrom(), -1) + "."
+                            : "Progress is saved as the file downloads.");
+                }
+                case RECONNECTING -> {
+                    stage.setText("Reconnecting");
+                    detail.setText(resumed ? "Saved " + updateSize(transfer.bytes(), -1) + ". Retrying automatically."
+                            : "Trying the download again.");
+                }
+                case VERIFYING -> {
+                    stage.setText("Verifying update");
+                    detail.setText("Checking the download and its signing certificate.");
+                }
+            }
+            int value = transfer.percent();
+            progress.setIndeterminate(value < 0);
+            percent.setVisibility(value < 0 ? View.GONE : View.VISIBLE);
+            if (value >= 0) {
+                progress.setProgress(value);
+                percent.setText(String.format(Locale.getDefault(), "%d%%", value));
+            }
+            amount.setText(updateSize(transfer.bytes(), transfer.total()) + " downloaded");
+        };
+        render.accept(new AppUpdate.Progress(AppUpdate.Stage.CONNECTING, saved, total, saved));
         AlertDialog dialog = new AlertDialog.Builder(this).setView(panel)
                 .setCancelable(false).create();
         dialog.show();
         io.execute(() -> {
             try {
-                Intent installer = AppUpdate.download(getApplicationContext(), version, hash, value -> runOnUiThread(() -> {
-                    if (isDestroyed()) return;
-                    progress.setIndeterminate(value < 0);
-                    if (value >= 0) {
-                        progress.setProgress(value);
-                        percent.setText(String.format(Locale.getDefault(), "%d%%", value));
-                        stage.setText(value == 100 ? "Verifying update" : "Downloading update");
-                        if (value == 100) detail.setText("Checking the download and its signing certificate.");
-                    }
+                Intent installer = AppUpdate.download(getApplicationContext(), version, hash, total, transfer -> runOnUiThread(() -> {
+                    if (!isDestroyed()) render.accept(transfer);
                 }));
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
@@ -2242,13 +2280,13 @@ public final class WorkspaceActivity extends Activity {
                     if (isDestroyed()) return;
                     updateDownloading = false;
                     dialog.dismiss();
-                    boolean resumable = AppUpdate.hasPartial(this, version, hash);
+                    long remaining = AppUpdate.partialBytes(this, version, hash);
                     updateDialog = new AlertDialog.Builder(this)
                             .setTitle("Update paused")
-                            .setMessage(resumable ? "Your download progress is saved. Retry when you have a stable connection."
+                            .setMessage(remaining > 0 ? updateSize(remaining, total) + " saved. Resume from there when the connection is stable."
                                     : "Azenta could not download or verify this update. Retry to start a fresh download.")
                             .setNegativeButton("Later", null)
-                            .setPositiveButton("Retry", (choice, button) -> fetchUpdate(version, hash, versionName))
+                            .setPositiveButton(remaining > 0 ? "Resume download" : "Retry", (choice, button) -> fetchUpdate(version, hash, versionName, total))
                             .show();
                 });
             }

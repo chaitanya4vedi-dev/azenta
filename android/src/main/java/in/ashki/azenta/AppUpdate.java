@@ -15,13 +15,20 @@ import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
-import java.util.function.IntConsumer;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONObject;
 
 final class AppUpdate {
     private static final long MAX_APK_BYTES = 256L * 1024 * 1024;
+    enum Stage { CONNECTING, TRANSFERRING, RECONNECTING, VERIFYING }
+    record Progress(Stage stage, long bytes, long total, long resumedFrom) {
+        int percent() {
+            if (stage == Stage.VERIFYING) return 100;
+            return total > 0 ? (int) Math.min(99, 100L * bytes / total) : -1;
+        }
+    }
 
     private AppUpdate() {}
 
@@ -41,8 +48,10 @@ final class AppUpdate {
         catch (PackageManager.NameNotFoundException ignored) { return Integer.MAX_VALUE; }
     }
 
-    static boolean hasPartial(Context context, int version, String hash) {
-        return hash.matches("[a-fA-F0-9]{64}") && updateFile(context, version, hash, ".part").length() > 0;
+    static long partialBytes(Context context, int version, String hash) {
+        if (!hash.matches("[a-fA-F0-9]{64}")) return 0;
+        long size = updateFile(context, version, hash, ".part").length();
+        return size <= MAX_APK_BYTES ? size : 0;
     }
 
     private static File updateFile(Context context, int version, String hash, String suffix) {
@@ -51,7 +60,8 @@ final class AppUpdate {
     }
 
     @SuppressWarnings("deprecation")
-    static synchronized Intent download(Context context, int version, String expectedHash, IntConsumer progress) throws Exception {
+    static synchronized Intent download(Context context, int version, String expectedHash, long releaseBytes,
+                                        Consumer<Progress> progress) throws Exception {
         PackageManager manager = context.getPackageManager();
         String packageName = context.getPackageName();
         PackageInfo installed = manager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES);
@@ -72,17 +82,19 @@ final class AppUpdate {
         if (!apk.isFile()) {
             for (int attempt = 0; ; attempt++) {
                 try {
-                    fetch(version, partial, progress);
+                    fetch(version, partial, releaseBytes, progress);
                     break;
                 } catch (IOException interruption) {
                     if (attempt == 2 || Thread.currentThread().isInterrupted()) throw interruption;
+                    long saved = partialBytes(context, version, expectedHash);
+                    progress.accept(new Progress(Stage.RECONNECTING, saved, releaseBytes, saved));
                     Thread.sleep(600L * (attempt + 1));
                 }
             }
         }
         File downloaded = apk.isFile() ? apk : partial;
         try {
-            progress.accept(100);
+            progress.accept(new Progress(Stage.VERIFYING, downloaded.length(), downloaded.length(), 0));
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             if (downloaded.length() == 0 || downloaded.length() > MAX_APK_BYTES) throw new IOException("Invalid APK size");
             try (InputStream input = new FileInputStream(downloaded)) {
@@ -109,7 +121,7 @@ final class AppUpdate {
         }
     }
 
-    private static void fetch(int version, File partial, IntConsumer progress) throws IOException {
+    private static void fetch(int version, File partial, long releaseBytes, Consumer<Progress> progress) throws IOException {
         long offset = partial.length();
         if (offset > MAX_APK_BYTES && !partial.delete()) throw new IOException("Could not reset update");
         offset = partial.length();
@@ -141,9 +153,12 @@ final class AppUpdate {
                 throw new IOException("Update unavailable");
             }
             if (total == 0 || total > MAX_APK_BYTES) throw new IOException("Invalid update size");
+            if (total > 0 && releaseBytes > 0 && total != releaseBytes) throw new IOException("Unexpected update size");
+            if (total < 0 && releaseBytes > 0) total = releaseBytes;
             long size = offset;
-            int reported = total > 0 ? (int) (100L * size / total) : -1;
-            progress.accept(reported);
+            int reported = -1;
+            long lastReported = size;
+            progress.accept(new Progress(Stage.TRANSFERRING, size, total, offset));
             try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(partial, offset > 0)) {
                 byte[] buffer = new byte[65536];
                 for (int count; (count = input.read(buffer)) != -1; ) {
@@ -151,12 +166,11 @@ final class AppUpdate {
                     if (size > MAX_APK_BYTES || (total > 0 && size > total)) throw new IOException("Invalid update length");
                     if (Thread.currentThread().isInterrupted()) throw new IOException("Update download stopped");
                     output.write(buffer, 0, count);
-                    if (total > 0) {
-                        int percent = (int) Math.min(99, 100L * size / total);
-                        if (percent != reported) {
-                            progress.accept(percent);
-                            reported = percent;
-                        }
+                    int percent = total > 0 ? (int) Math.min(99, 100L * size / total) : -1;
+                    if ((total > 0 && percent != reported) || (total < 0 && size - lastReported >= 524288)) {
+                        progress.accept(new Progress(Stage.TRANSFERRING, size, total, offset));
+                        reported = percent;
+                        lastReported = size;
                     }
                 }
             }
