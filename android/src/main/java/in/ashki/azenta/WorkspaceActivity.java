@@ -1340,7 +1340,7 @@ public final class WorkspaceActivity extends Activity {
             return "meetings";
         }
         return switch (page == null ? "" : page) {
-            case "team" -> page;
+            case "team", "account" -> page;
             default -> "home";
         };
     }
