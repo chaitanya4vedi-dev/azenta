@@ -53,6 +53,9 @@ try {
     }
     if (!$records) throw new RuntimeException('No supported records found. Check the company and Tally reports.');
     $body=json_encode($records,JSON_THROW_ON_ERROR);
+    if (strlen($body)>TALLY_PAYLOAD_LIMIT) {
+        throw new RuntimeException('The Tally batch exceeds the upload size limit.');
+    }
     $time=time();
     $headers=['Content-Type: application/json','Accept: application/json','X-Azenta-Workspace: '.$org,'X-Azenta-Timestamp: '.$time];
     if (isset($config['connector_key'])) {
@@ -61,8 +64,18 @@ try {
     } else {
         $headers[]='X-Azenta-Signature: '.tallyDeliverySignature($org,$time,$body,$key);
     }
-    $response=json_decode(connectorRequest(rtrim($config['azenta_url'],'/').'/?p=tally_sync',$headers,$body),true,512,JSON_THROW_ON_ERROR);
-    if (!isset($response['records'])) throw new RuntimeException('Unexpected Azenta response.');
+    $endpoint=rtrim($config['azenta_url'],'/').'/?p=tally_sync';
+    // Keep the authenticated batch identical across retries so the server can reuse its receipt.
+    for ($attempt=1; ; $attempt++) {
+        try {
+            $response=json_decode(connectorRequest($endpoint,$headers,$body),true,512,JSON_THROW_ON_ERROR);
+            break;
+        } catch (ConnectorHttpError $error) {
+            if ($attempt===3 || !in_array($error->status,[0,408,429,500,502,503,504],true)) throw $error;
+            sleep(2*$attempt);
+        }
+    }
+    if (($response['records']??null)!==count($records)) throw new RuntimeException('Azenta did not acknowledge the complete batch.');
     echo 'Azenta accepted '.(int)$response['records']." Tally records\n";
 } catch (Throwable $error) {
     fwrite(STDERR,'Tally '.($preview?'preview':'synchronization').' failed ('.get_class($error)."). Check that the exact configured company is open, the local HTTP listener is enabled and the export reports are available.\n");

@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$ConfigPath,
     [string]$PhpPath = 'php',
-    [ValidateRange(5,1440)][int]$IntervalMinutes = 15
+    [ValidateRange(5,1440)][int]$IntervalMinutes = 5
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,6 +26,6 @@ $action = New-ScheduledTaskAction -Execute "$PSHOME\powershell.exe" -WorkingDire
 $interval = New-TimeSpan -Minutes $IntervalMinutes
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval $interval
 $principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
 Register-ScheduledTask -TaskName $name -Description 'Sync one Tally company into Azenta while Tally is open.' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 Write-Output "$name will sync every $IntervalMinutes minutes while $identity is signed in and Tally is open."

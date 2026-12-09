@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+const TALLY_PAYLOAD_LIMIT=8*1024*1024;
+
 function tallyDeliverySignature(int $org,int $time,string $body,string $key): string {
     return hash_hmac('sha256',$org."\n".$time."\n".hash('sha256',$body),$key);
 }
@@ -17,7 +19,7 @@ function tallyIngress(): never {
     if ($_SERVER['REQUEST_METHOD']!=='POST' || !$org || $company===false || !$time || abs(time()-$time)>300) {
         http_response_code(401); echo '{"error":"Invalid connector authentication."}'; exit;
     }
-    $limit=8*1024*1024;
+    $limit=TALLY_PAYLOAD_LIMIT;
     if ((int)($_SERVER['CONTENT_LENGTH']??0)>$limit) { http_response_code(413); echo '{"error":"Accounting payload too large."}'; exit; }
     $body=file_get_contents('php://input',false,null,0,$limit+1);
     $authorized=false;

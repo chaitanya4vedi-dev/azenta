@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+final class ConnectorHttpError extends RuntimeException {
+    public function __construct(public readonly int $status) {
+        parent::__construct('Connector response failed with HTTP '.$status.'.');
+    }
+}
+
 // Only the operator's private PHP configuration can supply connection addresses or credentials.
 function connectorRequest(string $url,array $headers=[],?string $body=null,bool $localTally=false): string {
     $parts=parse_url($url);
@@ -15,7 +21,8 @@ function connectorRequest(string $url,array $headers=[],?string $body=null,bool 
     $limit=($localTally?24:12)*1024*1024;
     $data=@file_get_contents($url,false,stream_context_create(['http'=>$options]),0,$limit+1);
     $status=(int)substr($http_response_header[0]??'',9,3);
-    if ($status<200 || $status>=300 || $data===false || strlen($data)>$limit) throw new RuntimeException('Connector response failed with HTTP '.$status.'.');
+    if ($status<200 || $status>=300 || $data===false) throw new ConnectorHttpError($status);
+    if (strlen($data)>$limit) throw new RuntimeException('Connector response exceeded the size limit.');
     return $data;
 }
 
