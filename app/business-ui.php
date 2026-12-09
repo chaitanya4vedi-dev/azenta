@@ -320,7 +320,7 @@ function businessContactTimeline(int $job): void {
         echo '<div><strong>'.(int)($counts[$channel]??0).'</strong><span>'.h($label).' taps</span></div>';
     }
     echo '</div><p class="contact-help">Each tap is logged when someone selects Call or WhatsApp. Record the outcome after contacting the company.</p>';
-    $events=rows('SELECT a.channel,a.outcome,a.notes,a.happened,u.name,c.name AS contact_name
+    $events=rows('SELECT a.channel,a.outcome,a.notes,a.happened,u.name,COALESCE(a.contact_name,c.name) AS contact_name
         FROM business_contact_activity a JOIN users u ON u.id=a.author LEFT JOIN business_catalog c ON c.id=a.contact
         WHERE a.job=? ORDER BY a.id DESC LIMIT 31',[$job]);
     if ($events) {

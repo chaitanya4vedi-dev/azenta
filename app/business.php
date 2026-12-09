@@ -181,6 +181,7 @@ function businessContactAction(array $u,bool $automatic): never {
     txn(function() use($u,$id,$kind,$vendor,$quotation,$channel,$request,$outcome,$notes,$automatic) {
         $job=businessJob($u,$id,$kind,true);
         $party=$job['party'];
+        $contactName=null;
         if ($vendor) {
             allow($kind==='quote');
             $party=businessCatalogItem((int)$u['org'],$vendor,['vendor'],(int)$job['company'])['id'];
@@ -188,15 +189,18 @@ function businessContactAction(array $u,bool $automatic): never {
         if ($quotation) {
             allow($automatic && $kind==='quote' && !$vendor && $channel==='whatsapp');
             $document=businessQuoteRecord($u,$quotation);
-            allow((int)$document['job']===$id && whatsappNumber(contactPhone($document['customer_phone']??''))!=='');
+            $snapshot=json_decode($document['snapshot'],true,512,JSON_THROW_ON_ERROR);
+            allow((int)$document['job']===$id && whatsappNumber(contactPhone($snapshot['customer_phone']??''))!=='');
+            $contactName=$snapshot['customer'];
+            $party=null;
         } elseif ($automatic) {
             allow((bool)$party);
             $contact=businessCatalogItem((int)$u['org'],(int)$party,['customer','vendor','contact'],(int)$job['company']);
             allow(isset(businessContactRoutes($contact)[BUSINESS_CONTACT_CHANNELS[$channel]]));
         }
-        $added=query('INSERT INTO business_contact_activity(job,contact,author,channel,outcome,notes,request_id,happened)
-            VALUES(?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE id=id',
-            [$id,$party,$u['id'],$channel,$outcome,$notes,$request])->rowCount();
+        $added=query('INSERT INTO business_contact_activity(job,contact,author,channel,outcome,contact_name,notes,request_id,happened)
+            VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE id=id',
+            [$id,$party,$u['id'],$channel,$outcome,$contactName,$notes,$request])->rowCount();
         if ($added) advanceBusinessWorkspace((int)$u['org']);
     });
     if ($automatic) { http_response_code(204); exit; }
