@@ -126,8 +126,11 @@ function catalogRevision(array $record): string {
 
 function catalogExtraFields(string $kind): array {
     return $kind==='product'
-        ? ['sku'=>'SKU','category'=>'Category','group'=>'Product group','unit'=>'Unit','hsn'=>'HSN','closing_balance'=>'Stock balance']
-        : ['contact_person'=>'Contact person','gstin'=>'GSTIN','parent'=>'Ledger group'];
+        ? ['sku'=>'SKU','alias'=>'Alternate name','category'=>'Category','group'=>'Product group','unit'=>'Unit',
+            'additional_units'=>'Additional units','hsn'=>'HSN','closing_balance'=>'Stock balance','opening_balance'=>'Opening stock']
+        : ['contact_person'=>'Contact person','mailing_name'=>'Mailing name','gstin'=>'GSTIN','parent'=>'Ledger group',
+            'city'=>'City','state'=>'State','postal_code'=>'Postal code','country'=>'Country','website'=>'Website',
+            'gst_registration_type'=>'GST registration type'];
 }
 
 function catalogInput(string $kind): array {

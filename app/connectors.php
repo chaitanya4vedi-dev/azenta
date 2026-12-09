@@ -157,9 +157,9 @@ function tallyBusinessRows(array $config): Generator {
     $currency=businessCurrency($config['currency']??'INR');
     $variables='<STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>'.$company.'</SVCURRENTCOMPANY></STATICVARIABLES>';
     $groups=tallyHierarchy(tallyCollection($config,'Groups','Group',['Name','Parent'],$variables),'GROUP');
-    $ledgers=tallyCollection($config,'Ledgers','Ledger',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN'],$variables);
+    $ledgers=tallyCollection($config,'Ledgers','Ledger',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN',...array_values(TALLY_PARTY_DETAILS)],$variables);
     yield from tallyExportRows($ledgers,'combined',$currency,groups:$groups);
-    $stock=tallyCollection($config,'Stock Items','Stock Item',['Name','GUID','Parent','Category','PartNo','Description','BaseUnits','AdditionalUnits','GSTHSNCode','OpeningBalance','ClosingBalance'],$variables);
+    $stock=tallyCollection($config,'Stock Items','Stock Item',['Name','GUID','Parent','Category','PartNo','Description','BaseUnits','AdditionalUnits','GSTHSNCode','OpeningBalance','ClosingBalance',...array_values(TALLY_STOCK_DETAILS)],$variables);
     yield from tallyExportRows($stock,'product',$currency);
     $window=tallyVoucherWindow($config);
     if ($window) {

@@ -15,8 +15,10 @@ exports = {
     "AzentaConnectedCompanies": '<COMPANY NAME="Tekvista Test &amp; Co."/><COMPANY NAME="Agile Test"/>',
     "AzentaGroupImport": '<GROUP NAME="Dealer Accounts"><PARENT>Regional Debtors</PARENT></GROUP>'
     '<GROUP NAME="Regional Debtors"><PARENT>Sundry Debtors</PARENT></GROUP>',
-    "AzentaLedgerImport": '<LEDGER NAME="Test Dealer"><GUID>party-1</GUID><PARENT>Dealer Accounts</PARENT></LEDGER>',
-    "AzentaStockItemImport": '<STOCKITEM NAME="Test Stock"><GUID>stock-1</GUID><PARTNO>TEST-1</PARTNO></STOCKITEM>',
+    "AzentaLedgerImport": '<LEDGER NAME="Test Dealer"><GUID>party-1</GUID><PARENT>Dealer Accounts</PARENT>'
+    '<PINCODE>700001</PINCODE><LEDSTATENAME>West Bengal</LEDSTATENAME></LEDGER>',
+    "AzentaStockItemImport": '<STOCKITEM NAME="Test Stock"><GUID>stock-1</GUID><PARTNO>TEST-1</PARTNO>'
+    '<ALIAS>Stock alias</ALIAS><OPENINGVALUE>1000</OPENINGVALUE></STOCKITEM>',
     "AzentaVoucherTypeImport": '<VOUCHERTYPE NAME="GST Sales"><PARENT>Sales</PARENT></VOUCHERTYPE>',
     "DayBook": '<VOUCHER VCHTYPE="GST Sales"><GUID>voucher-1</GUID><DATE>20261208</DATE>'
     '<VOUCHERNUMBER>TEST-1</VOUCHERNUMBER><PARTYLEDGERNAME>Test Dealer</PARTYLEDGERNAME>'
@@ -35,6 +37,11 @@ class Tally(BaseHTTPRequestHandler):
             assert xml.findtext(".//SVCURRENTCOMPANY") == company
         if report == "DayBook":
             assert xml.findtext(".//SVFROMDATE") and xml.findtext(".//SVTODATE")
+        methods = [method.text for method in xml.findall(".//NATIVEMETHOD")]
+        if report == "AzentaLedgerImport":
+            assert "PinCode" in methods and "LedStateName" in methods
+        if report == "AzentaStockItemImport":
+            assert "Alias" in methods and "OpeningValue" in methods
         requests.append(report)
         self.send_response(200)
         self.send_header("Content-Type", "text/xml")
@@ -55,6 +62,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Tally) as server, TemporaryDirectory(
     good = preview(path, config)
     assert good.returncode == 0 and "3 records matched." in good.stdout, (good.stdout, good.stderr)
     assert all(kind + ": 1" in good.stdout for kind in ("customer", "product", "bill")), good.stdout
+    assert all(field + ": 1/1 populated" in good.stdout
+               for field in ("postal_code", "state", "alias", "opening_value")), good.stdout
+    assert "700001" not in good.stdout and "Stock alias" not in good.stdout
     assert requests == list(exports), requests
     requests.clear()
     wrong = preview(path, config | {"company": "Missing company"})

@@ -3,6 +3,19 @@ declare(strict_types=1);
 
 const IMPORT_LIMIT=10000;
 const IMPORT_COLUMNS=['kind','external_id','name','phone','email','details','party_id','party_kind','currency','amount','balance','due'];
+const TALLY_STOCK_DETAILS=['alias'=>'Alias','standard_selling_rate'=>'StandardPrice',
+    'standard_cost_rate'=>'StandardCost','opening_rate'=>'OpeningRate','opening_value'=>'OpeningValue'];
+const TALLY_PARTY_DETAILS=['mailing_name'=>'MailingName','city'=>'City','state'=>'LedStateName',
+    'postal_code'=>'PinCode','country'=>'CountryName','website'=>'Website','gst_registration_type'=>'GSTRegistrationType'];
+
+function tallyDetailFields(SimpleXMLElement $node,array $mapping): array {
+    $details=[];
+    foreach ($mapping as $key=>$method) {
+        $value=tallyTag($node,[strtoupper($method)]);
+        if ($value!=='') $details[$key]=$value;
+    }
+    return $details;
+}
 
 function importText(mixed $value,int $max,bool $required=false): string {
     if (!is_scalar($value) && $value!==null) fail('An import field contains an invalid value.');
@@ -207,7 +220,8 @@ function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?st
         $records[]=['kind'=>$type,'external_id'=>(string)$node->GUID?:$name,'name'=>$name,
             'phone'=>(string)$node->LEDGERMOBILE?:((string)$node->LEDGERPHONE?: (string)$node->PHONE),
             'email'=>(string)$node->EMAIL,'details'=>implode("\n",$addresses),'parent'=>$parent,'gstin'=>(string)$node->PARTYGSTIN,
-            'mobile'=>(string)$node->LEDGERMOBILE,'landline'=>(string)$node->LEDGERPHONE,'contact_person'=>(string)$node->LEDGERCONTACT];
+            'mobile'=>(string)$node->LEDGERMOBILE,'landline'=>(string)$node->LEDGERPHONE,'contact_person'=>(string)$node->LEDGERCONTACT]
+            +tallyDetailFields($node,TALLY_PARTY_DETAILS);
     }
     if (in_array($kind,['combined','product'],true)) {
         foreach ($xml->xpath('//STOCKITEM') as $node) {
@@ -219,7 +233,7 @@ function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?st
                 'unit'=>(string)$node->BASEUNITS,'additional_units'=>(string)$node->ADDITIONALUNITS,
                 'hsn'=>(string)$node->GSTHSNCODE,'opening_balance'=>(string)$node->OPENINGBALANCE,
                 'closing_balance'=>(string)$node->CLOSINGBALANCE];
-            if (array_filter($product,static fn(string $value): bool=>trim($value)!=='')) $records[]=['kind'=>'product']+$product;
+            if ($name!=='') $records[]=['kind'=>'product']+$product+tallyDetailFields($node,TALLY_STOCK_DETAILS);
         }
     }
     if (in_array($kind,['combined','bill'],true)) {
@@ -412,6 +426,11 @@ function importCatalogRecord(int $org,string $source,array $row,int $company): b
             query('UPDATE business_catalog SET external_id=? WHERE id=?',[$row['external_id'],$current['id']]);
             $rekeyed=true;
         }
+    }
+    if ($current && $source==='tally') {
+        $attributes=json_decode($current['attributes'],true,512,JSON_THROW_ON_ERROR);
+        $supplemental=$row['kind']==='product'?TALLY_STOCK_DETAILS:TALLY_PARTY_DETAILS;
+        $row+=array_intersect_key($attributes,$supplemental);
     }
     $effective=array_replace($row,json_decode($current['overrides']??'{}',true,512,JSON_THROW_ON_ERROR));
     if ($source==='tally') $effective['tally_name']=$row['name'];

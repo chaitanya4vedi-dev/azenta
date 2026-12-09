@@ -36,7 +36,19 @@ try {
         $counts=array_count_values(array_column($records,'kind'));
         ksort($counts);
         echo count($records)." records matched. No data was sent.\n";
-        foreach ($counts as $kind=>$count) echo $kind.': '.$count."\n";
+        $coverage=[];
+        foreach ($records as $record) {
+            foreach ($record as $field=>$value) {
+                if ($field==='kind' || $value===null || $value==='' || $value===[]) continue;
+                $coverage[$record['kind']][$field]=1+($coverage[$record['kind']][$field]??0);
+            }
+        }
+        foreach ($counts as $kind=>$count) {
+            echo $kind.': '.$count."\n";
+            $fields=$coverage[$kind]??[];
+            ksort($fields);
+            foreach ($fields as $field=>$populated) echo '  '.$field.': '.$populated.'/'.$count." populated\n";
+        }
         exit(0);
     }
     if (!$records) throw new RuntimeException('No supported records found. Check the company and Tally reports.');
