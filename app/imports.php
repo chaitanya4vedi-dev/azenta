@@ -80,25 +80,28 @@ function businessXml(string $data): SimpleXMLElement {
     return $xml;
 }
 
+function tallyUnicodeEncoding(string $data): ?string {
+    if (str_starts_with($data,"\xFF\xFE") || preg_match('/^(?:[ \r\n\t]\x00)*<\x00/',$data)) return 'UTF-16LE';
+    if (str_starts_with($data,"\xFE\xFF") || preg_match('/^(?:\x00[ \r\n\t])*\x00</',$data)) return 'UTF-16BE';
+    return null;
+}
+
 function tallyExportXml(string $data): SimpleXMLElement {
-    // Tally can emit U+0004/U+0005 markers in master and Day Book XML exports.
-    $markers=['&#4;','&#x4;','&#04;','&#x04;','&#5;','&#x5;','&#05;','&#x05;'];
-    $bom=substr($data,0,2);
-    if ($bom==="\xFF\xFE" || $bom==="\xFE\xFF") {
-        $markers=array_map(static function(string $marker) use($bom): string {
-            return implode('',array_map(static fn(string $byte): string=>$bom==="\xFF\xFE"?$byte."\0":"\0".$byte,str_split($marker)));
-        },$markers);
-    } else {
-        $markers[]="\x04";
-        $markers[]="\x05";
-        if (preg_match('//u',$data)!==1 && !preg_match('/^\s*<\?xml[^>]*\bencoding\s*=/i',$data)
+    $encoding=tallyUnicodeEncoding($data);
+    if ($encoding) {
+        if (!function_exists('iconv')) fail('PHP iconv is required to read Unicode Tally exports.');
+        $bom=substr($data,0,2);
+        $converted=@iconv($encoding,'UTF-8',($bom==="\xFF\xFE" || $bom==="\xFE\xFF")?substr($data,2):$data);
+        if ($converted===false) fail('Tally returned an invalid Unicode export.');
+        $data=preg_replace('/^(<\?xml[^>]*\bencoding\s*=\s*["\x27])UTF-16(?:LE|BE)?(["\x27])/i','${1}UTF-8$2',$converted)??$converted;
+    } elseif (preg_match('//u',$data)!==1 && !preg_match('/^\s*<\?xml[^>]*\bencoding\s*=/i',$data)
             && !str_contains($data,"\0") && function_exists('iconv')) {
             // Older exports can mix individual Windows-1252 bytes into an undeclared UTF-8 response.
             $data=preg_replace_callback('/(?:[\xC2-\xDF][\x80-\xBF]|[\xE0-\xEF][\x80-\xBF]{2}|[\xF0-\xF4][\x80-\xBF]{3})(*SKIP)(*F)|[\x80-\xFF]/',
                 static fn(array $match): string=>@iconv('Windows-1252','UTF-8',$match[0])?:$match[0],$data)??$data;
-        }
     }
-    return businessXml(str_replace($markers,'',$data));
+    // Tally can emit U+0004/U+0005 markers in master and Day Book XML exports.
+    return businessXml(preg_replace('/[\x04\x05]|&#(?:0*[45]|x0*[45]);/i','',$data)??$data);
 }
 
 function excelImportRows(string $path,int $sheetNumber=1): Generator {
@@ -277,7 +280,7 @@ function readBusinessExport(string $path,string $kind,string $source,string $cur
     $prefix=file_get_contents($path,false,null,0,64);
     if ($prefix===false) fail('The export could not be read.');
     if (str_starts_with($prefix,"PK\x03\x04")) return importTabular(excelImportRows($path),$kind,$currency);
-    if ($source==='tally' && (str_starts_with(ltrim(str_replace("\xEF\xBB\xBF",'',$prefix)),'<') || preg_match('/^(?:\xFF\xFE|\xFE\xFF)/',$prefix))) return tallyExportRows(tallyExportXml(file_get_contents($path)),$kind,$currency,$partyKind);
+    if ($source==='tally' && (str_starts_with(ltrim(str_replace("\xEF\xBB\xBF",'',$prefix)),'<') || tallyUnicodeEncoding($prefix))) return tallyExportRows(tallyExportXml(file_get_contents($path)),$kind,$currency,$partyKind);
     return importTabular(csvImportRows($path),$kind,$currency);
 }
 
@@ -346,8 +349,12 @@ function importCatalogRecord(int $org,string $source,array $row,int $company): v
                 [$row['external_id'],$org,$company,$row['kind'],$row['name'],$row['name']]);
         }
     }
+    $current=one('SELECT overrides FROM business_catalog WHERE org=? AND company=? AND kind=? AND source=? AND external_id=?',
+        [$org,$company,$row['kind'],$source,$row['external_id']]);
+    $effective=array_replace($row,json_decode($current['overrides']??'{}',true,512,JSON_THROW_ON_ERROR));
+    if ($source==='tally') $effective['tally_name']=$row['name'];
     query('INSERT INTO business_catalog(org,company,kind,source,external_id,name,phone,email,details,attributes,updated) VALUES(?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE name=VALUES(name),phone=VALUES(phone),email=VALUES(email),details=VALUES(details),attributes=VALUES(attributes),updated=VALUES(updated)',
-        [$org,$company,$row['kind'],$source,$row['external_id'],importText($row['name']??null,180,true),importText($row['phone']??null,60),importText($row['email']??null,254),importText($row['details']??null,4000),importAttributes($row)]);
+        [$org,$company,$row['kind'],$source,$row['external_id'],importText($effective['name']??null,180,true),importText($effective['phone']??null,60),importText($effective['email']??null,254),importText($effective['details']??null,4000),importAttributes($effective)]);
 }
 
 function importBillRecord(int $org,string $source,array $row,?int $actor,int $company): void {
@@ -367,7 +374,10 @@ function importBillRecord(int $org,string $source,array $row,?int $actor,int $co
         $lookup=[$org,$company,$type,$source,$partyReference];
         $party=one('SELECT id FROM business_catalog WHERE org=? AND company=? AND kind=? AND source=? AND external_id=?',$lookup);
         if (!$party && ($source==='tally' || ($row['party_name']??null)===$partyReference)) {
-            $matches=rows('SELECT id FROM business_catalog WHERE org=? AND company=? AND kind=? AND source=? AND name=? LIMIT 2',$lookup);
+            $matches=$source==='tally'
+                ? rows("SELECT id FROM business_catalog WHERE org=? AND company=? AND kind=? AND source=?
+                    AND (name=? OR JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.tally_name'))=?) LIMIT 2",[...$lookup,$partyReference])
+                : rows('SELECT id FROM business_catalog WHERE org=? AND company=? AND kind=? AND source=? AND name=? LIMIT 2',$lookup);
             if (count($matches)>1) fail('Invoice '.$reference.' matches multiple parties. Supply the party’s external ID.');
             $party=$matches[0]??null;
         }

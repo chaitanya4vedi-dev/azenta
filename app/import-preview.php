@@ -11,7 +11,7 @@ function rawBusinessSheet(string $path,int $sheet=1): Generator {
 function accountingExportIsXml(string $path): bool {
     $prefix=file_get_contents($path,false,null,0,64);
     if ($prefix===false) fail('The export could not be read.');
-    return str_starts_with(ltrim(str_replace("\xEF\xBB\xBF",'',$prefix)),'<') || preg_match('/^(?:\xFF\xFE|\xFE\xFF)/',$prefix)===1;
+    return str_starts_with(ltrim(str_replace("\xEF\xBB\xBF",'',$prefix)),'<') || tallyUnicodeEncoding($prefix)!==null;
 }
 
 function accountingMapping(string $header,string $kind): string {

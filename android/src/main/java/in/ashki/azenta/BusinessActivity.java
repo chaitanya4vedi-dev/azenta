@@ -81,14 +81,14 @@ public final class BusinessActivity extends Activity {
         });
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
-        bar.setMinimumHeight(dp(64));
+        bar.setPadding(dp(12), dp(4), dp(12), dp(4));
+        bar.setMinimumHeight(dp(56));
         bar.addView(WorkspaceIcon.toolbarButton(this, "back", "Back", this::onBackPressed),
                 new LinearLayout.LayoutParams(dp(48), dp(48)));
         TextView title = new TextView(this);
         title.setText("Azenta");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(19);
+        title.setTextSize(17);
         title.setSingleLine();
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setTypeface(getResources().getFont(R.font.manrope));

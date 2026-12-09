@@ -184,7 +184,7 @@ public final class WorkspaceActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         body = col();
         body.setFocusableInTouchMode(true);
-        body.setPadding(dp(18), dp(20), dp(18), dp(26));
+        body.setPadding(dp(16), dp(16), dp(16), dp(24));
         scroll.addView(body);
         chatComposer = col();
         chatComposer.setBackgroundColor(CANVAS);
@@ -240,9 +240,9 @@ public final class WorkspaceActivity extends Activity {
     private void label(String value,int size){if(value==null||value.isEmpty())return;TextView t=txt(value,size,INK,false);t.setPadding(0,dp(3),0,dp(5));body.addView(t);}
     private void title(String eyebrow,String heading,String subtitle){
         TextView e=txt(eyebrow.toUpperCase(Locale.ROOT),12,GREEN,true);e.setLetterSpacing(.11f);body.addView(e);
-        TextView h=txt(heading,36,INK,true);applyTypography(h, 780);h.setPadding(0,dp(7),0,dp(4));body.addView(h);
+        TextView h=txt(heading,30,INK,true);applyTypography(h, 750);h.setPadding(0,dp(5),0,dp(4));body.addView(h);
         ViewCompat.setAccessibilityHeading(h, true);
-        if(subtitle!=null&&!subtitle.isEmpty()){TextView s=txt(subtitle,16,MUTED,false);s.setPadding(0,0,0,dp(18));body.addView(s);}
+        if(subtitle!=null&&!subtitle.isEmpty()){TextView s=txt(subtitle,14,MUTED,false);s.setPadding(0,0,0,dp(13));body.addView(s);}
         else spacer(16);
     }
     private LinearLayout card(){LinearLayout c=col();c.setPadding(dp(16),dp(14),dp(16),dp(14));c.setBackground(outline(WHITE));LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=dp(12);body.addView(c,p);return c;}

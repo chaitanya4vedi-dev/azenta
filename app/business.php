@@ -110,7 +110,22 @@ function businessCatalogItem(int $org,int $id,array $types,?int $company=null): 
 }
 
 function catalogRevision(array $record): string {
-    return hash('sha256',json_encode([$record['name'],$record['phone'],$record['email'],$record['details'],$record['attributes']],JSON_THROW_ON_ERROR));
+    return hash('sha256',json_encode([$record['name'],$record['phone'],$record['email'],$record['details'],$record['attributes'],$record['overrides']],JSON_THROW_ON_ERROR));
+}
+
+function catalogExtraFields(string $kind): array {
+    return $kind==='product'
+        ? ['sku'=>'SKU','category'=>'Category','group'=>'Product group','unit'=>'Unit','hsn'=>'HSN','closing_balance'=>'Stock balance']
+        : ['contact_person'=>'Contact person','gstin'=>'GSTIN','parent'=>'Ledger group'];
+}
+
+function catalogInput(string $kind): array {
+    $values=['name'=>field('name',180)];
+    $limits=['phone'=>60,'email'=>254,'details'=>4000]+array_fill_keys(array_keys(catalogExtraFields($kind)),160);
+    foreach ($limits as $key=>$limit) if (array_key_exists($key,$_POST)) $values[$key]=field($key,$limit,true);
+    foreach ($values as $key=>$value) if (preg_match('//u',$value)!==1) fail('Check the text in the '.str_replace('_',' ',$key).' field.');
+    if (!empty($values['email']) && !filter_var($values['email'],FILTER_VALIDATE_EMAIL)) fail('Enter a valid email address.');
+    return $values;
 }
 
 function businessRecipients(int $org,int $job): array {
@@ -160,19 +175,33 @@ function businessAction(array $u,string $op): never {
         $kind=choice('kind',array_keys(CATALOG_TYPES));
         $id=number('record',0);
         if ($id) $company=(int)businessCatalogItem($org,$id,[$kind],isset($_POST['company_id']) || ($u['staff_company']??null)!==null?$company:null)['company'];
-        $values=[field('name'),field('phone',60,true),field('email',254,true),field('details',4000,true)];
-        if ($values[2]!=='' && !filter_var($values[2],FILTER_VALIDATE_EMAIL)) fail('Enter a valid email address.');
+        $values=catalogInput($kind);
         txn(function() use($org,$company,$kind,$id,$values) {
             one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$org]);
+            $columns=['name'=>'','phone'=>'','email'=>'','details'=>''];
+            $attributes=array_diff_key($values,$columns);
             if ($id) {
-                $record=one('SELECT * FROM business_catalog WHERE org=? AND id=? FOR UPDATE',[$org,$id]);
+                $record=one('SELECT * FROM business_catalog WHERE org=? AND company=? AND id=? AND kind=? FOR UPDATE',[$org,$company,$id,$kind]);
                 allow((bool)$record);
                 businessExpected('catalog_revision',catalogRevision($record));
-                query('UPDATE business_catalog SET name=?,phone=?,email=?,details=?,updated=UTC_TIMESTAMP() WHERE org=? AND id=?',[...$values,$org,$id]);
-            } else query("INSERT INTO business_catalog(org,company,kind,source,external_id,name,phone,email,details,attributes,updated) VALUES(?,?,?,'manual',?,?,?,?,?,JSON_OBJECT(),UTC_TIMESTAMP())",[$org,$company,$kind,bin2hex(random_bytes(12)),...$values]);
+                $sourceDetails=json_decode($record['attributes'],true,512,JSON_THROW_ON_ERROR);
+                $overrides=json_decode($record['overrides']??'{}',true,512,JSON_THROW_ON_ERROR);
+                $existing=array_intersect_key($record,$columns)+$sourceDetails;
+                foreach ($values as $key=>$value) {
+                    if ($record['source']!=='manual' && (string)($existing[$key]??'')!==$value) $overrides[$key]=$value;
+                }
+                $fields=array_values(array_replace($columns,array_intersect_key($record,$columns),array_intersect_key($values,$columns)));
+                query('UPDATE business_catalog SET name=?,phone=?,email=?,details=?,attributes=?,overrides=?,updated=UTC_TIMESTAMP() WHERE org=? AND id=?',
+                    [...$fields,json_encode((object)array_replace($sourceDetails,$attributes),JSON_THROW_ON_ERROR),$overrides?json_encode($overrides,JSON_THROW_ON_ERROR):null,$org,$id]);
+            } else {
+                $fields=array_values(array_replace($columns,array_intersect_key($values,$columns)));
+                query("INSERT INTO business_catalog(org,company,kind,source,external_id,name,phone,email,details,attributes,updated) VALUES(?,?,?,'manual',?,?,?,?,?,?,UTC_TIMESTAMP())",
+                    [$org,$company,$kind,bin2hex(random_bytes(12)),...$fields,json_encode((object)$attributes,JSON_THROW_ON_ERROR)]);
+            }
             advanceBusinessWorkspace($org);
         });
-        notice('Catalog entry saved.'); companyJump('catalog',$company);
+        notice('Catalog entry saved.');
+        companyJump($id?'catalog_item':'catalog',$company,$id);
     }
     if (in_array($op,['business_import','business_import_commit','business_import_cancel'],true)) {
         allow($u['role']==='Admin');

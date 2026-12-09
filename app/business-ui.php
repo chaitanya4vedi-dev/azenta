@@ -4,11 +4,13 @@ declare(strict_types=1);
 function businessNav(array $u,string $page,int $company): void {
     $profile=businessCompany((int)$u['org'],$company);
     $profiles=permittedCompanyProfiles($u);
+    $compact=androidBusinessView();
     echo '<section class="business-bar"><nav class="business-nav" aria-label="Business workspace">';
     $tools=[];
     foreach (['business'=>'Work queue','bills'=>'Outstanding bills','quotes'=>'Quotations','business_search'=>'Search','catalog'=>'Catalog','imports'=>'Accounting imports','companies'=>'Companies'] as $key=>$label) {
         if (($key==='catalog' && !businessLead($u) && !businessCanReview($u)) || (in_array($key,['imports','companies'],true) && $u['role']!=='Admin')) continue;
-        $link=' href="/?p='.$key.'&amp;company='.$company.'"'.($page===$key?' aria-current="page"':'').'>'.h($label).'</a>';
+        $title=$compact?match($key){'bills'=>'Bills','imports'=>'Imports',default=>$label}:$label;
+        $link=' href="/?p='.$key.'&amp;company='.$company.'"'.($page===$key?' aria-current="page"':'').'>'.h($title).'</a>';
         if (in_array($key,['catalog','imports','companies'],true)) {
             $tools[$key]='<a'.$link;
             echo '<a class="business-admin-link"'.$link;
@@ -19,9 +21,13 @@ function businessNav(array $u,string $page,int $company): void {
     }
     echo '</nav>';
     if (count($profiles)>1) {
-        echo '<form class="company-switch" method="get"><input type="hidden" name="p" value="'.h($page).'">';
-        selectBox('Company','company',array_column($profiles,'name','company'),$company);
-        endform('Switch');
+        echo '<details class="company-picker"><summary><span><small>Company</small><strong>'.h($profile['name']).'</strong></span><span class="company-picker-action">Switch</span></summary>';
+        echo '<nav class="company-picker-options" aria-label="Switch company">';
+        foreach ($profiles as $option) {
+            $target='/?'.http_build_query(['p'=>$page,'company'=>$option['company']]);
+            echo '<a href="'.h($target).'"'.((int)$option['company']===$company?' aria-current="true"':'').'>'.h($option['name']).'</a>';
+        }
+        echo '</nav></details>';
     } else {
         echo '<p class="company-label"><span>Company</span> '.h($profile['name']).'</p>';
     }
@@ -397,36 +403,43 @@ function quotationIssueForm(array $u,array $job,array $profile,array $issuer,arr
 
 function businessCatalogPage(array $u,int $id=0): void {
     allow(businessLead($u) || businessCanReview($u));
-    intro('Business workspace','Product and contact catalog','Find customers, vendors, contacts and products across your accounting sources.');
     $restricted=($u['staff_company']??null)!==null?(int)$u['staff_company']:null;
     $record=$id?businessCatalogItem((int)$u['org'],$id,array_keys(CATALOG_TYPES),$restricted):null;
     $company=$record?(int)$record['company']:requestedCompany($u,$_GET['company']??0);
+    if ($record) intro(CATALOG_TYPES[$record['kind']],$record['name']);
+    else intro('Business workspace','Catalog','Find products, customers, vendors and contacts.');
     businessNav($u,'catalog',$company);
     if ($record) {
-        panel($record['name']);
-        echo '<p>'.h(CATALOG_TYPES[$record['kind']].' · '.BUSINESS_SOURCES[$record['source']]).'</p>';
+        echo '<section class="panel catalog-detail"><header><h2>'.($record['kind']==='product'?'Product details':'Contact details').'</h2><span class="catalog-source">'.h(BUSINESS_SOURCES[$record['source']]).'</span></header>';
         $attributes=json_decode($record['attributes'],true,512,JSON_THROW_ON_ERROR);
-        $fields=$record['kind']==='product'
-            ? ['sku'=>'SKU','group'=>'Product group','category'=>'Category','unit'=>'Unit','hsn'=>'HSN','closing_balance'=>'Stock balance']
-            : ['contact_person'=>'Contact person','gstin'=>'GSTIN','parent'=>'Ledger group'];
+        $fields=catalogExtraFields($record['kind']);
         $facts=[];
         foreach ($fields as $key=>$label) {
             $value=$attributes[$key]??'';
             if (is_scalar($value) && trim((string)$value)!=='') $facts[$label]=$value;
         }
+        if ($record['kind']!=='product') {
+            if ($record['phone']!=='') $facts['Phone']=$record['phone'];
+            if ($record['email']!=='') $facts['Email']=$record['email'];
+        }
         if ($facts) {
-            echo '<dl class="accounting-facts">';
+            echo '<dl class="accounting-facts catalog-facts">';
             foreach ($facts as $label=>$value) echo '<div><dt>'.h($label).'</dt><dd>'.h($value).'</dd></div>';
             echo '</dl>';
         }
+        if ($record['details']!=='') echo '<p class="catalog-notes">'.nl2br(h($record['details'])).'</p>';
+        echo '</section>';
         if (businessWritable($u) && businessLead($u)) {
+            drawer($record['kind']==='product'?'Edit product details':'Edit contact details');
             form('business_catalog',['record'=>$id,'company_id'=>$company,'kind'=>$record['kind'],'catalog_revision'=>catalogRevision($record)]);
+            if ($record['source']!=='manual') echo '<small>Changes appear in Azenta on every device and stay on this record after a sync.</small>';
             businessCatalogFields($record); endform('Save changes');
-        } else {
-            echo '<dl><dt>Phone</dt><dd>'.h($record['phone']).'</dd><dt>Email</dt><dd>'.h($record['email']).'</dd></dl><p>'.nl2br(h($record['details'])).'</p>';
+            echo '</details>';
         }
-        if ($attributes) echo '<details><summary>Source details</summary><pre class="source-data">'.h(json_encode($attributes,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)).'</pre></details>';
-        echo '</section>'; return;
+        $additional=array_diff_key($attributes,$fields+['tally_name'=>'']);
+        if ($additional) echo '<details class="drawer"><summary>Additional record data</summary><pre class="source-data">'.h(json_encode($additional,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)).'</pre></details>';
+        echo '<a class="catalog-back" href="/?p=catalog&amp;company='.$company.'">Back to catalog</a>';
+        return;
     }
     businessRefreshMarker('catalog',0,businessWorkspaceRevision((int)$u['org']));
     $search=trim(substr((string)($_GET['q']??''),0,100));
@@ -441,11 +454,16 @@ function businessCatalogPage(array $u,int $id=0): void {
     if ($search!=='') { $where.=' AND (INSTR(name,?) OR INSTR(external_id,?) OR INSTR(phone,?) OR INSTR(email,?) OR INSTR(details,?) OR INSTR(CAST(attributes AS CHAR),?))'; array_push($args,...array_fill(0,6,$search)); }
     $cursor=max(0,(int)($_GET['before']??0));
     if ($cursor) { $where.=' AND id<?'; $args[]=$cursor; }
-    $items=rows("SELECT id,name,kind,source,phone,email,details FROM business_catalog WHERE org=? AND company=?$where ORDER BY id DESC LIMIT 101",$args);
+    $items=rows("SELECT id,name,kind,source,phone,email,JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.sku')) AS sku,
+        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.category')) AS category FROM business_catalog WHERE org=? AND company=?$where ORDER BY id DESC LIMIT 101",$args);
     echo '<div data-refresh-section="workspace">';
     if (!$items) { emptyBox('No catalog entries match.'); echo '</div>'; return; }
-    echo '<div class="panel table-scroll"><table class="business-table"><thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Source</th><th scope="col">Phone / email</th></tr></thead><tbody>';
-    foreach (array_slice($items,0,100) as $row) echo '<tr><td><a href="/?p=catalog_item&amp;id='.(int)$row['id'].'">'.h($row['name']).'</a></td><td>'.h(CATALOG_TYPES[$row['kind']]).'</td><td>'.h(BUSINESS_SOURCES[$row['source']]).'</td><td>'.h($row['phone']).'<small>'.h($row['email']).'</small></td></tr>';
+    echo '<div class="panel table-scroll catalog-records"><table class="business-table catalog-table"><thead><tr><th scope="col">Name</th><th scope="col">Type and source</th><th scope="col">Product or contact details</th></tr></thead><tbody>';
+    foreach (array_slice($items,0,100) as $row) {
+        $primary=$row['kind']==='product'?(($row['sku']??'')!==''?'SKU '.$row['sku']:''):$row['phone'];
+        $secondary=$row['kind']==='product'?$row['category']:$row['email'];
+        echo '<tr><td><a href="/?p=catalog_item&amp;id='.(int)$row['id'].'">'.h($row['name']).'</a></td><td><span class="catalog-type">'.h(CATALOG_TYPES[$row['kind']].' · '.BUSINESS_SOURCES[$row['source']]).'</span></td><td>'.h($primary).($secondary?'<small>'.h($secondary).'</small>':'').'</td></tr>';
+    }
     echo '</tbody></table></div>';
     if (count($items)>100) echo '<a href="/?'.h(http_build_query(['p'=>'catalog','company'=>$company,'q'=>$search,'filter'=>$filter,'before'=>$items[99]['id']])).'">Next page</a>';
     echo '</div>';
@@ -453,8 +471,25 @@ function businessCatalogPage(array $u,int $id=0): void {
 
 function businessCatalogFields(array $record): void {
     input('Name','name','text',true,$record['name']??'');
-    echo '<div class="pair">'; input('Phone','phone','tel',false,$record['phone']??''); input('Email','email','email',false,$record['email']??''); echo '</div>';
-    area('Address, specifications or notes','details',$record['details']??'',false);
+    $kind=$record['kind']??null;
+    $attributes=json_decode($record['attributes']??'{}',true,512,JSON_THROW_ON_ERROR);
+    if ($kind!=='product') {
+        echo '<div class="pair">'; input('Phone','phone','tel',false,$record['phone']??''); input('Email','email','email',false,$record['email']??''); echo '</div>';
+    }
+    area($kind==='product'?'Specifications or notes':'Address, specifications or notes','details',$record['details']??'',false);
+    if ($kind===null) {
+        echo '<details class="accounting-export-guide"><summary>Product attributes</summary>';
+        catalogAttributeInputs(catalogExtraFields('product'),[]);
+        echo '</details><details class="accounting-export-guide"><summary>Contact attributes</summary>';
+        catalogAttributeInputs(catalogExtraFields('contact'),[]);
+        echo '</details>';
+    } else catalogAttributeInputs(catalogExtraFields($kind),$attributes);
+}
+
+function catalogAttributeInputs(array $fields,array $attributes): void {
+    echo '<div class="pair catalog-attribute-fields">';
+    foreach ($fields as $key=>$label) input($label,$key,'text',false,(string)($attributes[$key]??''));
+    echo '</div>';
 }
 
 function companySettingsPage(array $u): void {

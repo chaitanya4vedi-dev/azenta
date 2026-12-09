@@ -162,5 +162,5 @@ try {
     echo '<a href="/">Return to workspace</a></main>';
 }
 $body=ob_get_clean();
-?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#153833"><title>Azenta · Team workspace</title><link rel="icon" href="/mark.svg" type="image/svg+xml"><link rel="preload" href="/fonts/Manrope.ttf" as="font" type="font/ttf" crossorigin><link rel="stylesheet" href="/workspace.css"><script defer src="/live.js"></script></head><body><?= $body ?></body></html>
+?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#153833"><title>Azenta · Team workspace</title><link rel="icon" href="/mark.svg" type="image/svg+xml"><link rel="preload" href="/fonts/Manrope.ttf" as="font" type="font/ttf" crossorigin><link rel="stylesheet" href="/workspace.css?v=<?= filemtime(__DIR__.'/workspace.css') ?>"><script defer src="/live.js"></script></head><body><?= $body ?></body></html>
 

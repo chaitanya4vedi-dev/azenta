@@ -12,7 +12,7 @@ function connectorRequest(string $url,array $headers=[],?string $body=null,bool 
     foreach ($headers as $header) if (strpbrk($header,"\r\n")!==false) throw new RuntimeException('Invalid connector header.');
     $options=['method'=>$body===null?'GET':'POST','header'=>implode("\r\n",$headers),'timeout'=>20,'follow_location'=>0,'ignore_errors'=>true];
     if ($body!==null) $options['content']=$body;
-    $limit=12*1024*1024;
+    $limit=($localTally?24:12)*1024*1024;
     $data=@file_get_contents($url,false,stream_context_create(['http'=>$options]),0,$limit+1);
     $status=(int)substr($http_response_header[0]??'',9,3);
     if ($status<200 || $status>=300 || $data===false || strlen($data)>$limit) throw new RuntimeException('Connector response failed with HTTP '.$status.'.');
@@ -192,7 +192,14 @@ function tallyResponse(array $config,string $report,string $request): SimpleXMLE
     $configured=$config['requests'][$report]??null;
     $body=$configured?file_get_contents($configured):$request;
     if (!$body) throw new RuntimeException('Tally request template could not be read.');
-    $result=tallyExportXml(connectorRequest($config['url'],['Content-Type: text/xml; charset=utf-8'],$body,true));
+    $encoding=$config['encoding']??'utf-16';
+    if ($encoding==='utf-16') {
+        if (!function_exists('iconv')) throw new RuntimeException('PHP iconv is required for Unicode Tally connections.');
+        $encoded=tallyUnicodeEncoding($body)?$body:iconv('UTF-8','UTF-16LE',$body);
+        if ($encoded===false) throw new RuntimeException('The Tally XML request could not be encoded.');
+        $body=tallyUnicodeEncoding($body)?$encoded:"\xFF\xFE".$encoded;
+    } elseif ($encoding!=='utf-8') throw new RuntimeException('Use utf-16 or utf-8 for the Tally connection.');
+    $result=tallyExportXml(connectorRequest($config['url'],['Content-Type: text/xml; charset='.$encoding],$body,true));
     if ($result->xpath('//LINEERROR | //RESPONSE[not(*) and normalize-space(text())="0"] | //HEADER/STATUS[normalize-space(text())="0"]')) {
         throw new RuntimeException('Tally rejected an export request.');
     }

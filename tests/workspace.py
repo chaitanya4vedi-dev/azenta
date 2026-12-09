@@ -372,6 +372,17 @@ assert "XML invoice" in admin.request("/?p=bills")
 assert "Tally XML item" in admin.request("/?p=catalog")
 sku_lookup = json.loads(admin.request("/?p=business_lookup&mode=picker&kinds=product&q=sku-407-q"))["items"]
 assert sku_lookup and sku_lookup[0]["sku"] == "SKU-407-Q"
+product_path = "/?p=catalog_item&id=" + str(sku_lookup[0]["id"])
+unicode_stock = ('<ENVELOPE><STOCKITEM NAME="Tally XML item – café"><GUID>p-400</GUID>'
+                 '<PARTNO>SKU-407-Q</PARTNO><BASEUNITS>NOS</BASEUNITS></STOCKITEM></ENVELOPE>').encode('utf-16-le')
+admin.commit_accounting(admin.accounting_upload("tally", "auto", "tally-unicode.xml", unicode_stock), "combined")
+assert "Tally XML item – café" in admin.request(product_path)
+updated_item = admin.post(product_path, "business_catalog", record=sku_lookup[0]["id"], company_id=0, kind="product",
+                          name="Tally XML item – café", sku="Azenta-SKU-42", category="Laptops", unit="PCS", closing_balance="3 PCS")
+assert all(value in updated_item for value in ("Azenta-SKU-42", "Laptops", "3 PCS"))
+admin.commit_accounting(admin.accounting_upload("tally", "auto", "tally-unicode.xml", unicode_stock), "combined")
+assert all(value in admin.request(product_path) for value in ("Azenta-SKU-42", "Laptops", "3 PCS"))
+assert json.loads(admin.request("/?p=business_lookup&mode=picker&kinds=product&q=Azenta-SKU-42"))["items"][0]["id"] == sku_lookup[0]["id"]
 voucher = b"""<ENVELOPE><VOUCHER VCHTYPE="Sales"><DATE>20261205</DATE><VOUCHERNUMBER>XML invoice</VOUCHERNUMBER>
 <PARTYLEDGERNAME>Tally XML customer</PARTYLEDGERNAME><NARRATION>Workstation sale</NARRATION>
 <ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Tally XML item</STOCKITEMNAME><BILLEDQTY>1 No</BILLEDQTY><AMOUNT>5000</AMOUNT></ALLINVENTORYENTRIES.LIST>
