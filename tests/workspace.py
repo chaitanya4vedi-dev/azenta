@@ -486,6 +486,9 @@ recipient = customer.request(recipient_path)
 assert "Orbit Supply" in recipient and "24,178.20" in recipient and "Freight included" in recipient
 assert "Draft email" not in recipient and "North Vendor" not in recipient and "Pricing request" not in recipient
 assert "mailto:billing@example.org?subject=" in issued and "https://wa.me/919000000123?text=" in issued
+assert f'data-contact-quotation="{document_id}"' in issued
+employee.post(document_path, "business_contact_tap", expected=204, kind="quote", job=quote_id, vendor=0,
+              quotation=document_id, channel="whatsapp", request_id=uuid4().hex)
 with customer.http.open(BASE + recipient_path) as response:
     assert response.headers['X-Robots-Tag'] == 'noindex, nofollow, noarchive'
     assert response.headers['Referrer-Policy'] == 'no-referrer'

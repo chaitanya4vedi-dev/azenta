@@ -223,7 +223,7 @@ function businessContactRoutes(array $party): array {
     return $routes;
 }
 
-function quoteShareControls(array $u,int $id,array $quote): void {
+function quoteShareControls(array $u,int $id,int $job,array $quote): void {
     $share=one('SELECT token_hash,expires FROM business_quote_shares WHERE quotation=?',[$id]);
     $live=$share && $share['expires']>gmdate('Y-m-d H:i:s');
     $token=$_SESSION['quote_shares'][$id]??'';
@@ -240,8 +240,8 @@ function quoteShareControls(array $u,int $id,array $quote): void {
         copyableValue('Customer link',$url,'Copy link');
         echo '<div class="quote-share-links">';
         echo '<a class="business-link-primary" href="'.h('mailto:'.$email.'?subject='.rawurlencode($subject).'&body='.rawurlencode($message)).'">Draft email</a>';
-        $tracking=$phone!=='' && businessWritable($u) && businessCanWork($u,businessJob($u,(int)$quote['job'],'quote'));
-        echo '<a href="'.h('https://wa.me/'.$phone.'?text='.rawurlencode($message)).'"'.($tracking?' data-contact-tap="whatsapp" data-contact-job="'.(int)$quote['job'].'" data-contact-kind="quote" data-contact-quotation="'.$id.'" data-contact-csrf="'.h($_SESSION['csrf']).'"':'').'>Open WhatsApp</a>';
+        $tracking=$phone!=='' && businessWritable($u) && businessCanWork($u,businessJob($u,$job,'quote'));
+        echo '<a href="'.h('https://wa.me/'.$phone.'?text='.rawurlencode($message)).'"'.($tracking?' data-contact-tap="whatsapp" data-contact-job="'.$job.'" data-contact-kind="quote" data-contact-quotation="'.$id.'" data-contact-csrf="'.h($_SESSION['csrf']).'"':'').'>Open WhatsApp</a>';
         if (androidBusinessView()) echo '<a href="/?p=quote_share_android&amp;key='.h($token).'">Share via app</a>';
         else echo '<button type="button" hidden data-share-quote="'.h($url).'" data-share-title="'.h($subject).'">Share via app</button>';
         echo '</div><small class="contact-feedback" role="status" data-contact-feedback></small>';

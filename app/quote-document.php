@@ -159,7 +159,7 @@ function businessQuoteDocument(array $row,?array $u,?string $shareKey=null): voi
     printQuotePaper($row,$quote,$shareKey);
     if ($u) {
         echo '<div id="share-quotation">';
-        quoteShareControls($u,$id,$quote);
+        quoteShareControls($u,$id,(int)$row['job'],$quote);
         echo '</div>';
     }
     echo '</main>';
