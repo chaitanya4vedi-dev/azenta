@@ -38,7 +38,10 @@ function workspacePage(array $u,string $p): void {
             drawer('Change password'); form('password'); input('Current password','current_password','password'); input('New password (12–72 bytes)','password','password'); endform('Change password'); echo '</details>';
             intro('Workspace','Account & license'); panel($u['name']); echo '<p>'.h($u['email']).'</p><small>'.h(workspaceRole($u,(int)$u['owner_id'])).' · '.h($u['workspace']).'</small>'.($u['platform']?'<p>Platform super admin</p>':'').'</section>'; panel('Workspace license');
             $used=one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
-            echo '<dl><dt>Plan</dt><dd>'.h($u['plan']).'</dd><dt>Valid through</dt><dd>'.h($u['expires']).'</dd><dt>Seats used</dt><dd>'.h($used).' / '.h($u['seats']).'</dd></dl><p>Contact your license administrator to change the seat limit or renew access.</p></section>';
+            echo '<dl><dt>Plan</dt><dd>'.h($u['plan']).'</dd><dt>Valid through</dt><dd>'.h(indiaDate($u['expires'])).'</dd><dt>Status</dt><dd>'.h(licenseStatus(licenseDaysRemaining($u['expires']))).'</dd><dt>Seats used</dt><dd>'.h($used).' / '.h($u['seats']).'</dd></dl>';
+            if ($u['platform']) echo '<a href="/?p=platform#license-'.(int)$u['org'].'">Manage this workspace license</a>';
+            else echo '<p>Contact your license administrator to change the seat limit or renew access.</p>';
+            echo '</section>';
             if ($u['role']==='Admin' && businessWritable($u)) {
                 $ready=companyProfileReady(businessCompany((int)$u['org'],0));
                 panel('Workspace setup');
@@ -66,10 +69,12 @@ function workspacePage(array $u,string $p): void {
         case 'platform':
             allow((bool)$u['platform']); intro('Platform administration','Workspace licenses');
             echo '<nav class="business-nav"><a href="/?p=operations">Operations</a><a href="/?p=privacy_queue">Grievance case queue</a></nav>';
-            foreach(rows("SELECT o.*,(SELECT COUNT(*) FROM users WHERE org=o.id) AS members,
-                CASE WHEN c.address<>'' AND (c.profile_email<>'' OR c.profile_phone<>'') THEN 1 ELSE 0 END AS profile_ready
-                FROM organizations o LEFT JOIN business_companies c ON c.org=o.id AND c.company=0 ORDER BY o.id") as $o) {
-                panel($o['name']); echo '<small>'.(int)$o['members'].' registered members · '.($o['profile_ready']?'Primary company profile complete':'Company setup pending').'</small>'; form('license',['org'=>$o['id']]); selectBox('Plan','plan',choices(['Trial','Licensed']),$o['plan']); input('Seat limit','seats','number',true,(string)$o['seats']); input('Valid through','expires','date',true,$o['expires']); endform('Save license'); echo '</section>';
+            echo '<p>Administrators receive reminders 30, 14, 7, 3 and 1 days before expiry, on the final day, and after expiry.</p>';
+            foreach(rows('SELECT o.*,(SELECT COUNT(*) FROM users WHERE org=o.id AND enabled=1) AS members
+                FROM organizations o ORDER BY o.expires,o.id') as $o) {
+                echo '<section class="panel license-panel" id="license-'.(int)$o['id'].'"><h2>'.h($o['name']).'</h2>';
+                echo '<p><strong>'.h(licenseStatus(licenseDaysRemaining($o['expires']))).'</strong> · '.(int)$o['members'].' / '.(int)$o['seats'].' seats in use</p>';
+                form('license',['org'=>$o['id']]); selectBox('Plan','plan',choices(['Trial','Licensed']),$o['plan']); input('Seat limit','seats','number',true,(string)$o['seats']); input('Valid through','expires','date',true,$o['expires']); endform('Save license'); echo '</section>';
             } break;
         default: fail('Page unavailable.');
     }

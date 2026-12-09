@@ -30,6 +30,7 @@ public final class NativeAlerts extends JobService {
     private static final String PRIVACY_CHANNEL = "workspace_privacy";
     private static final String OPERATIONS_CHANNEL = "workspace_operations";
     private static final String UPDATES_CHANNEL = "workspace_updates";
+    private static final String LICENSES_CHANNEL = "workspace_licenses";
     private static final int PERIODIC_JOB = 1204;
     private static final int RETRY_JOB = 1205;
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -51,6 +52,7 @@ public final class NativeAlerts extends JobService {
         manager.createNotificationChannel(new NotificationChannel(PRIVACY_CHANNEL, "Privacy & grievances", NotificationManager.IMPORTANCE_DEFAULT));
         manager.createNotificationChannel(new NotificationChannel(OPERATIONS_CHANNEL, "Platform operations", NotificationManager.IMPORTANCE_HIGH));
         manager.createNotificationChannel(new NotificationChannel(UPDATES_CHANNEL, "Android releases", NotificationManager.IMPORTANCE_HIGH));
+        manager.createNotificationChannel(new NotificationChannel(LICENSES_CHANNEL, "Workspace license reminders", NotificationManager.IMPORTANCE_DEFAULT));
     }
 
     static void schedule(Context ctx) {
@@ -267,6 +269,7 @@ public final class NativeAlerts extends JobService {
             case "privacy" -> PRIVACY_CHANNEL;
             case "operations" -> OPERATIONS_CHANNEL;
             case "updates" -> UPDATES_CHANNEL;
+            case "licenses" -> LICENSES_CHANNEL;
             default -> WORK_CHANNEL;
         };
         NotificationChannel settings = manager.getNotificationChannel(channel);
@@ -276,7 +279,7 @@ public final class NativeAlerts extends JobService {
                 .setData(Uri.parse("azenta://alert/" + id))
                 .putExtra("destination", destination);
         PendingIntent intent = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        String detail = (chat || meeting || "updates".equals(category)) && message != null && !message.isEmpty() ? message
+        String detail = (chat || meeting || "updates".equals(category) || "licenses".equals(category)) && message != null && !message.isEmpty() ? message
                 : chat ? "A new message is waiting in your workspace."
                 : meeting ? "A meeting update is ready to review." : "Open Azenta to view the update.";
         Notification notification = new Notification.Builder(ctx, channel)

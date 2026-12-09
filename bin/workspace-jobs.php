@@ -4,6 +4,7 @@ if (PHP_SAPI!=='cli') exit(1);
 foreach (['core','notifications','business','companies','push','releases','reporting'] as $module) require dirname(__DIR__).'/app/'.$module.'.php';
 if (!in_array('--release-only',$argv,true)) {
     remindUpcomingMeetings();
+    remindWorkspaceLicenses();
     query('DELETE FROM accounting_ingress WHERE received<UTC_TIMESTAMP()-INTERVAL 1 DAY');
     foreach (glob(folder().'/import-*')?:[] as $path) {
         if (preg_match('/^import-[a-f0-9]{48}$/D',basename($path)) && filemtime($path)<time()-7200) @unlink($path);

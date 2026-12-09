@@ -279,6 +279,17 @@ assert "read-only" in employee.request("/")
 assert json.loads(employee.request(discussion_api))["readOnly"]
 employee.post(discussion, "task_comment", expected=422, task=task, body="Expired")
 employee.post("/?p=chat", "message", expected=422, nonce=uuid4().hex, recipient=0, body="expired")
+checkpoint = (datetime.now(timezone(timedelta(hours=5, minutes=30))).date() + timedelta(days=7)).isoformat()
+admin.post("/?p=platform", "license", org=org, plan="Licensed", expires=checkpoint, seats=15)
+assert json.loads(admin.request("/?p=api&view=account"))["license"]["daysRemaining"] == 7
+subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
+subprocess.run(["php", "bin/workspace-jobs.php"], check=True)
+license_alerts = lambda browser: json.loads(browser.request("/?p=api&view=inbox&category=licenses"))["items"]
+owner_reminders = [notice for notice in license_alerts(admin) if "Alpha" + suffix in notice["detail"]]
+assert len(owner_reminders) == 1 and "7 days remaining" in owner_reminders[0]["detail"]
+assert owner_reminders[0]["destination"] == "/?p=platform#license-" + org
+assert any(notice["destination"] == "/?p=account" for notice in license_alerts(workspace_admin))
+assert not license_alerts(employee)
 admin.post("/?p=platform", "license", org=org, plan="Licensed", expires="2099-01-01", seats=15)
 employee.request("/", dict(action="logout", csrf="wrong"), expected=422)
 employee.post("/?p=account", "logout")

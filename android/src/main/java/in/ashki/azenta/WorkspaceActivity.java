@@ -2089,8 +2089,11 @@ public final class WorkspaceActivity extends Activity {
         plan.addView(txt("Workspace plan", 18, INK, true));
         if (licence != null) {
             plan.addView(txt(licence.optString("plan") + " · Valid through " + licence.optString("expires"), 14, MUTED, false));
+            String status = licence.optString("status");
+            if (!status.isEmpty()) plan.addView(txt(status, 14, INK, true));
             plan.addView(txt("Seats in use: " + licence.optInt("used") + " / " + licence.optInt("seats"), 13, MUTED, false));
         }
+        if (user().optBoolean("platform")) meetingAction(plan, "Manage workspace licenses", () -> openBusiness("/?p=platform"));
 
         LinearLayout releases = card();
         releases.addView(txt("Android releases", 18, INK, true));

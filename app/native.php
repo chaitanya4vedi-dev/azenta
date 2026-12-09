@@ -78,7 +78,8 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
     if ($view==='team') {echo json_encode($base+['items'=>people($u)],JSON_THROW_ON_ERROR);exit;}
     if ($view==='account') {
         $used=(int)one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$u['org']])['n'];
-        echo json_encode($base+['pushConfigured'=>pushCredential()!==null,'license'=>['plan'=>$u['plan'],'expires'=>$u['expires'],'seats'=>(int)$u['seats'],'used'=>$used]],JSON_THROW_ON_ERROR);exit;
+        $days=licenseDaysRemaining($u['expires']);
+        echo json_encode($base+['pushConfigured'=>pushCredential()!==null,'license'=>['plan'=>$u['plan'],'expires'=>$u['expires'],'seats'=>(int)$u['seats'],'used'=>$used,'daysRemaining'=>$days,'status'=>licenseStatus($days)]],JSON_THROW_ON_ERROR);exit;
     }
     if ($view==='objective') {
         $g=goal($u,$id);$lead=manages($u,(int)$g['owner']);

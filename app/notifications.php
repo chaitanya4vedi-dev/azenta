@@ -4,8 +4,46 @@ declare(strict_types=1);
 const ALERT_CATEGORIES = [
     'chat'=>'Chat', 'work'=>'Tasks & objectives', 'meetings'=>'Meetings',
     'collections'=>'Outstanding bills', 'quotations'=>'Quotations', 'privacy'=>'Privacy & grievances',
-    'operations'=>'Platform operations', 'updates'=>'Android releases',
+    'operations'=>'Platform operations', 'updates'=>'Android releases', 'licenses'=>'Workspace licenses',
 ];
+
+function licenseDaysRemaining(string $expires): int {
+    return (int)(new DateTimeImmutable(indiaToday()))->diff(new DateTimeImmutable($expires))->format('%r%a');
+}
+
+function licenseStatus(int $days): string {
+    return match (true) {
+        $days<0=>'Expired',
+        $days===0=>'Expires today',
+        $days===1=>'1 day remaining',
+        default=>$days.' days remaining',
+    };
+}
+
+function remindWorkspaceLicenses(): void {
+    $today=indiaToday();
+    $checkpoints=[30,14,7,3,1,0,-1];
+    $dates=array_map(fn($days)=>(new DateTimeImmutable($today))->modify(sprintf('%+d days',$days))->format('Y-m-d'),$checkpoints);
+    $marks=implode(',',array_fill(0,count($dates),'?'));
+    $candidates=rows("SELECT o.id FROM organizations o WHERE o.owner_id IS NOT NULL AND o.expires IN ($marks)
+        AND NOT EXISTS(SELECT 1 FROM workspace_license_reminders r WHERE r.org=o.id AND r.expires=o.expires
+            AND r.days_remaining=DATEDIFF(o.expires,?)) ORDER BY o.expires,o.id",[...$dates,$today]);
+    $platform=platformRecipients();
+    foreach ($candidates as $candidate) txn(function() use($candidate,$today,$checkpoints,$platform) {
+        $workspace=one('SELECT id,name,plan,expires FROM organizations WHERE id=? FOR UPDATE',[$candidate['id']]);
+        if (!$workspace) return;
+        $days=(int)(new DateTimeImmutable($today))->diff(new DateTimeImmutable($workspace['expires']))->format('%r%a');
+        if (!in_array($days,$checkpoints,true)) return;
+        $reserved=query('INSERT IGNORE INTO workspace_license_reminders(org,expires,days_remaining) VALUES(?,?,?)',
+            [$workspace['id'],$workspace['expires'],$days])->rowCount();
+        if (!$reserved) return;
+        $admins=array_column(rows("SELECT id FROM users WHERE org=? AND role='Admin' AND enabled=1",[$workspace['id']]),'id');
+        $detail=$workspace['name'].' · '.$workspace['plan'].' · '.licenseStatus($days).' · Valid through '.indiaDate($workspace['expires']);
+        $title=$days<0?'Workspace license expired':'Workspace license reminder';
+        addAlerts(array_diff($admins,$platform),'licenses',$title,'/?p=account',$detail);
+        addAlerts($platform,'licenses',$title,'/?p=platform#license-'.$workspace['id'],$detail);
+    });
+}
 
 function addAlerts(array $ids,string $category,string $kind,string $destination,string $detail=''): void {
     $detail=preg_match('/^.{0,200}/us',$detail,$match)?$match[0]:'';

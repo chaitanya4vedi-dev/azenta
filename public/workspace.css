@@ -176,6 +176,7 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
 .staff-signup-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.7rem 1.2rem; }
 .staff-signup-row>div { flex:1 1 15rem; min-width:0; overflow-wrap:anywhere; }
 .staff-signup-row .tag { display:inline-flex; margin:.35rem 0; }
+.license-panel { scroll-margin-top:5rem; }
 .business-inbox {
   background:#e4f1ed;
   color:#143c3d;
