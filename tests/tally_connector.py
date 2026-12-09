@@ -1,0 +1,64 @@
+"""Exercise the real workstation preview against a disposable Tally XML listener."""
+import base64
+import json
+import subprocess
+import threading
+import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+company = "Tekvista Test & Co."
+requests = []
+exports = {
+    "AzentaConnectedCompanies": '<COMPANY NAME="Tekvista Test &amp; Co."/><COMPANY NAME="Agile Test"/>',
+    "AzentaGroupImport": '<GROUP NAME="Dealer Accounts"><PARENT>Regional Debtors</PARENT></GROUP>'
+    '<GROUP NAME="Regional Debtors"><PARENT>Sundry Debtors</PARENT></GROUP>',
+    "AzentaLedgerImport": '<LEDGER NAME="Test Dealer"><GUID>party-1</GUID><PARENT>Dealer Accounts</PARENT></LEDGER>',
+    "AzentaStockItemImport": '<STOCKITEM NAME="Test Stock"><GUID>stock-1</GUID><PARTNO>TEST-1</PARTNO></STOCKITEM>',
+    "AzentaVoucherTypeImport": '<VOUCHERTYPE NAME="GST Sales"><PARENT>Sales</PARENT></VOUCHERTYPE>',
+    "DayBook": '<VOUCHER VCHTYPE="GST Sales"><GUID>voucher-1</GUID><DATE>20261208</DATE>'
+    '<VOUCHERNUMBER>TEST-1</VOUCHERNUMBER><PARTYLEDGERNAME>Test Dealer</PARTYLEDGERNAME>'
+    '<ALLLEDGERENTRIES.LIST><LEDGERNAME>Test Dealer</LEDGERNAME><AMOUNT>-300</AMOUNT></ALLLEDGERENTRIES.LIST></VOUCHER>',
+    "Bills Receivable": "",
+    "Bills Payable": "",
+}
+
+
+class Tally(BaseHTTPRequestHandler):
+    def do_POST(self):
+        xml = ET.fromstring(self.rfile.read(int(self.headers["Content-Length"])))
+        assert xml.findtext("./HEADER/TALLYREQUEST") in ("Export", "Export Data")
+        report = xml.findtext("./HEADER/ID") or xml.findtext(".//REPORTNAME")
+        if report != "AzentaConnectedCompanies":
+            assert xml.findtext(".//SVCURRENTCOMPANY") == company
+        if report == "DayBook":
+            assert xml.findtext(".//SVFROMDATE") and xml.findtext(".//SVTODATE")
+        requests.append(report)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/xml")
+        self.end_headers()
+        self.wfile.write(f"<ENVELOPE>{exports[report]}</ENVELOPE>".encode())
+
+
+def preview(path, settings):
+    payload = base64.b64encode(json.dumps(settings).encode()).decode()
+    path.write_text(f"<?php return json_decode(base64_decode('{payload}'), true);")
+    return subprocess.run(["php", "bin/tally-workstation.php", "--preview", str(path)], capture_output=True, text=True)
+
+
+with ThreadingHTTPServer(("127.0.0.1", 0), Tally) as server, TemporaryDirectory() as directory:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    path = Path(directory) / "tally-config.php"
+    config = {"company": company, "url": f"http://127.0.0.1:{server.server_port}", "encoding": "utf-8", "voucher_days": 90}
+    good = preview(path, config)
+    assert good.returncode == 0 and "3 records matched." in good.stdout, (good.stdout, good.stderr)
+    assert all(kind + ": 1" in good.stdout for kind in ("customer", "product", "bill")), good.stdout
+    assert requests == list(exports), requests
+    requests.clear()
+    wrong = preview(path, config | {"company": "Missing company"})
+    assert wrong.returncode == 1 and requests == ["AzentaConnectedCompanies"], (wrong.stderr, requests)
+    server.shutdown()
+
+print("Passed: read-only Tally export, exact company selection, nested ledger groups, custom invoice types and rolling dates.")

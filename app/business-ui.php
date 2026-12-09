@@ -576,7 +576,7 @@ function companySettingsPage(array $u): void {
         unset($_SESSION['tally_setup']);
         $template="<?php
 ".'return '.var_export(['workspace'=>(int)$u['org'],'azenta_company'=>$company,'azenta_url'=>'https://azenta.ashki.in',
-            'url'=>'http://127.0.0.1:9000','company'=>$profile['name'],'currency'=>'INR','connector_key'=>$setup['key']],true).';';
+            'url'=>'http://127.0.0.1:9000','company'=>$profile['name'],'currency'=>'INR','voucher_days'=>90,'connector_key'=>$setup['key']],true).';';
         echo '<p>Copy the configuration into a private PHP file on the Tally computer. Adjust the Tally company name if it differs from the name in Azenta.</p><pre class="source-data">'.h($template).'</pre>';
     }
     if ($profile['tally_key_hash']) {
@@ -588,7 +588,7 @@ function companySettingsPage(array $u): void {
     echo '<p><a href="/?p=tally_workstation">Download the Windows workstation connector</a></p>';
     echo '<ol><li>Extract the package on the computer that runs Tally. From the extracted folder, run <code>.\bin\Test-AzentaTally.ps1</code> in PowerShell to check port 9000.</li>';
     echo '<li>With PHP 8.2+ and SimpleXML, DOM and OpenSSL available, run <code>.\bin\Sync-AzentaTally.ps1 -ConfigPath "C:\path\private-tally-config.php"</code> to preview local record counts.</li>';
-    echo '<li>When the company and counts are correct, add <code>-Upload</code> to send the records. Windows Task Scheduler can repeat that command while Tally and the company are open.</li></ol>';
+    echo '<li>When the company and counts are correct, add <code>-Upload</code> to send the records. Then run <code>.\\bin\\Install-AzentaTallyTask.ps1 -ConfigPath "C:\\path\\private-tally-config.php"</code> to schedule syncing while Tally is open.</li></ol>';
     echo '<p><a href="/?p=imports&amp;company='.$company.'">Import a file or view the last sync</a></p></section>';
 }
 

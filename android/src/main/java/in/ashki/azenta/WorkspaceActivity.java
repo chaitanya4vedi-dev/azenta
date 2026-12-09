@@ -639,7 +639,7 @@ public final class WorkspaceActivity extends Activity {
                         if (pagination != null) listPages.put(view, pagination.optInt("page", 1));
                         drawBottom();
                         render(view, data);
-                        if (pagination != null && !"chat".equals(view)) paginationBar(body, view, view, pagination);
+                        if (pagination != null && !"chat".equals(view) && !"inbox".equals(view)) paginationBar(body, view, view, pagination);
                         if (navigate && changed) {
                             body.animate().cancel();
                             body.setAlpha(.86f);
@@ -706,28 +706,30 @@ public final class WorkspaceActivity extends Activity {
         LinearLayout.LayoutParams position = lp(-1, -2);
         position.topMargin = dp(12);
         position.bottomMargin = dp(8);
-        if (parent == body && !"task_discussion".equals(view)) parent.addView(panel, Math.min(3, parent.getChildCount()), position);
+        if (parent == body && !"task_discussion".equals(view) && !"inbox".equals(view)) {
+            parent.addView(panel, Math.min(3, parent.getChildCount()), position);
+        }
         else parent.addView(panel, position);
         panel.addView(txt("Page " + page + " of " + pages + " · " + total + " items", 14, INK, true));
-        LinearLayout controls = row();
-        panel.addView(controls, lp(-1, -2));
-        Button previous = action("Previous", () -> goToPage(view, key, page - 1));
-        previous.setEnabled(page > 1);
-        controls.addView(previous, new LinearLayout.LayoutParams(0, dp(48), 1));
-        Button next = action("Next", () -> goToPage(view, key, page + 1));
-        next.setEnabled(page < pages);
-        LinearLayout.LayoutParams nextPosition = new LinearLayout.LayoutParams(0, dp(48), 1);
-        nextPosition.setMarginStart(dp(8));
-        controls.addView(next, nextPosition);
+        if (pages > 1) {
+            Button previous = action("Previous", () -> goToPage(view, key, page - 1));
+            previous.setEnabled(page > 1);
+            Button next = action("Next", () -> goToPage(view, key, page + 1));
+            next.setEnabled(page < pages);
+            spacedActions(panel, previous, next);
+        }
         List<String> sizes = Arrays.asList("10", "25", "50", "100");
-        LinearLayout options = row();
-        panel.addView(options, lp(-1, -2));
-        addInlineAction(options, size + " per page", () ->
+        Button pageSize = action(size + " per page", () ->
                 showChoices("Items per page", sizes, null, sizes.indexOf(String.valueOf(size)), index -> {
                     listSizes.put(key, Integer.parseInt(sizes.get(index)));
                     goToPage(view, key, 1);
                 }));
-        if (pages > 2) addInlineAction(options, "Go to page", () -> {
+        styleFilter(pageSize, false);
+        if (pages <= 2) {
+            spacedActions(panel, pageSize);
+            return;
+        }
+        Button jump = action("Go to page", () -> {
             LinearLayout field = col();
             field.setPadding(dp(16), 0, dp(16), 0);
             EditText number = formField(field, "Page number", "1 to " + pages, String.valueOf(page), InputType.TYPE_CLASS_NUMBER, 10);
@@ -743,6 +745,27 @@ public final class WorkspaceActivity extends Activity {
                 } catch (NumberFormatException invalid) { number.setError("Enter a page from 1 to " + pages); }
             });
         });
+        styleFilter(jump, false);
+        spacedActions(panel, pageSize, jump);
+    }
+
+    private void spacedActions(LinearLayout parent, Button... buttons) {
+        var config = getResources().getConfiguration();
+        boolean stacked = config.screenWidthDp - 64 < 235 * Math.max(1f, config.fontScale);
+        LinearLayout group = stacked ? col() : row();
+        group.setGravity(Gravity.TOP);
+        group.setBaselineAligned(false);
+        LinearLayout.LayoutParams container = lp(-1, -2);
+        container.topMargin = dp(8);
+        parent.addView(group, container);
+        for (int i = 0; i < buttons.length; i++) {
+            Button button = buttons[i];
+            button.setMinHeight(dp(48));
+            LinearLayout.LayoutParams cell = stacked ? lp(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0 && stacked) cell.topMargin = dp(8);
+            else if (i > 0) cell.setMarginStart(dp(8));
+            group.addView(button, cell);
+        }
     }
     private void captureSession(HttpURLConnection connection) {
         for (Map.Entry<String,List<String>> header : connection.getHeaderFields().entrySet()) {
@@ -1312,8 +1335,12 @@ public final class WorkspaceActivity extends Activity {
                         }
                     }));
         }
-        addInlineAction(body, "Notification preferences", () -> openBusiness("/?p=notifications"));
-        if (unread > 0) addAction("Mark all as read", () -> post(fields("read_all_alerts"), null));
+        Button preferences = action("Notification preferences", () -> openBusiness("/?p=notifications"));
+        styleFilter(preferences, false);
+        if (unread > 0) spacedActions(body, preferences, action("Mark all as read", () -> post(fields("read_all_alerts"), null)));
+        else spacedActions(body, preferences);
+        JSONObject pagination = data.optJSONObject("pagination");
+        if (pagination != null) paginationBar(body, "inbox", "inbox", pagination);
         JSONArray items = data.optJSONArray("items");
         if (items == null || items.length() == 0) {
             empty(card(), unreadOnly ? "You’re caught up." : "No activity yet.");
@@ -1395,6 +1422,7 @@ public final class WorkspaceActivity extends Activity {
         }
         return switch (page == null ? "" : page) {
             case "team", "account" -> page;
+            case "activity" -> "inbox";
             default -> "home";
         };
     }

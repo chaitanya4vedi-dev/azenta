@@ -5,7 +5,24 @@ const ALERT_CATEGORIES = [
     'chat'=>'Chat', 'work'=>'Tasks & objectives', 'meetings'=>'Meetings',
     'collections'=>'Outstanding bills', 'quotations'=>'Quotations', 'privacy'=>'Privacy & grievances',
     'operations'=>'Platform operations', 'updates'=>'Android releases', 'licenses'=>'Workspace licenses',
+    'team'=>'Team membership', 'accounting'=>'Accounting imports',
 ];
+
+function workspaceAlertRecipients(int $org): array {
+    return array_column(rows('SELECT id FROM users WHERE org=? AND enabled=1',[$org]),'id');
+}
+
+function notifyAccountingBatch(int $org,int $company,string $companyName,array $changes): void {
+    $labels=['customer'=>'customer','vendor'=>'supplier','contact'=>'contact','product'=>'product','bill'=>'invoice'];
+    $parts=[];
+    foreach ($labels as $kind=>$label) {
+        if (!empty($changes[$kind])) $parts[]=$changes[$kind].' '.$label.($changes[$kind]===1?'':'s');
+    }
+    if (!$parts) return;
+    $visible=array_column(rows('SELECT id FROM users WHERE org=? AND enabled=1 AND (staff_company IS NULL OR staff_company=?)',[$org,$company]),'id');
+    addAlerts($visible,'accounting','Accounting data updated','/?p=catalog&company='.$company,$companyName.' · '.implode(', ',$parts));
+    addAlerts(array_diff(workspaceAlertRecipients($org),$visible),'accounting','Accounting data updated','/?p=activity','An accounting batch finished in your workspace.');
+}
 
 function licenseDaysRemaining(string $expires): int {
     return (int)(new DateTimeImmutable(indiaToday()))->diff(new DateTimeImmutable($expires))->format('%r%a');

@@ -54,6 +54,9 @@ function announceAndroidRelease(): ?int {
         || !is_readable($public.'/azenta-'.$version.'.apk')) return null;
     txn(function() use($version,$delivery) {
         if (!query('INSERT IGNORE INTO android_release_announcements(version,published) VALUES(?,UTC_TIMESTAMP())',[$version])->rowCount()) return;
+        query("UPDATE alerts SET read_at=UTC_TIMESTAMP() WHERE category='updates' AND kind='Azenta update available'
+            AND read_at IS NULL AND destination LIKE '/?p=app_update&id=%'
+            AND CAST(SUBSTRING_INDEX(destination,'=',-1) AS UNSIGNED)<?",[$version]);
         $users=array_column(rows('SELECT id FROM users WHERE enabled=1 ORDER BY id'),'id');
         $detail='Version 1.'.$version.($delivery==='direct'?' is ready to install.':' is available from the Azenta website.');
         addAlerts($users,'updates','Azenta update available','/?p=app_update&id='.$version,$detail);

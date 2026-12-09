@@ -170,13 +170,34 @@ function importAmount(mixed $value): int {
     return businessMoney($value,true);
 }
 
-function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?string $partyKind=null): array {
+function tallyHierarchy(SimpleXMLElement $xml,string $tag): array {
+    $parents=[];
+    foreach ($xml->xpath('//'.$tag)?:[] as $node) {
+        $name=trim((string)$node['NAME'])?:tallyTag($node,['NAME']);
+        if ($name==='') $name=trim((string)($node->xpath('./NAME.LIST/NAME')[0]??''));
+        if ($name!=='') $parents[strtolower($name)]=strtolower(tallyTag($node,['PARENT']));
+    }
+    return $parents;
+}
+
+function tallyAncestor(string $name,array $parents,array $types): ?string {
+    $name=strtolower(trim($name));
+    $seen=[];
+    while ($name!=='' && !isset($seen[$name])) {
+        if (isset($types[$name])) return $types[$name];
+        $seen[$name]=true;
+        $name=$parents[$name]??'';
+    }
+    return null;
+}
+
+function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?string $partyKind=null,array $groups=[]): array {
     $records=[];
     $ledgers=$xml->xpath('//LEDGER');
     foreach ($ledgers as $node) {
         $name=trim((string)($node['NAME']?:$node->NAME));
         $parent=(string)$node->PARENT;
-        $type=match(true) {
+        $type=tallyAncestor($parent,$groups,['sundry creditors'=>'vendor','sundry debtors'=>'customer'])??match(true) {
             stripos($parent,'creditor')!==false=>'vendor',
             stripos($parent,'debtor')!==false=>'customer',
             default=>in_array($kind,['customer','vendor','contact'],true)?$kind:null,
@@ -243,11 +264,12 @@ function tallyBillKey(string $kind,string $party,string $reference,string $date)
     return hash('sha256',strtolower(trim($kind)."\0".trim($party)."\0".trim($reference)."\0".$date));
 }
 
-function tallyVoucherRows(SimpleXMLElement $xml,string $currency): array {
+function tallyVoucherRows(SimpleXMLElement $xml,string $currency,array $types=[]): array {
     $records=[];
     foreach ($xml->xpath('//VOUCHER') as $voucher) {
-        $voucherType=strtolower(tallyTag($voucher,['VOUCHERTYPENAME'])?:trim((string)$voucher['VCHTYPE']));
-        if (!in_array($voucherType,['sales','purchase'],true) || strcasecmp((string)$voucher->ISCANCELLED,'Yes')===0) continue;
+        $sourceType=tallyTag($voucher,['VOUCHERTYPENAME'])?:trim((string)$voucher['VCHTYPE']);
+        $voucherType=tallyAncestor($sourceType,$types,['sales'=>'sales','purchase'=>'purchase']);
+        if (!$voucherType || strcasecmp((string)$voucher->ISCANCELLED,'Yes')===0 || strcasecmp((string)$voucher->ISOPTIONAL,'Yes')===0) continue;
         $kind=$voucherType==='sales'?'customer':'vendor';
         $party=tallyTag($voucher,['PARTYLEDGERNAME','PARTYNAME']);
         $date=tallyTag($voucher,['DATE','VOUCHERDATE']);
@@ -269,7 +291,8 @@ function tallyVoucherRows(SimpleXMLElement $xml,string $currency): array {
                 $records[]=['kind'=>'bill','external_id'=>tallyBillKey($kind,$party,$reference,$date),
                     'name'=>$reference,'party_id'=>$party,'party_name'=>$party,'party_kind'=>$kind,'currency'=>$currency,'amount'=>$amount,
                     'details'=>(string)$voucher->NARRATION,'invoice_date'=>$date,'voucher_number'=>$number,
-                    'voucher_guid'=>(string)$voucher->GUID,'voucher_type'=>$voucherType,'lines'=>$lines,'balance_unavailable'=>true];
+                    'voucher_guid'=>(string)$voucher->GUID,'voucher_type'=>$voucherType,'lines'=>$lines,'balance_unavailable'=>true]
+                    +(strcasecmp($sourceType,$voucherType)!==0?['voucher_type_name'=>$sourceType]:[]);
             }
         }
     }
@@ -318,17 +341,23 @@ function importBusinessRows(int $org,?int $actor,string $source,array $records,b
     return txn(function() use($org,$actor,$source,$catalog,$bills,$records,$receipt,$company) {
         $workspace=one('SELECT id,expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
         allow((bool)$workspace);
-        businessCompany($org,$company);
+        $profile=businessCompany($org,$company);
         if ($receipt!==null) {
             if ($workspace['expires']<indiaToday()) fail('The workspace is read-only.');
             $received=one('SELECT row_count FROM accounting_ingress WHERE org=? AND company=? AND digest=?',[$org,$company,$receipt]);
             if ($received) return (int)$received['row_count'];
         }
 
-        foreach ($catalog as $row) importCatalogRecord($org,$source,$row,$company);
-        foreach ($bills as $row) importBillRecord($org,$source,$row,$actor,$company);
+        $changes=[];
+        foreach ($catalog as $row) {
+            if (importCatalogRecord($org,$source,$row,$company)) $changes[$row['kind']]=($changes[$row['kind']]??0)+1;
+        }
+        foreach ($bills as $row) {
+            if (importBillRecord($org,$source,$row,$actor,$company)) $changes['bill']=($changes['bill']??0)+1;
+        }
         query('INSERT INTO business_imports(org,company,author,source,row_count,created) VALUES(?,?,?,?,?,UTC_TIMESTAMP())',[$org,$company,$actor,$source,count($records)]);
         if ($records) advanceBusinessWorkspace($org);
+        if ($changes) notifyAccountingBatch($org,$company,$profile['name'],$changes);
         if ($receipt!==null) query('INSERT INTO accounting_ingress(org,company,digest,received,row_count) VALUES(?,?,?,UTC_TIMESTAMP(),?)',[$org,$company,$receipt,count($records)]);
         return count($records);
     });
@@ -341,23 +370,52 @@ function importAttributes(array $row): string {
     return $json;
 }
 
-function importCatalogRecord(int $org,string $source,array $row,int $company): void {
-    if ($source==='tally' && in_array($row['kind'],['customer','vendor'],true) && $row['external_id']!==$row['name']) {
-        $keys=[$org,$company,$row['kind'],$row['external_id']];
-        if (!one("SELECT id FROM business_catalog WHERE org=? AND company=? AND kind=? AND source='tally' AND external_id=?",$keys)) {
-            query("UPDATE business_catalog SET external_id=? WHERE org=? AND company=? AND kind=? AND source='tally' AND external_id=? AND name=?",
-                [$row['external_id'],$org,$company,$row['kind'],$row['name'],$row['name']]);
-        }
+function importSameFields(array $current,array $fields): bool {
+    foreach ($fields as $column=>$value) {
+        $actual=$current[$column];
+        if ($column==='attributes') {
+            if (json_decode($actual,true,512,JSON_THROW_ON_ERROR)!=json_decode($value,true,512,JSON_THROW_ON_ERROR)) return false;
+        } elseif ($value===null ? $actual!==null : $actual===null || (string)$actual!==(string)$value) return false;
     }
-    $current=one('SELECT overrides FROM business_catalog WHERE org=? AND company=? AND kind=? AND source=? AND external_id=?',
-        [$org,$company,$row['kind'],$source,$row['external_id']]);
-    $effective=array_replace($row,json_decode($current['overrides']??'{}',true,512,JSON_THROW_ON_ERROR));
-    if ($source==='tally') $effective['tally_name']=$row['name'];
-    query('INSERT INTO business_catalog(org,company,kind,source,external_id,name,phone,email,details,attributes,updated) VALUES(?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE name=VALUES(name),phone=VALUES(phone),email=VALUES(email),details=VALUES(details),attributes=VALUES(attributes),updated=VALUES(updated)',
-        [$org,$company,$row['kind'],$source,$row['external_id'],importText($effective['name']??null,180,true),importText($effective['phone']??null,60),importText($effective['email']??null,254),importText($effective['details']??null,4000),importAttributes($effective)]);
+    return true;
 }
 
-function importBillRecord(int $org,string $source,array $row,?int $actor,int $company): void {
+function importCatalogRecord(int $org,string $source,array $row,int $company): bool {
+    $key=[$org,$company,$row['kind'],$source,$row['external_id']];
+    $current=one('SELECT * FROM business_catalog WHERE org=? AND company=? AND kind=? AND source=? AND external_id=?',$key);
+    $rekeyed=false;
+    if (!$current && $source==='tally' && $row['external_id']!==($row['name']??'')) {
+        $name=importText($row['name']??null,180,true);
+        $sku=$row['kind']==='product'?importText($row['sku']??null,160):'';
+        $legacy=rows("SELECT * FROM business_catalog WHERE org=? AND company=? AND kind=? AND source='tally'
+            AND (external_id=? OR (?<>'' AND external_id=?))
+            AND (name=? OR JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.tally_name'))=?) LIMIT 2",
+            [$org,$company,$row['kind'],$name,$sku,$sku,$name,$name]);
+        if (count($legacy)>1) fail('Multiple Tally records match this earlier item. Reconcile the existing records before importing.');
+        $current=$legacy[0]??null;
+        if ($current) {
+            $stored=json_decode($current['attributes'],true,512,JSON_THROW_ON_ERROR);
+            $oldSku=trim((string)($stored['sku']??''));
+            $newSku=trim((string)($row['sku']??''));
+            if ($row['kind']==='product' && $oldSku!=='' && $newSku!=='' && strcasecmp($oldSku,$newSku)!==0
+                && empty(json_decode($current['overrides']??'{}',true,512,JSON_THROW_ON_ERROR)['sku'])) {
+                fail('A Tally stock item matches an earlier name with a different SKU. Reconcile the item before importing.');
+            }
+            query('UPDATE business_catalog SET external_id=? WHERE id=?',[$row['external_id'],$current['id']]);
+            $rekeyed=true;
+        }
+    }
+    $effective=array_replace($row,json_decode($current['overrides']??'{}',true,512,JSON_THROW_ON_ERROR));
+    if ($source==='tally') $effective['tally_name']=$row['name'];
+    $fields=['name'=>importText($effective['name']??null,180,true),'phone'=>importText($effective['phone']??null,60),
+        'email'=>importText($effective['email']??null,254),'details'=>importText($effective['details']??null,4000),'attributes'=>importAttributes($effective)];
+    if ($current && importSameFields($current,$fields)) return $rekeyed;
+    query('INSERT INTO business_catalog(org,company,kind,source,external_id,name,phone,email,details,attributes,updated) VALUES(?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE name=VALUES(name),phone=VALUES(phone),email=VALUES(email),details=VALUES(details),attributes=VALUES(attributes),updated=VALUES(updated)',
+        [...$key,...array_values($fields)]);
+    return true;
+}
+
+function importBillRecord(int $org,string $source,array $row,?int $actor,int $company): bool {
     $reference=$row['external_id'];
     $title=importText(($row['name']??'')?:($row['source_invoice_number']??$row['source_bill_number']??$reference),180,true);
     $currency=businessCurrency(importText($row['currency']??null,3));
@@ -388,12 +446,31 @@ function importBillRecord(int $org,string $source,array $row,?int $actor,int $co
         if (!$party) fail('Invoice '.$reference.' references a party that has not been imported.');
     }
     $job=one("SELECT * FROM business_jobs WHERE org=? AND company=? AND kind='bill' AND source=? AND external_id=?",[$org,$company,$source,$reference]);
+    $rekeyed=false;
+    if (!$job && $source==='tally' && $party && !empty($row['invoice_date']) && $reference!==$title && strlen($title)<=160) {
+        $legacy=one("SELECT * FROM business_jobs WHERE org=? AND company=? AND kind='bill' AND source='tally'
+            AND party=? AND external_id=? AND title=?",[$org,$company,$party['id'],$title,$title]);
+        if ($legacy) {
+            $attributes=json_decode($legacy['attributes'],true,512,JSON_THROW_ON_ERROR);
+            $date=importDate($row['invoice_date']);
+            $legacyDate=importDate($attributes['invoice_date']??null);
+            if ($legacyDate===$date || ($legacyDate===null && empty($row['tally_amount_estimated']) && (int)$legacy['amount']===$amount && $legacy['currency']===$currency)) {
+                query('UPDATE business_jobs SET external_id=? WHERE id=?',[$reference,$legacy['id']]);
+                $job=$legacy;
+                $rekeyed=true;
+            } elseif ($legacyDate===null) {
+                fail('A Tally invoice matches an earlier reference without a confirmed date or amount. Reconcile the invoice before importing.');
+            }
+        }
+    }
     if ($job && !$balanceKnown) {
         $attributes=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
         unset($row['balance_unavailable']);
         $attributes=array_replace($attributes,array_diff_key($row,array_flip(IMPORT_COLUMNS)));
-        query('UPDATE business_jobs SET amount=?,details=?,attributes=? WHERE id=?',[$amount,$details?:$job['details'],importAttributes($attributes),$job['id']]);
-        return;
+        $fields=['amount'=>$amount,'details'=>$details?:$job['details'],'attributes'=>importAttributes($attributes)];
+        if (importSameFields($job,$fields)) return $rekeyed;
+        query('UPDATE business_jobs SET amount=?,details=?,attributes=? WHERE id=?',[...array_values($fields),$job['id']]);
+        return true;
     }
     $attributes=$job?json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR):[];
     if ($job && !empty($row['tally_amount_estimated']) && !empty($attributes['voucher_number'])) {
@@ -401,18 +478,22 @@ function importBillRecord(int $org,string $source,array $row,?int $actor,int $co
         $row['tally_amount_estimated']=false;
     }
     unset($attributes['balance_unavailable']);
-    $fields=[$title,$party['id']??null,$currency,$amount,$balance,$due,$details?:($job['details']??''),importAttributes(array_replace($attributes,$row))];
+    $fields=['title'=>$title,'party'=>$party['id']??null,'currency'=>$currency,'amount'=>$amount,'balance'=>$balance,'due'=>$due,
+        'details'=>$details?:($job['details']??''),'attributes'=>importAttributes(array_replace($attributes,$row))];
     if (!$job) {
-        query("INSERT INTO business_jobs(org,company,kind,source,external_id,title,party,currency,amount,balance,due,details,attributes,state,created) VALUES(?,?,'bill',?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())",[$org,$company,$source,$reference,...$fields,$balanceKnown?($balance?'Open':'Paid'):'Balance unknown']);
+        query("INSERT INTO business_jobs(org,company,kind,source,external_id,title,party,currency,amount,balance,due,details,attributes,state,created) VALUES(?,?,'bill',?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())",[$org,$company,$source,$reference,...array_values($fields),$balanceKnown?($balance?'Open':'Paid'):'Balance unknown']);
         $job=['id'=>db()->lastInsertId(),'org'=>$org,'company'=>$company,'kind'=>'bill','title'=>$title];
-        if ($balance) businessEvent($job,$actor,'Invoice imported');
-        return;
+        if ($balance) businessEvent($job,$actor,'Invoice imported',notify:false);
+        return true;
     }
     $state=$balance?(in_array($job['state'],['Paid','Balance unknown'],true)?'Open':$job['state']):'Paid';
+    $fields+=['state'=>$state,'promised'=>$balance?$job['promised']:null];
+    if (importSameFields($job,$fields)) return $rekeyed;
     query('UPDATE business_jobs SET title=?,party=?,currency=?,amount=?,balance=?,due=?,details=?,attributes=?,state=?,promised=? WHERE id=?',
-        [...$fields,$state,$balance?$job['promised']:null,$job['id']]);
+        [...array_values($fields),$job['id']]);
     if ((int)$job['balance']!==$balance || $job['due']!==$due || $job['currency']!==$currency) {
         $job['title']=$title;
-        businessEvent($job,$actor,$balance?'Invoice balance updated':'Invoice paid','Source balance '.$currency.' '.businessAmount($balance));
+        businessEvent($job,$actor,$balance?'Invoice balance updated':'Invoice paid','Source balance '.$currency.' '.businessAmount($balance),notify:false);
     }
+    return true;
 }

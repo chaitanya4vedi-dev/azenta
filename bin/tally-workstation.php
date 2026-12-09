@@ -27,10 +27,6 @@ try {
     if (!$preview && ($org<1 || !is_string($key) || strlen($key)<32 || empty($config['azenta_url']))) {
         throw new RuntimeException('Configure the Azenta workspace, URL and ingress key.');
     }
-    if (!tallyWorkstationCompanyIsLoaded($config)) {
-        fwrite(STDERR,"The configured company was not found. Open it in Tally and copy its exact name into the private configuration.\n");
-        exit(1);
-    }
     $records=[];
     foreach (tallyBusinessRows($config) as $record) {
         if (count($records)>=IMPORT_LIMIT) throw new RuntimeException('Tally returned more than the allowed import size.');
@@ -57,6 +53,6 @@ try {
     if (!isset($response['records'])) throw new RuntimeException('Unexpected Azenta response.');
     echo 'Azenta accepted '.(int)$response['records']." Tally records\n";
 } catch (Throwable $error) {
-    fwrite(STDERR,'Tally '.($preview?'preview':'synchronization').' failed ('.get_class($error)."). Check the company, HTTP settings and report formats.\n");
+    fwrite(STDERR,'Tally '.($preview?'preview':'synchronization').' failed ('.get_class($error)."). Check that the exact configured company is open, the local HTTP listener is enabled and the export reports are available.\n");
     exit(1);
 }
