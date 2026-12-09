@@ -75,6 +75,10 @@ final class WorkspaceIcon extends View {
                 canvas.drawCircle(10, 10, 6, paint);
                 line(canvas, 14.5f, 14.5f, 21, 21);
             }
+            case "refresh" -> {
+                canvas.drawArc(4, 4, 20, 20, 25, 295, false, paint);
+                line(canvas, 19, 3, 19, 8, 14, 8);
+            }
             case "menu" -> {
                 line(canvas, 4, 6, 20, 6);
                 line(canvas, 4, 12, 20, 12);

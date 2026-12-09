@@ -12,7 +12,7 @@ function form(string $op,array $hidden=[],bool $upload=false): void {
     foreach (['action'=>$op,'csrf'=>$_SESSION['csrf']]+$hidden as $k=>$v) echo '<input type="hidden" name="'.h($k).'" value="'.h($v).'">';
 }
 function endform(string $label): void { echo '<button type="submit">'.h($label).'</button></form>'; }
-function webPagination(array $page,string $key='page',string $label='Results',?array $query=null,string $anchor=''): void {
+function webPagination(array $page,string $key='page',string $label='Results',?array $query=null,string $anchor='',string $unit=''): void {
     $sizeKey=$key==='page'?'size':$key.'_size';
     $query=array_filter($query??$_GET,'is_scalar');
     unset($query[$key],$query[$sizeKey]);
@@ -23,7 +23,7 @@ function webPagination(array $page,string $key='page',string $label='Results',?a
     };
     echo '<nav class="pagination" aria-label="'.h($label.' pagination').'"><div class="pagination-summary">';
     echo '<strong>Page '.$current.' of '.$last.'</strong><small>';
-    echo $page['total']?number_format($page['offset']+1).'–'.number_format(min($page['total'],$page['offset']+$size)).' of '.number_format($page['total']):'0 results';
+    echo $page['total']?number_format($page['offset']+1).'–'.number_format(min($page['total'],$page['offset']+$size)).' of '.number_format($page['total']).($unit?' '.h($unit):''):'0 results';
     echo '</small></div><div class="pagination-links">';
     if ($current>1) $link('Previous',$current-1,' rel="prev"'); else echo '<span aria-disabled="true">Previous</span>';
     if ($last>1) {

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const IMPORT_LIMIT=10000;
-const IMPORT_COLUMNS=['kind','external_id','name','phone','email','details','party_id','party_kind','currency','amount','balance','due'];
+const IMPORT_COLUMNS=['kind','external_id','name','phone','email','details','party_id','party_kind','currency','amount','balance','due','invoice_date'];
 const TALLY_STOCK_DETAILS=['alias'=>'Alias','standard_selling_rate'=>'StandardPrice',
     'standard_cost_rate'=>'StandardCost','opening_rate'=>'OpeningRate','opening_value'=>'OpeningValue'];
 const TALLY_PARTY_DETAILS=['mailing_name'=>'MailingName','city'=>'City','state'=>'LedStateName',
@@ -35,6 +35,7 @@ function importHeader(string $name): string {
         'description','notes','specifications'=>'details',
         'party_external_id','ledger_id','customer_reference','vendor_reference'=>'party_id',
         'due_date','invoice_date_due','payment_due_date','due_on','due_as_on','bill_due_date'=>'due',
+        'bill_date','document_date','issued_on','issue_date','voucher_date','invoice_date'=>'invoice_date',
         'outstanding','outstanding_amount','pending_amount','amount_residual','amount_due','balance_due','closing_balance','outstanding_balance','open_balance','pending','closing_amount','balance_amount','residual_amount'=>'balance',
         'total','total_amount','invoice_amount','bill_amount','amount_total','original_amount','opening_amount','gross_amount','opening_balance','opening_bill_amount'=>'amount',
         'currency_code'=>'currency',
@@ -155,7 +156,7 @@ function excelImportRows(string $path,int $sheetNumber=1): Generator {
     } finally { $zip->close(); }
 }
 
-function importDate(mixed $value): ?string {
+function importDate(mixed $value,string $label='due date'): ?string {
     if ($value===null || $value===false || $value==='') return null;
     $value=importText($value,32);
     if (ctype_digit($value) && (int)$value>=61 && (int)$value<=2958465 && strlen($value)<8) {
@@ -165,7 +166,7 @@ function importDate(mixed $value): ?string {
         $date=DateTimeImmutable::createFromFormat('!'.$format,$value);
         if ($date && strcasecmp($date->format($format),$value)===0 && (int)$date->format('Y')>=1000) return $date->format('Y-m-d');
     }
-    fail('An invoice has an invalid due date. Use YYYY-MM-DD.');
+    fail('An invoice has an invalid '.$label.'. Use YYYY-MM-DD.');
 }
 
 function importAmount(mixed $value): int {
@@ -231,7 +232,7 @@ function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?st
             $product=['external_id'=>(string)$node->GUID?:$name,'name'=>$name,'details'=>(string)$node->DESCRIPTION,
                 'sku'=>$partNumber,'group'=>(string)$node->PARENT,'category'=>(string)$node->CATEGORY,
                 'unit'=>(string)$node->BASEUNITS,'additional_units'=>(string)$node->ADDITIONALUNITS,
-                'hsn'=>(string)$node->GSTHSNCODE,'opening_balance'=>(string)$node->OPENINGBALANCE,
+                'hsn'=>tallyStockHsn($node),'opening_balance'=>(string)$node->OPENINGBALANCE,
                 'closing_balance'=>(string)$node->CLOSINGBALANCE];
             if ($name!=='') $records[]=['kind'=>'product']+$product+tallyDetailFields($node,TALLY_STOCK_DETAILS);
         }
@@ -273,8 +274,28 @@ function tallyTag(SimpleXMLElement $node,array $names): string {
     return '';
 }
 
+function tallyStockHsn(SimpleXMLElement $item): string {
+    $direct=tallyTag($item,['GSTHSNCODE','HSNCODE']);
+    if (preg_match('/^(?:\d{4}|\d{6}|\d{8})$/D',$direct)) return $direct;
+    $today=indiaToday();
+    foreach (['HSNDETAILS.LIST','GSTDETAILS.LIST'] as $history) {
+        $effective=[];
+        foreach ($item->xpath('./'.$history) as $detail) {
+            try { $from=importDate(tallyTag($detail,['APPLICABLEFROM']),'HSN effective date')??''; }
+            catch (InputError) { continue; }
+            if ($from<=$today) $effective[$from]=tallyTag($detail,['HSNCODE','HSN']);
+        }
+        if (!$effective) continue;
+        krsort($effective,SORT_STRING);
+        $code=reset($effective);
+        if (preg_match('/^(?:\d{4}|\d{6}|\d{8})$/D',$code)) return $code;
+        if ($code!=='') return '';
+    }
+    return '';
+}
+
 function tallyBillKey(string $kind,string $party,string $reference,string $date): string {
-    $date=importDate($date)??'';
+    $date=importDate($date,'invoice date')??'';
     return hash('sha256',strtolower(trim($kind)."\0".trim($party)."\0".trim($reference)."\0".$date));
 }
 
@@ -378,7 +399,7 @@ function importBusinessRows(int $org,?int $actor,string $source,array $records,b
 }
 
 function importAttributes(array $row): string {
-    $attributes=array_diff_key($row,array_flip(IMPORT_COLUMNS));
+    $attributes=array_diff_key($row,array_flip(IMPORT_COLUMNS))+array_intersect_key($row,['invoice_date'=>true]);
     $json=json_encode($attributes,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
     if (strlen($json)>32000) fail('A source record has too many additional attributes.');
     return $json;
@@ -450,6 +471,7 @@ function importBillRecord(int $org,string $source,array $row,?int $actor,int $co
     $balanceKnown=empty($row['balance_unavailable']);
     $balance=$balanceKnown?importAmount($row['balance']??null):0;
     $due=importDate($row['due']??null);
+    $invoiceDate=importDate($row['invoice_date']??null,'invoice date');
     $details=importText($row['details']??null,4000);
     $party=null;
     $partyReference=importText($row['party_id']??null,160);
@@ -479,9 +501,8 @@ function importBillRecord(int $org,string $source,array $row,?int $actor,int $co
             AND party=? AND external_id=? AND title=?",[$org,$company,$party['id'],$title,$title]);
         if ($legacy) {
             $attributes=json_decode($legacy['attributes'],true,512,JSON_THROW_ON_ERROR);
-            $date=importDate($row['invoice_date']);
-            $legacyDate=importDate($attributes['invoice_date']??null);
-            if ($legacyDate===$date || ($legacyDate===null && empty($row['tally_amount_estimated']) && (int)$legacy['amount']===$amount && $legacy['currency']===$currency)) {
+            $legacyDate=$legacy['invoice_date']??importDate($attributes['invoice_date']??null,'invoice date');
+            if ($legacyDate===$invoiceDate || ($legacyDate===null && empty($row['tally_amount_estimated']) && (int)$legacy['amount']===$amount && $legacy['currency']===$currency)) {
                 query('UPDATE business_jobs SET external_id=? WHERE id=?',[$reference,$legacy['id']]);
                 $job=$legacy;
                 $rekeyed=true;
@@ -490,13 +511,14 @@ function importBillRecord(int $org,string $source,array $row,?int $actor,int $co
             }
         }
     }
+    $invoiceDate??=$job['invoice_date']??null;
     if ($job && !$balanceKnown) {
         $attributes=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
         unset($row['balance_unavailable']);
         $attributes=array_replace($attributes,array_diff_key($row,array_flip(IMPORT_COLUMNS)));
-        $fields=['amount'=>$amount,'details'=>$details?:$job['details'],'attributes'=>importAttributes($attributes)];
+        $fields=['amount'=>$amount,'details'=>$details?:$job['details'],'attributes'=>importAttributes($attributes),'invoice_date'=>$invoiceDate];
         if (importSameFields($job,$fields)) return $rekeyed;
-        query('UPDATE business_jobs SET amount=?,details=?,attributes=? WHERE id=?',[...array_values($fields),$job['id']]);
+        query('UPDATE business_jobs SET amount=?,details=?,attributes=?,invoice_date=? WHERE id=?',[...array_values($fields),$job['id']]);
         return true;
     }
     $attributes=$job?json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR):[];
@@ -506,9 +528,9 @@ function importBillRecord(int $org,string $source,array $row,?int $actor,int $co
     }
     unset($attributes['balance_unavailable']);
     $fields=['title'=>$title,'party'=>$party['id']??null,'currency'=>$currency,'amount'=>$amount,'balance'=>$balance,'due'=>$due,
-        'details'=>$details?:($job['details']??''),'attributes'=>importAttributes(array_replace($attributes,$row))];
+        'details'=>$details?:($job['details']??''),'attributes'=>importAttributes(array_replace($attributes,$row)),'invoice_date'=>$invoiceDate];
     if (!$job) {
-        query("INSERT INTO business_jobs(org,company,kind,source,external_id,title,party,currency,amount,balance,due,details,attributes,state,created) VALUES(?,?,'bill',?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())",[$org,$company,$source,$reference,...array_values($fields),$balanceKnown?($balance?'Open':'Paid'):'Balance unknown']);
+        query("INSERT INTO business_jobs(org,company,kind,source,external_id,title,party,currency,amount,balance,due,details,attributes,invoice_date,state,created) VALUES(?,?,'bill',?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())",[$org,$company,$source,$reference,...array_values($fields),$balanceKnown?($balance?'Open':'Paid'):'Balance unknown']);
         $job=['id'=>db()->lastInsertId(),'org'=>$org,'company'=>$company,'kind'=>'bill','title'=>$title];
         if ($balance) businessEvent($job,$actor,'Invoice imported',notify:false);
         return true;
@@ -516,7 +538,7 @@ function importBillRecord(int $org,string $source,array $row,?int $actor,int $co
     $state=$balance?(in_array($job['state'],['Paid','Balance unknown'],true)?'Open':$job['state']):'Paid';
     $fields+=['state'=>$state,'promised'=>$balance?$job['promised']:null];
     if (importSameFields($job,$fields)) return $rekeyed;
-    query('UPDATE business_jobs SET title=?,party=?,currency=?,amount=?,balance=?,due=?,details=?,attributes=?,state=?,promised=? WHERE id=?',
+    query('UPDATE business_jobs SET title=?,party=?,currency=?,amount=?,balance=?,due=?,details=?,attributes=?,invoice_date=?,state=?,promised=? WHERE id=?',
         [...array_values($fields),$job['id']]);
     if ((int)$job['balance']!==$balance || $job['due']!==$due || $job['currency']!==$currency) {
         $job['title']=$title;

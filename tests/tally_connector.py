@@ -18,7 +18,9 @@ exports = {
     "AzentaLedgerImport": '<LEDGER NAME="Test Dealer"><GUID>party-1</GUID><PARENT>Dealer Accounts</PARENT>'
     '<PINCODE>700001</PINCODE><LEDSTATENAME>West Bengal</LEDSTATENAME></LEDGER>',
     "AzentaStockItemImport": '<STOCKITEM NAME="Test Stock"><GUID>stock-1</GUID><PARTNO>TEST-1</PARTNO>'
-    '<ALIAS>Stock alias</ALIAS><OPENINGVALUE>1000</OPENINGVALUE></STOCKITEM>',
+    '<ALIAS>Stock alias</ALIAS><OPENINGVALUE>1000</OPENINGVALUE><GSTHSNCODE>Not Found</GSTHSNCODE>'
+    '<HSNDETAILS.LIST><APPLICABLEFROM>20200101</APPLICABLEFROM><HSNCODE>8471</HSNCODE></HSNDETAILS.LIST>'
+    '<HSNDETAILS.LIST><APPLICABLEFROM>20990101</APPLICABLEFROM><HSNCODE>1234</HSNCODE></HSNDETAILS.LIST></STOCKITEM>',
     "AzentaVoucherTypeImport": '<VOUCHERTYPE NAME="GST Sales"><PARENT>Sales</PARENT></VOUCHERTYPE>',
     "DayBook": '<VOUCHER VCHTYPE="GST Sales"><GUID>voucher-1</GUID><DATE>20261208</DATE>'
     '<VOUCHERNUMBER>TEST-1</VOUCHERNUMBER><PARTYLEDGERNAME>Test Dealer</PARTYLEDGERNAME>'
@@ -41,7 +43,7 @@ class Tally(BaseHTTPRequestHandler):
         if report == "AzentaLedgerImport":
             assert "PinCode" in methods and "LedStateName" in methods
         if report == "AzentaStockItemImport":
-            assert "Alias" in methods and "OpeningValue" in methods
+            assert "Alias" in methods and "OpeningValue" in methods and "HSNDetails" in methods
         requests.append(report)
         self.send_response(200)
         self.send_header("Content-Type", "text/xml")
@@ -63,7 +65,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Tally) as server, TemporaryDirectory(
     assert good.returncode == 0 and "3 records matched." in good.stdout, (good.stdout, good.stderr)
     assert all(kind + ": 1" in good.stdout for kind in ("customer", "product", "bill")), good.stdout
     assert all(field + ": 1/1 populated" in good.stdout
-               for field in ("postal_code", "state", "alias", "opening_value")), good.stdout
+               for field in ("postal_code", "state", "alias", "opening_value", "hsn")), good.stdout
     assert "700001" not in good.stdout and "Stock alias" not in good.stdout
     assert requests == list(exports), requests
     requests.clear()

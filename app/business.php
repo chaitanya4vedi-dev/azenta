@@ -292,7 +292,8 @@ function businessAction(array $u,string $op): never {
             $currency=businessCurrency(field('currency',3));
             $title=field('title');
             $due=$kind==='bill'?day('due'):null;
-            query("INSERT INTO business_jobs(org,company,kind,source,external_id,title,party,product,currency,amount,balance,due,details,attributes,created) VALUES(?,?,?,'manual',?,?,?,?,?,?,?,?,?,JSON_OBJECT(),UTC_TIMESTAMP())",[$org,$company,$kind,$reference,$title,$party?:null,$product,$currency,$amount,$amount,$due,field('details',4000,true)]);
+            $invoiceDate=$kind==='bill'?importDate($_POST['invoice_date']??null,'invoice date'):null;
+            query("INSERT INTO business_jobs(org,company,kind,source,external_id,title,party,product,currency,amount,balance,due,invoice_date,details,attributes,created) VALUES(?,?,?,'manual',?,?,?,?,?,?,?,?,?,?,JSON_OBJECT(),UTC_TIMESTAMP())",[$org,$company,$kind,$reference,$title,$party?:null,$product,$currency,$amount,$amount,$due,$invoiceDate,field('details',4000,true)]);
             $id=(int)db()->lastInsertId();
             saveBusinessAssignees($id,businessAssignees($u,$company));
             businessEvent(businessJob($u,$id,$kind),$actor,$kind==='bill'?'Bill created':'Pricing request created');

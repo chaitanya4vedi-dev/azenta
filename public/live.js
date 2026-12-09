@@ -302,41 +302,56 @@ if (businessFeed) {
   const {businessId, businessRefresh} = businessFeed.dataset;
   const endpoint = '/?p=business_revision&id=' + encodeURIComponent(businessId)
     + '&kind=' + encodeURIComponent(businessRefresh);
+  const refreshButton = businessFeed.querySelector('[data-business-refresh-button]');
+  const status = businessFeed.querySelector('[data-business-refresh-status]');
   let refreshing = false;
-  async function refreshBusinessRecord() {
+  async function refreshBusinessRecord(manual = false) {
     if (refreshing || document.hidden) return;
     refreshing = true;
+    if (manual) status.textContent = 'Refreshing…';
+    refreshButton.disabled = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    const options = {cache: 'no-store', signal: controller.signal};
     try {
-      const response = await fetch(endpoint, {signal: AbortSignal.timeout(6500)});
-      if (response.status === 401 || response.status === 422) {
-        location.reload();
-        return;
+      if (!manual) {
+        const response = await fetch(endpoint, options);
+        if (response.status === 401 || response.status === 422) {
+          status.textContent = 'Reopen this screen to continue.';
+          return;
+        }
+        if (!response.ok) throw new Error('Revision check failed');
+        const {revision} = await response.json();
+        if (revision <= Number(businessFeed.dataset.businessRevision)) return;
       }
-      if (!response.ok) return;
-      const {revision} = await response.json();
-      if (revision <= Number(businessFeed.dataset.businessRevision)) return;
-      const page = await fetch(location.pathname + location.search, {signal: AbortSignal.timeout(6500)});
-      if (!page.ok) return;
+      const page = await fetch(location.pathname + location.search, options);
+      if (!page.ok) throw new Error('Page refresh failed');
       const updated = new DOMParser().parseFromString(await page.text(), 'text/html');
       const next = updated.querySelector('[data-business-refresh]');
-      if (!next || next.dataset.businessId !== businessId || next.dataset.businessRefresh !== businessRefresh) return;
+      if (!next || next.dataset.businessId !== businessId || next.dataset.businessRefresh !== businessRefresh) {
+        status.textContent = 'Reopen this screen to continue.';
+        return;
+      }
       for (const section of document.querySelectorAll('[data-refresh-section]')) {
         const fresh = updated.querySelector('[data-refresh-section="' + section.dataset.refreshSection + '"]');
         if (fresh) section.replaceChildren(...fresh.childNodes);
       }
       businessFeed.dataset.businessRevision = next.dataset.businessRevision;
-      if (businessId !== '0') {
-        businessFeed.hidden = false;
-        businessFeed.textContent = 'New activity loaded. Refresh the page to use updated values in an open form.';
-      }
+      status.textContent = manual ? 'Up to date.' : 'Records updated.';
     } catch {
-      // A temporary connection issue is retried on the next poll.
+      if (manual) status.textContent = 'Could not refresh. Try again.';
     } finally {
+      clearTimeout(timeout);
+      refreshButton.disabled = false;
       refreshing = false;
     }
   }
-  setInterval(refreshBusinessRecord, 5000);
-  document.addEventListener('visibilitychange', refreshBusinessRecord);
+  refreshButton.addEventListener('click', () => refreshBusinessRecord(true));
+  const checkForChanges = () => refreshBusinessRecord();
+  setInterval(checkForChanges, 5000);
+  document.addEventListener('visibilitychange', checkForChanges);
+  document.addEventListener('azenta-business-resume', checkForChanges);
+  window.addEventListener('online', checkForChanges);
 }
 document.addEventListener('click', async event => {
   const link = event.target.closest?.('a[data-contact-tap]');

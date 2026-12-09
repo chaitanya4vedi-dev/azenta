@@ -90,7 +90,8 @@ function odooBusinessRows(array $config): Generator {
         ['id','name','move_type','partner_id','currency_id','amount_total','amount_residual','invoice_date','invoice_date_due','payment_state','ref'],$context) as $row) {
         yield ['kind'=>'bill','external_id'=>$row['id'],'name'=>$row['name'],'party_id'=>$row['partner_id'][0]??'',
             'party_name'=>$row['partner_id'][1]??'','party_kind'=>$row['move_type']==='in_invoice'?'vendor':'customer',
-            'currency'=>$row['currency_id'][1]??'','amount'=>$row['amount_total'],'balance'=>$row['amount_residual'],'due'=>$row['invoice_date_due'],'odoo'=>$row];
+            'currency'=>$row['currency_id'][1]??'','amount'=>$row['amount_total'],'balance'=>$row['amount_residual'],'due'=>$row['invoice_date_due'],
+            'invoice_date'=>$row['invoice_date']??null,'odoo'=>$row];
     }
 }
 
@@ -136,7 +137,8 @@ function zohoBusinessRows(array $config): Generator {
             if (in_array(strtolower($row['status']??''),['draft','void'],true)) continue;
             yield ['kind'=>'bill','external_id'=>$prefix.'-'.$row[$prefix.'_id'],'name'=>$row[$prefix.'_number'],
                 'party_kind'=>$kind,'party_id'=>$row[$kind.'_id']??'','party_name'=>$row[$kind.'_name']??'',
-                'currency'=>$row['currency_code']??$config['currency'],'amount'=>$row['total'],'balance'=>$row['balance'],'due'=>$row['due_date']??'','zoho'=>$row];
+                'currency'=>$row['currency_code']??$config['currency'],'amount'=>$row['total'],'balance'=>$row['balance'],'due'=>$row['due_date']??'',
+                'invoice_date'=>$row['date']??null,'zoho'=>$row];
         }
     }
 }
@@ -166,7 +168,7 @@ function tallyBusinessRows(array $config): Generator {
     $groups=tallyHierarchy(tallyCollection($config,'Groups','Group',['Name','Parent'],$variables),'GROUP');
     $ledgers=tallyCollection($config,'Ledgers','Ledger',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN',...array_values(TALLY_PARTY_DETAILS)],$variables);
     yield from tallyExportRows($ledgers,'combined',$currency,groups:$groups);
-    $stock=tallyCollection($config,'Stock Items','Stock Item',['Name','GUID','Parent','Category','PartNo','Description','BaseUnits','AdditionalUnits','GSTHSNCode','OpeningBalance','ClosingBalance',...array_values(TALLY_STOCK_DETAILS)],$variables);
+    $stock=tallyCollection($config,'Stock Items','Stock Item',['Name','GUID','Parent','Category','PartNo','Description','BaseUnits','AdditionalUnits','GSTHSNCode','HSNDetails','GSTDetails','OpeningBalance','ClosingBalance',...array_values(TALLY_STOCK_DETAILS)],$variables);
     yield from tallyExportRows($stock,'product',$currency);
     $window=tallyVoucherWindow($config);
     if ($window) {

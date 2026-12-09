@@ -434,11 +434,17 @@ admin.commit_accounting(admin.accounting_upload("tally", "auto", "invoice.xml", 
 bills_with_voucher = admin.request("/?p=bills")
 assert len(re.findall(r'p=bill&amp;id=\d+">XML invoice', bills_with_voucher)) == 1
 xml_bill = re.search(r'p=bill&amp;id=(\d+)">XML invoice', bills_with_voucher)[1]
-assert "1,250.00 of 5,000.00" in admin.request("/?p=bill&id=" + xml_bill)
-admin.commit_accounting(admin.accounting_upload("tally", "auto", "next-invoice.xml", voucher.replace(b"XML invoice", b"Later voucher")), "combined")
+invoice_detail = admin.request("/?p=bill&id=" + xml_bill)
+assert "1,250.00 of 5,000.00" in invoice_detail and "<dt>Invoice date</dt><dd>5 Dec 2026</dd>" in invoice_detail
+later_voucher = voucher.replace(b"XML invoice", b"Later voucher").replace(b"20261205", b"20261207")
+admin.commit_accounting(admin.accounting_upload("tally", "auto", "next-invoice.xml", later_voucher), "combined")
 all_invoices = admin.request("/?p=bills&filter=all")
 assert "Later voucher" in all_invoices and "Balance unknown" in all_invoices
 assert "Later voucher" not in admin.request("/?p=bills")
+recent_invoices = admin.request("/?p=bills&filter=all&date_type=invoice&date_from=2026-12-06&date_to=2026-12-08")
+assert "Later voucher" in recent_invoices and "XML invoice" not in recent_invoices
+due_invoices = admin.request("/?p=bills&filter=all&date_type=due&date_from=2026-12-05")
+assert "Later voucher" not in due_invoices
 
 xlsx = io.BytesIO()
 with zipfile.ZipFile(xlsx, "w") as book:
@@ -699,6 +705,7 @@ catalog_one = admin.request(catalog_url + "&page=1&size=10")
 catalog_two = admin.request(catalog_url + "&page=2&size=10")
 catalog_last = admin.request(catalog_url + "&page=999999&size=10")
 assert "Page 1 of 3" in catalog_one and "1–10 of 23" in catalog_one
+assert "23 matching records" in catalog_one and "Clear filters" in catalog_one and 'data-business-refresh-button' in catalog_one
 assert "Page 2 of 3" in catalog_two and "11–20 of 23" in catalog_two
 assert "Page 3 of 3" in catalog_last and "21–23 of 23" in catalog_last
 assert 'rel="prev"' not in catalog_one and 'rel="next"' not in catalog_last

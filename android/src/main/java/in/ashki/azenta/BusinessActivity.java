@@ -48,6 +48,7 @@ public final class BusinessActivity extends Activity {
             "chat", "objective", "task_discussion", "meetings", "app_update"));
     private WebView web;
     private View quoteActions;
+    private View refreshAction;
     private long quotationId;
     private final ExecutorService pdfWorker = Executors.newSingleThreadExecutor();
     private Future<?> pdfDownload;
@@ -99,6 +100,10 @@ public final class BusinessActivity extends Activity {
         title.setCompoundDrawablesRelative(mark, null, null, null);
         title.setCompoundDrawablePadding(dp(6));
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        refreshAction = WorkspaceIcon.toolbarButton(this, "refresh", "Refresh records", () ->
+                web.evaluateJavascript("document.querySelector('[data-business-refresh-button]')?.click()", null));
+        refreshAction.setVisibility(View.GONE);
+        bar.addView(refreshAction, new LinearLayout.LayoutParams(dp(48), dp(48)));
         quoteActions = WorkspaceIcon.toolbarButton(this, "print", "Quotation PDF options", this::showQuotationActions);
         quoteActions.setVisibility(View.GONE);
         bar.addView(quoteActions, new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -180,6 +185,7 @@ public final class BusinessActivity extends Activity {
                 cancelPdfDownload();
                 quotationId = 0;
                 quoteActions.setVisibility(View.GONE);
+                refreshAction.setVisibility(View.GONE);
             }
 
             @Override public void onPageFinished(WebView view, String url) {
@@ -188,6 +194,14 @@ public final class BusinessActivity extends Activity {
                 quotationId = sameOrigin(page) && "/".equals(page.getPath()) && "quote_document".equals(page.getQueryParameter("p"))
                         ? quoteId(page) : 0;
                 quoteActions.setVisibility(quotationId > 0 ? View.VISIBLE : View.GONE);
+                if (sameOrigin(page)) {
+                    view.evaluateJavascript("Boolean(document.querySelector('[data-business-refresh-button]'))", available -> {
+                        if (!isDestroyed() && url.equals(view.getUrl()) && "true".equals(available)) {
+                            refreshAction.setVisibility(View.VISIBLE);
+                            view.evaluateJavascript("document.documentElement.classList.add('native-business-toolbar')", null);
+                        }
+                    });
+                }
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -355,6 +369,14 @@ public final class BusinessActivity extends Activity {
                 String result = message;
                 runOnUiThread(() -> toast(result));
             });
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        String current = web == null ? null : web.getUrl();
+        if (current != null && sameOrigin(Uri.parse(current))) {
+            web.evaluateJavascript("document.dispatchEvent(new Event('azenta-business-resume'))", null);
         }
     }
 
