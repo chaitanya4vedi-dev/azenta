@@ -344,7 +344,7 @@ public final class WorkspaceActivity extends Activity {
             menuRow(sheet, menu, "Search workspace", "Products, companies and assigned work", "search", this::openWorkspaceSearch);
             menuRow(sheet, menu, "Outstanding bills", "Collections and payment promises", "inbox", () -> openBusiness("/?p=bills"));
             menuRow(sheet, menu, "Quotations", "Pricing requests and supplier offers", "tasks", () -> openBusiness("/?p=quotes"));
-            if (!employee || user().optBoolean("companyReview")) {
+            if (user().optBoolean("catalogAccess", !employee || user().optBoolean("companyReview"))) {
                 menuRow(sheet, menu, "Catalog", "Products, customers and vendors", "search", () -> openBusiness("/?p=catalog"));
             }
             if ("Admin".equals(user().optString("role"))) {

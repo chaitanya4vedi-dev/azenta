@@ -578,6 +578,25 @@ second_quote_list = admin.request("/?p=quotes&company=" + company)
 second_product = re.search(r'<option value="(\d+)">Lenovo Workstation · Product', second_quote_list)[1]
 second_customer = re.search(r'<option value="(\d+)">Orbit Industries · Customer', second_quote_list)[1]
 assert second_product != product_id
+assert json.loads(company_member.request('/?p=api&view=account'))['user']['catalogAccess']
+company_catalog = company_member.request('/?p=catalog')
+assert 'Agile Innotech Fixture' in company_catalog and 'Add a catalog entry' not in company_catalog
+assert 'Lenovo Workstation' in company_member.request('/?p=catalog&q=workstation+lenovo')
+company_item = company_member.request(f'/?p=catalog_item&id={second_product}')
+assert 'Product details' in company_item and 'Edit product details' not in company_item
+assert 'data-refresh-section="catalog-detail"' in company_item
+assert json.loads(company_member.request(f'/?p=business_revision&kind=catalog_item&id={second_product}'))['revision'] > 0
+company_member.request(f'/?p=catalog_item&id={product_id}', expected=422)
+company_member.request(f'/?p=business_revision&kind=catalog_item&id={product_id}', expected=422)
+assert not json.loads(company_member.request('/?p=business_lookup&scope=all&q=North+Vendor'))['items']
+company_member.post(f'/?p=catalog_item&id={second_product}', 'business_catalog', expected=422,
+                    kind='product', record=second_product, company_id=company, name='Unauthorized edit')
+admin.post('/?p=catalog', 'business_company_switch', page='catalog', selected_company=company)
+other_session = Browser()
+other_session.post('/?p=login', 'login', email=json.loads(admin.request('/?p=api&view=account'))['user']['email'], password=password)
+assert 'Agile Innotech Fixture' in other_session.request('/?p=catalog')
+admin.post('/?p=catalog', 'business_company_switch', page='catalog', selected_company=0)
+assert 'Agile Innotech Fixture' not in other_session.request('/?p=catalog')
 admin.post("/?p=quotes&company=" + company, "business_create", expected=422, company_id=company,
            kind="quote", party=second_customer, product=product_id, title="Wrong company", currency="INR")
 new_quote = admin.post("/?p=quotes&company=" + company, "business_create", company_id=company,

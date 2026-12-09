@@ -152,8 +152,9 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
 .company-picker-action { flex:none; font-size:.8rem; font-weight:750; color:var(--green); }
 .company-picker-action::after { content:'▾'; margin-inline-start:.2rem; }
 .company-picker-options { display:grid; margin-top:.35rem; padding:.25rem; border:1px solid var(--line); background:var(--paper); }
-.company-picker-options a { display:block; padding:.65rem; min-height:44px; text-decoration:none; }
-.company-picker-options a:hover,.company-picker-options a[aria-current] { color:var(--green); background:#e3f0ea; }
+.company-picker-options form { max-width:none; }
+.company-picker-options button { width:100%; min-height:44px; padding:.55rem .65rem; background:transparent; border:0; color:var(--ink); text-align:start; overflow-wrap:anywhere; }
+.company-picker-options button:hover,.company-picker-options button[aria-current] { color:var(--green); background:#e3f0ea; }
 .company-label { margin:.45rem; color:#183d42; font-weight:800; }
 .company-label span { display:block; font-size:.75rem; color:#426260; font-weight:700; }
 .workspace-search-form { gap:.7rem; width:100%; }

@@ -54,7 +54,7 @@ function businessSearchResults(array $u,?int $company,string $query): array {
         }
         $results[]=['title'=>$title,'type'=>$type,'detail'=>$detail,'path'=>$path,'rank'=>$rank];
     };
-    if (businessLead($u) || businessCanReview($u)) {
+    if (businessCanBrowseCatalog($u)) {
         foreach (businessCatalogSearch($u,$company,array_keys(CATALOG_TYPES),$query,24) as $row) {
             $add($row['name'],CATALOG_TYPES[$row['kind']],implode(' · ',array_filter([
                 $row['sku'],BUSINESS_SOURCES[$row['source']],$profiles[$row['company']]??''])),

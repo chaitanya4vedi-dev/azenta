@@ -15,6 +15,10 @@ function businessCanReview(array $u): bool {
     return ($u['staff_company']??null)!==null && !empty($u['company_review']);
 }
 
+function businessCanBrowseCatalog(array $u): bool {
+    return businessLead($u) || ($u['staff_company']??null)!==null;
+}
+
 function businessCanWork(array $u,array $job): bool {
     return businessLead($u) || !businessCanReview($u)
         || (bool)one('SELECT member FROM business_assignees WHERE job=? AND member=?',[$job['id'],$u['id']]);
@@ -96,8 +100,13 @@ function businessRevisionResponse(?array $u,int $id): never {
     if ($id>0 && in_array($kind,['bill','quote'],true)) {
         businessJob($u,$id,$kind);
         $revision=businessWorkspaceRevision((int)$u['org']);
+    } elseif ($kind==='catalog_item' && $id>0) {
+        allow(businessCanBrowseCatalog($u));
+        $company=isset($u['staff_company'])?(int)$u['staff_company']:null;
+        businessCatalogItem((int)$u['org'],$id,array_keys(CATALOG_TYPES),$company);
+        $revision=businessWorkspaceRevision((int)$u['org']);
     } elseif ($id===0 && in_array($kind,['bills','quotes','catalog','imports'],true)) {
-        if ($kind==='catalog') allow(businessLead($u) || businessCanReview($u));
+        if ($kind==='catalog') allow(businessCanBrowseCatalog($u));
         if ($kind==='imports') allow($u['role']==='Admin');
         $revision=businessWorkspaceRevision((int)$u['org']);
     } else fail('Unknown record type.');

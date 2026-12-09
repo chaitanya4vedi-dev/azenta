@@ -113,6 +113,7 @@ function action(): never {
     if ($op==='notification_test') sendTestNotification($u);
     if ($op==='notification_settings') saveNotificationSettings($u);
     if ($op==='employee_profile') saveEmployeeProfile($u);
+    if ($op==='business_company_switch') switchBusinessCompany($u);
     if (in_array($op,['quote_share_create','quote_share_revoke'],true)) quoteShareAction($u,$op);
     if ($op==='resolve_incident') {
         allow((bool)$u['platform']);

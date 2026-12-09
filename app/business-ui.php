@@ -8,7 +8,7 @@ function businessNav(array $u,string $page,int $company): void {
     echo '<section class="business-bar"><nav class="business-nav" aria-label="Business workspace">';
     $tools=[];
     foreach (['business'=>'Work queue','bills'=>'Outstanding bills','quotes'=>'Quotations','business_search'=>'Search','catalog'=>'Catalog','imports'=>'Accounting imports','companies'=>'Companies'] as $key=>$label) {
-        if (($key==='catalog' && !businessLead($u) && !businessCanReview($u)) || (in_array($key,['imports','companies'],true) && $u['role']!=='Admin')) continue;
+        if (($key==='catalog' && !businessCanBrowseCatalog($u)) || (in_array($key,['imports','companies'],true) && $u['role']!=='Admin')) continue;
         $title=$compact?match($key){'bills'=>'Bills','imports'=>'Imports',default=>$label}:$label;
         $link=' href="/?p='.$key.'&amp;company='.$company.'"'.($page===$key?' aria-current="page"':'').'>'.h($title).'</a>';
         if (in_array($key,['catalog','imports','companies'],true)) {
@@ -22,12 +22,12 @@ function businessNav(array $u,string $page,int $company): void {
     echo '</nav>';
     if (count($profiles)>1) {
         echo '<details class="company-picker"><summary><span><small>Company</small><strong>'.h($profile['name']).'</strong></span><span class="company-picker-action">Switch</span></summary>';
-        echo '<nav class="company-picker-options" aria-label="Switch company">';
+        echo '<div class="company-picker-options" role="group" aria-label="Switch company">';
         foreach ($profiles as $option) {
-            $target='/?'.http_build_query(['p'=>$page,'company'=>$option['company']]);
-            echo '<a href="'.h($target).'"'.((int)$option['company']===$company?' aria-current="true"':'').'>'.h($option['name']).'</a>';
+            form('business_company_switch',['page'=>$page,'selected_company'=>$option['company']]);
+            echo '<button type="submit"'.((int)$option['company']===$company?' aria-current="true"':'').'>'.h($option['name']).'</button></form>';
         }
-        echo '</nav></details>';
+        echo '</div></details>';
     } else {
         echo '<p class="company-label"><span>Company</span> '.h($profile['name']).'</p>';
     }
@@ -77,7 +77,7 @@ function businessRefreshMarker(string $kind,int $id,int $revision): void {
 }
 
 function businessWorkPage(array $u): void {
-    $company=requestedCompany($u,$_GET['company']??0);
+    $company=activeBusinessCompany($u);
     $lead=businessLead($u);
     intro(workspaceRole($u,(int)$u['owner_id']),$lead?'Business work queue':'My business work');
     businessNav($u,'business',$company);
@@ -104,7 +104,7 @@ function businessWorkPage(array $u): void {
 
 function businessList(array $u,string $kind): void {
     $bill=$kind==='bill'; $page=$bill?'bills':'quotes';
-    $company=requestedCompany($u,$_GET['company']??0);
+    $company=activeBusinessCompany($u);
     $lead=businessLead($u);
     intro(workspaceRole($u,(int)$u['owner_id']),$bill?'Outstanding bills':'Quotations',$bill?'Track receivables, payables and payment commitments.':'Collect vendor offers, compare configurations and issue customer quotations.');
     businessNav($u,$page,$company);
@@ -450,15 +450,20 @@ function quotationIssueForm(array $u,array $job,array $profile,array $issuer,arr
 }
 
 function businessCatalogPage(array $u,int $id=0): void {
-    allow(businessLead($u) || businessCanReview($u));
+    allow(businessCanBrowseCatalog($u));
     $restricted=($u['staff_company']??null)!==null?(int)$u['staff_company']:null;
     $record=$id?businessCatalogItem((int)$u['org'],$id,array_keys(CATALOG_TYPES),$restricted):null;
-    $company=$record?(int)$record['company']:requestedCompany($u,$_GET['company']??0);
-    if ($record) intro(CATALOG_TYPES[$record['kind']],$record['name']);
+    $company=$record?(int)$record['company']:activeBusinessCompany($u);
+    if ($record) {
+        echo '<div data-refresh-section="catalog-heading">';
+        intro(CATALOG_TYPES[$record['kind']],$record['name']);
+        echo '</div>';
+    }
     else intro('Business workspace','Catalog','Find products, customers, vendors and contacts.');
     businessNav($u,'catalog',$company);
     if ($record) {
-        echo '<section class="panel catalog-detail"><header><h2>'.($record['kind']==='product'?'Product details':'Contact details').'</h2><span class="catalog-source">'.h(BUSINESS_SOURCES[$record['source']]).'</span></header>';
+        businessRefreshMarker('catalog_item',$id,businessWorkspaceRevision((int)$u['org']));
+        echo '<section class="panel catalog-detail" data-refresh-section="catalog-detail"><header><h2>'.($record['kind']==='product'?'Product details':'Contact details').'</h2><span class="catalog-source">'.h(BUSINESS_SOURCES[$record['source']]).'</span></header>';
         $attributes=json_decode($record['attributes'],true,512,JSON_THROW_ON_ERROR);
         $fields=catalogExtraFields($record['kind']);
         $facts=[];
@@ -476,6 +481,7 @@ function businessCatalogPage(array $u,int $id=0): void {
             echo '</dl>';
         }
         if ($record['details']!=='') echo '<p class="catalog-notes">'.nl2br(h($record['details'])).'</p>';
+        if (!$facts && $record['details']==='') echo '<p class="catalog-notes">This source record has no additional fields.</p>';
         echo '</section>';
         if (businessWritable($u) && businessLead($u)) {
             drawer($record['kind']==='product'?'Edit product details':'Edit contact details');
@@ -485,12 +491,14 @@ function businessCatalogPage(array $u,int $id=0): void {
             echo '</details>';
         }
         $additional=array_diff_key($attributes,$fields+['tally_name'=>'']);
-        if ($additional) echo '<details class="drawer"><summary>Additional record data</summary><pre class="source-data">'.h(json_encode($additional,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)).'</pre></details>';
+        echo '<div data-refresh-section="catalog-source">';
+        if ($additional && (businessLead($u) || businessCanReview($u))) echo '<details class="drawer"><summary>Additional record data</summary><pre class="source-data">'.h(json_encode($additional,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)).'</pre></details>';
+        echo '</div>';
         echo '<a class="catalog-back" href="/?p=catalog&amp;company='.$company.'">Back to catalog</a>';
         return;
     }
     businessRefreshMarker('catalog',0,businessWorkspaceRevision((int)$u['org']));
-    $search=trim(substr((string)($_GET['q']??''),0,100));
+    $search=businessSearchQuery($_GET['q']??'');
     $filter=(string)($_GET['filter']??'');
     businessFilter('catalog',$search,[''=>'All records']+CATALOG_TYPES,$filter,$company);
     if (businessWritable($u) && businessLead($u)) {
@@ -499,17 +507,22 @@ function businessCatalogPage(array $u,int $id=0): void {
     }
     $where=''; $args=[$u['org'],$company];
     if (isset(CATALOG_TYPES[$filter])) { $where.=' AND kind=?'; $args[]=$filter; }
-    if ($search!=='') { $where.=' AND (INSTR(name,?) OR INSTR(external_id,?) OR INSTR(phone,?) OR INSTR(email,?) OR INSTR(details,?) OR INSTR(CAST(attributes AS CHAR),?))'; array_push($args,...array_fill(0,6,$search)); }
+    $terms=businessSearchTerms($search);
+    $where.=businessSearchMatches($terms,['name','external_id','phone','email','details','attributes']);
+    array_push($args,...$terms);
     $cursor=max(0,(int)($_GET['before']??0));
     if ($cursor) { $where.=' AND id<?'; $args[]=$cursor; }
     $items=rows("SELECT id,name,kind,source,phone,email,JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.sku')) AS sku,
-        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.category')) AS category FROM business_catalog WHERE org=? AND company=?$where ORDER BY id DESC LIMIT 101",$args);
+        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.category')) AS category,
+        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.unit')) AS unit,
+        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.closing_balance')) AS stock FROM business_catalog WHERE org=? AND company=?$where ORDER BY id DESC LIMIT 101",$args);
     echo '<div data-refresh-section="workspace">';
-    if (!$items) { emptyBox('No catalog entries match.'); echo '</div>'; return; }
+    if (!$items) { emptyBox($search!=='' || $filter!=='' || $cursor?'No catalog entries match.':'This company has no catalog entries yet.'); echo '</div>'; return; }
     echo '<div class="panel table-scroll catalog-records"><table class="business-table catalog-table"><thead><tr><th scope="col">Name</th><th scope="col">Type and source</th><th scope="col">Product or contact details</th></tr></thead><tbody>';
     foreach (array_slice($items,0,100) as $row) {
         $primary=$row['kind']==='product'?(($row['sku']??'')!==''?'SKU '.$row['sku']:''):$row['phone'];
-        $secondary=$row['kind']==='product'?$row['category']:$row['email'];
+        $secondary=$row['kind']==='product'?implode(' · ',array_filter([$row['category'],$row['unit'],$row['stock']!==null && $row['stock']!==''?'Stock '.$row['stock']:null])):$row['email'];
+        if ($primary==='' && !$secondary) $primary='Open record';
         echo '<tr><td><a href="/?p=catalog_item&amp;id='.(int)$row['id'].'">'.h($row['name']).'</a></td><td><span class="catalog-type">'.h(CATALOG_TYPES[$row['kind']].' · '.BUSINESS_SOURCES[$row['source']]).'</span></td><td>'.h($primary).($secondary?'<small>'.h($secondary).'</small>':'').'</td></tr>';
     }
     echo '</tbody></table></div>';
@@ -542,7 +555,7 @@ function catalogAttributeInputs(array $fields,array $attributes): void {
 
 function companySettingsPage(array $u): void {
     allow($u['role']==='Admin');
-    $company=requestedCompany($u,$_GET['company']??0);
+    $company=activeBusinessCompany($u);
     $profile=businessCompany((int)$u['org'],$company);
     intro('Business workspace','Companies','Share workspace members across companies. Each company has its own accounts, invoices and quotation stationery.');
     businessNav($u,'companies',$company);
@@ -578,7 +591,7 @@ function companySettingsPage(array $u): void {
 function businessImportsPage(array $u): void {
     allow($u['role']==='Admin');
     intro('Business workspace','Accounting imports','Import invoices, outstanding balances, customers, vendors, contacts and products.');
-    $company=requestedCompany($u,$_GET['company']??0);
+    $company=activeBusinessCompany($u);
     businessNav($u,'imports',$company);
     businessRefreshMarker('imports',0,businessWorkspaceRevision((int)$u['org']));
     $profile=businessCompany((int)$u['org'],$company);

@@ -89,6 +89,23 @@ function requestedCompany(array $u,mixed $value=0): int {
     return (int)businessCompany((int)$u['org'],$id)['company'];
 }
 
+function activeBusinessCompany(array $u): int {
+    if (array_key_exists('company',$_GET)) return requestedCompany($u,$_GET['company']);
+    if (isset($u['staff_company'])) return (int)$u['staff_company'];
+    if (isset($u['business_company'])) return requestedCompany($u,$u['business_company']);
+    $catalogCompanies=rows('SELECT DISTINCT company FROM business_catalog WHERE org=? ORDER BY company LIMIT 2',[$u['org']]);
+    return count($catalogCompanies)===1?(int)$catalogCompanies[0]['company']:0;
+}
+
+function switchBusinessCompany(array $u): never {
+    $page=choice('page',['business','bills','quotes','business_search','catalog','imports','companies']);
+    if (in_array($page,['imports','companies'],true)) allow($u['role']==='Admin');
+    if ($page==='catalog') allow(businessCanBrowseCatalog($u));
+    $company=requestedCompany($u,number('selected_company',0));
+    query('UPDATE users SET business_company=? WHERE id=? AND org=? AND staff_company IS NULL',[$company,$u['id'],$u['org']]);
+    companyJump($page,$company);
+}
+
 function companyJump(string $page,int $company,int $id=0): never {
     header('Location: /?'.http_build_query(['p'=>$page,'company'=>$company]+($id?['id'=>$id]:[])),true,303);
     exit;
