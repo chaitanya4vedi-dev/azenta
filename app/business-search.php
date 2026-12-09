@@ -22,6 +22,7 @@ function businessSearchMatches(array $terms,array $columns): string {
 }
 
 function businessCatalogSearch(array $u,?int $company,array $kinds,string $query,int $limit=20): array {
+    if (($u['staff_company']??null)!==null) $company=requestedCompany($u,$company??0);
     $kinds=array_values(array_intersect(array_keys(CATALOG_TYPES),$kinds));
     if (!$kinds) return [];
     $terms=businessSearchTerms($query);
@@ -42,7 +43,7 @@ function businessSearchResults(array $u,?int $company,string $query): array {
     $terms=businessSearchTerms($query);
     if (!$terms) return [];
     $results=[];
-    $profiles=array_column(companyProfiles((int)$u['org']),'name','company');
+    $profiles=array_column(permittedCompanyProfiles($u),'name','company');
     $add=function(string $title,string $type,string $detail,string $path,array $references=[]) use(&$results,$query): void {
         $rank=3;
         foreach ([$title,...$references] as $value) {
@@ -53,7 +54,7 @@ function businessSearchResults(array $u,?int $company,string $query): array {
         }
         $results[]=['title'=>$title,'type'=>$type,'detail'=>$detail,'path'=>$path,'rank'=>$rank];
     };
-    if (businessLead($u)) {
+    if (businessLead($u) || businessCanReview($u)) {
         foreach (businessCatalogSearch($u,$company,array_keys(CATALOG_TYPES),$query,24) as $row) {
             $add($row['name'],CATALOG_TYPES[$row['kind']],implode(' · ',array_filter([
                 $row['sku'],BUSINESS_SOURCES[$row['source']],$profiles[$row['company']]??''])),
@@ -154,7 +155,7 @@ function businessSearchApi(array $u): never {
         $items=businessSearchResults($u,$company,$query);
     }
     header('Content-Type: application/json; charset=utf-8');
-    echo json_encode(['items'=>$items,'companies'=>companyProfiles((int)$u['org'])],JSON_THROW_ON_ERROR);
+    echo json_encode(['items'=>$items,'companies'=>permittedCompanyProfiles($u)],JSON_THROW_ON_ERROR);
     exit;
 }
 
@@ -163,7 +164,7 @@ function businessSearchPage(array $u): void {
     $company=($_GET['company']??'all')==='all'?null:requestedCompany($u,$_GET['company']);
     intro('Workspace','Search workspace','Find work, messages, meetings, teammates and business records.');
     echo '<form class="panel" method="get"><input type="hidden" name="p" value="business_search">';
-    selectBox('Company scope','company',['all'=>'All companies']+array_column(companyProfiles((int)$u['org']),'name','company'),$company??'all');
+    selectBox('Company scope','company',['all'=>'All companies']+array_column(permittedCompanyProfiles($u),'name','company'),$company??'all');
     input('Search','q','search',true,$query);
     endform('Search');
     if (!businessSearchTerms($query)) return;

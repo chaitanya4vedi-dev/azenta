@@ -3,11 +3,11 @@ declare(strict_types=1);
 
 function businessNav(array $u,string $page,int $company): void {
     $profile=businessCompany((int)$u['org'],$company);
-    $profiles=companyProfiles((int)$u['org']);
+    $profiles=permittedCompanyProfiles($u);
     echo '<section class="business-bar"><nav class="business-nav" aria-label="Business workspace">';
     $tools=[];
     foreach (['business'=>'Work queue','bills'=>'Outstanding bills','quotes'=>'Quotations','business_search'=>'Search','catalog'=>'Catalog','imports'=>'Accounting imports','companies'=>'Companies'] as $key=>$label) {
-        if (($key==='catalog' && !businessLead($u)) || (in_array($key,['imports','companies'],true) && $u['role']!=='Admin')) continue;
+        if (($key==='catalog' && !businessLead($u) && !businessCanReview($u)) || (in_array($key,['imports','companies'],true) && $u['role']!=='Admin')) continue;
         $link=' href="/?p='.$key.'&amp;company='.$company.'"'.($page===$key?' aria-current="page"':'').'>'.h($label).'</a>';
         if (in_array($key,['catalog','imports','companies'],true)) {
             $tools[$key]='<a'.$link;
@@ -47,10 +47,11 @@ function businessCatalogPicker(array $u,int $company,string $label,string $name,
     echo '<small role="status" data-catalog-status></small></div>';
 }
 
-function businessAssignmentFields(array $u,array $selected=[]): void {
-    $members=rows('SELECT id,name,role FROM users WHERE org=? AND enabled=1 ORDER BY name,id',[$u['org']]);
+function businessAssignmentFields(array $u,int $company,array $selected=[]): void {
+    $members=rows('SELECT u.id,u.name,u.role,s.designation,s.responsibilities FROM users u LEFT JOIN staff_onboarding s ON s.claimed_user=u.id
+        WHERE u.org=? AND u.enabled=1 AND (u.staff_company IS NULL OR u.staff_company=?) ORDER BY u.name,u.id',[$u['org'],$company]);
     echo '<fieldset class="business-people"><legend>Assigned members</legend>';
-    foreach ($members as $member) echo '<label class="check"><input type="checkbox" name="assignees[]" value="'.(int)$member['id'].'"'.(in_array((int)$member['id'],$selected,true)?' checked':'').'><span>'.h($member['name']).' <small>'.h(workspaceRole($member,(int)$u['owner_id'])).'</small></span></label>';
+    foreach ($members as $member) echo '<label class="check"><input type="checkbox" name="assignees[]" value="'.(int)$member['id'].'"'.(in_array((int)$member['id'],$selected,true)?' checked':'').'><span>'.h($member['name']).' <small>'.h(workspaceRole($member,(int)$u['owner_id']).($member['responsibilities']?' · '.$member['responsibilities']:'')).'</small></span></label>';
     echo '</fieldset>';
 }
 
@@ -126,7 +127,7 @@ function businessList(array $u,string $kind): void {
         selectBox('Currency','currency',choices(BUSINESS_CURRENCIES),'INR');
         if ($bill) { input('Original invoice amount','amount'); input('Due date','due','date'); }
         area($bill?'Invoice notes':'Required configuration','details','',false);
-        businessAssignmentFields($u);
+        businessAssignmentFields($u,$company);
         endform($bill?'Add invoice':'Create pricing request'); echo '</details>';
         if (!$bill && $u['role']==='Admin') businessBrandForm($u,$company);
     }
@@ -252,11 +253,11 @@ function businessDetail(array $u,int $id,string $kind): void {
     echo '</section></div>';
     if (businessWritable($u) && businessLead($u)) {
         drawer('Manage assignments'); form('business_assign',['job'=>$id,'kind'=>$kind,'assignment_revision'=>assignmentRevision(array_column($members,'id'),(bool)$job['assignees_can_issue'])]);
-        businessAssignmentFields($u,array_map('intval',array_column($members,'id')));
+        businessAssignmentFields($u,$company,array_map('intval',array_column($members,'id')));
         if (!$bill) echo '<label class="check"><input type="checkbox" name="can_issue" value="1"'.($job['assignees_can_issue']?' checked':'').'>Allow assigned members to issue customer quotations</label>';
         endform('Save assignments'); echo '</details>';
     }
-    if ($bill && businessWritable($u)) {
+    if ($bill && businessWritable($u) && businessCanWork($u,$job)) {
         if (!in_array($job['state'],['Paid','Balance unknown'],true)) {
             drawer('Log a follow-up'); form('business_followup',['job'=>$id,'kind'=>'bill','timezone'=>'Asia/Kolkata','commitment_revision'=>paymentCommitmentRevision($job)]);
             selectBox('Contact method','method',choices(['Phone','Email','Message','Meeting','Other']));
@@ -328,7 +329,7 @@ function businessQuoteOffers(array $u,array $job): void {
         echo '</tbody></table></div>';
     }
     echo '</section></div>';
-    if (businessWritable($u)) {
+    if (businessWritable($u) && businessCanWork($u,$job)) {
         drawer('Record vendor offer'); form('business_offer',['job'=>$id,'kind'=>'quote']);
         businessCatalogPicker($u,$company,'vendor','vendor',['vendor'],false,null,$id);
         input('Vendor specifications','specs'); input('Comparison key (optional shared SKU or configuration code)','configuration_key','text',false); input('Unit price ('.$job['currency'].')','unit_amount');
@@ -395,9 +396,10 @@ function quotationIssueForm(array $u,array $job,array $profile,array $issuer,arr
 }
 
 function businessCatalogPage(array $u,int $id=0): void {
-    allow(businessLead($u));
+    allow(businessLead($u) || businessCanReview($u));
     intro('Business workspace','Product and contact catalog','Find customers, vendors, contacts and products across your accounting sources.');
-    $record=$id?businessCatalogItem((int)$u['org'],$id,array_keys(CATALOG_TYPES)):null;
+    $restricted=($u['staff_company']??null)!==null?(int)$u['staff_company']:null;
+    $record=$id?businessCatalogItem((int)$u['org'],$id,array_keys(CATALOG_TYPES),$restricted):null;
     $company=$record?(int)$record['company']:requestedCompany($u,$_GET['company']??0);
     businessNav($u,'catalog',$company);
     if ($record) {
@@ -417,7 +419,7 @@ function businessCatalogPage(array $u,int $id=0): void {
             foreach ($facts as $label=>$value) echo '<div><dt>'.h($label).'</dt><dd>'.h($value).'</dd></div>';
             echo '</dl>';
         }
-        if (businessWritable($u)) {
+        if (businessWritable($u) && businessLead($u)) {
             form('business_catalog',['record'=>$id,'company_id'=>$company,'kind'=>$record['kind'],'catalog_revision'=>catalogRevision($record)]);
             businessCatalogFields($record); endform('Save changes');
         } else {
@@ -430,7 +432,7 @@ function businessCatalogPage(array $u,int $id=0): void {
     $search=trim(substr((string)($_GET['q']??''),0,100));
     $filter=(string)($_GET['filter']??'');
     businessFilter('catalog',$search,[''=>'All records']+CATALOG_TYPES,$filter,$company);
-    if (businessWritable($u)) {
+    if (businessWritable($u) && businessLead($u)) {
         drawer('Add a catalog entry'); form('business_catalog',['record'=>0,'company_id'=>$company]); selectBox('Record type','kind',CATALOG_TYPES);
         businessCatalogFields([]); endform('Add to catalog'); echo '</details>';
     }

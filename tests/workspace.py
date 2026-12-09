@@ -494,6 +494,20 @@ assert not re.search(r'p=bill&amp;id=\d+">Second-company invoice', first_list) a
 assert "Second-company invoice" in second_list and "75,000.00" in second_list
 assert not re.search(r'p=bill&amp;id=\d+">Invoice INV-44', second_list) and "Notifications" in second_list
 outside.request("/?p=bills&company=" + company + "1234", expected=422)
+staff_name = "Named onboarding director"
+staff_page = admin.post("/?p=team", "staff_invite", company_id=company, reissue=0, name=staff_name,
+                        role="General manager", designation="Director", responsibilities="Price requests", manager=leader)
+staff_token = re.findall(r'token=([a-f0-9]{48})', unescape(staff_page))[-1]
+staff = Browser()
+staff_fields = dict(token=staff_token, email="director"+suffix+"@example.org", password=password)
+staff.post("/?p=join", "join", expected=422, name="Wrong name", **staff_fields)
+staff.post("/?p=join", "join", name=staff_name, **staff_fields)
+assert json.loads(staff.request("/?p=api"))["user"]["roleLabel"] == "Director"
+assert "Second-company invoice" in staff.request("/?p=bills")
+assert "Invoice INV-44" not in staff.request("/?p=bills")
+assert len(json.loads(staff.request("/?p=business_lookup&scope=all&q=Lenovo"))["companies"]) == 1
+Browser().post("/?p=join", "join", expected=422, name=staff_name,
+               **(staff_fields | {"email":"used"+suffix+"@example.org"}))
 second_quote_list = admin.request("/?p=quotes&company=" + company)
 second_product = re.search(r'<option value="(\d+)">Lenovo Workstation · Product', second_quote_list)[1]
 second_customer = re.search(r'<option value="(\d+)">Orbit Industries · Customer', second_quote_list)[1]
@@ -575,7 +589,17 @@ if not manifest.exists() and not fixture.exists():
             subprocess.run(["php", "bin/workspace-jobs.php", "--release-only"], check=True)
         updates = json.loads(admin.request("/?p=api&view=inbox&category=updates"))
         assert sum(row["destination"] == "/?p=app_update&id=99" for row in updates["items"]) == 1
-        assert "azenta-99.apk" in Browser().request("/?p=app_update")
+        assert "android_download&amp;v=99" in Browser().request("/?p=app_update")
+        request = urllib.request.Request(BASE + "/?p=android_download&v=99", headers={"Range":"bytes=2-"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            assert response.status == 206 and response.headers["Content-Range"] == "bytes 2-6/7"
+            assert response.read() == b"xture"
+        request = urllib.request.Request(BASE + "/?p=android_download&v=99", headers={"Range":"bytes=7-"})
+        try:
+            urllib.request.urlopen(request, timeout=10)
+            raise AssertionError("Out-of-range resume accepted")
+        except urllib.error.HTTPError as error:
+            assert error.status == 416 and error.headers["Content-Range"] == "bytes */7"
         alert_id = next(row["id"] for row in updates["items"] if row["destination"] == "/?p=app_update&id=99")
         admin.request("/", {"action":"device","csrf":updates["csrf"],"token":"report-fixture-" + suffix,
                            "app_version":98,"release_channel":0,"release_alert":alert_id}, expected=204)

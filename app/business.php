@@ -9,8 +9,17 @@ function businessLead(array $u): bool {
     return $u['role']!=='Employee';
 }
 
+function businessCanReview(array $u): bool {
+    return ($u['staff_company']??null)!==null && !empty($u['company_review']);
+}
+
+function businessCanWork(array $u,array $job): bool {
+    return businessLead($u) || !businessCanReview($u)
+        || (bool)one('SELECT member FROM business_assignees WHERE job=? AND member=?',[$job['id'],$u['id']]);
+}
+
 function businessCanIssue(array $u,array $job): bool {
-    return businessLead($u) || (bool)$job['assignees_can_issue'];
+    return businessLead($u) || ((bool)$job['assignees_can_issue'] && businessCanWork($u,$job));
 }
 
 function businessWritable(array $u): bool {
@@ -34,12 +43,16 @@ function businessCurrency(string $currency): string {
     return $currency;
 }
 
-function businessScope(array $u): array {
-    return businessLead($u)?['',[]]:[' AND EXISTS(SELECT 1 FROM business_assignees a WHERE a.job=j.id AND a.member=?)',[$u['id']]];
+function businessScope(array $u,bool $writing=false): array {
+    $staffCompany=$u['staff_company']??null;
+    $sql=$staffCompany===null?'':' AND j.company=?';
+    $args=$staffCompany===null?[]:[$staffCompany];
+    if (businessLead($u) || (!$writing && businessCanReview($u))) return [$sql,$args];
+    return [$sql.' AND EXISTS(SELECT 1 FROM business_assignees a WHERE a.job=j.id AND a.member=?)',[...$args,$u['id']]];
 }
 
 function businessJob(array $u,int $id,string $kind,bool $lock=false): array {
-    [$scope,$params]=businessScope($u);
+    [$scope,$params]=businessScope($u,$lock);
     $job=one("SELECT j.* FROM business_jobs j WHERE j.org=? AND j.id=? AND j.kind=?$scope".($lock?' FOR UPDATE':''),[$u['org'],$id,$kind,...$params]);
     if (!$job) fail('Record unavailable.');
     return $job;
@@ -82,7 +95,7 @@ function businessRevisionResponse(?array $u,int $id): never {
         businessJob($u,$id,$kind);
         $revision=businessWorkspaceRevision((int)$u['org']);
     } elseif ($id===0 && in_array($kind,['bills','quotes','catalog','imports'],true)) {
-        if ($kind==='catalog') allow(businessLead($u));
+        if ($kind==='catalog') allow(businessLead($u) || businessCanReview($u));
         if ($kind==='imports') allow($u['role']==='Admin');
         $revision=businessWorkspaceRevision((int)$u['org']);
     } else fail('Unknown record type.');
@@ -101,7 +114,9 @@ function catalogRevision(array $record): string {
 }
 
 function businessRecipients(int $org,int $job): array {
-    return array_column(rows("SELECT u.id FROM users u WHERE u.org=? AND u.enabled=1 AND (u.role<>'Employee' OR EXISTS(SELECT 1 FROM business_assignees a WHERE a.job=? AND a.member=u.id)) ORDER BY u.id",[$org,$job]),'id');
+    return array_column(rows("SELECT u.id FROM users u JOIN business_jobs j ON j.org=u.org AND j.id=?
+        WHERE u.org=? AND u.enabled=1 AND (u.staff_company IS NULL OR u.staff_company=j.company)
+        AND (u.role<>'Employee' OR EXISTS(SELECT 1 FROM business_assignees a WHERE a.job=j.id AND a.member=u.id)) ORDER BY u.id",[$job,$org]),'id');
 }
 
 function businessEvent(array $job,?int $actor,string $event,string $notes='',?string $promise=null): void {
@@ -111,10 +126,10 @@ function businessEvent(array $job,?int $actor,string $event,string $notes='',?st
     addAlerts(businessRecipients((int)$job['org'],(int)$job['id']),$bill?'collections':'quotations',$event,'/?p='.($bill?'bill':'quote').'&id='.$job['id'],businessCompany((int)$job['org'],(int)($job['company']??0))['name'].' · '.$job['title']);
 }
 
-function businessAssignees(array $u): array {
+function businessAssignees(array $u,int $company): array {
     $submitted=$_POST['assignees']??[];
     if (!is_array($submitted) || count($submitted)>250) fail('Check the assignments.');
-    $available=array_column(rows('SELECT id FROM users WHERE org=? AND enabled=1',[$u['org']]),'id');
+    $available=array_column(rows('SELECT id FROM users WHERE org=? AND enabled=1 AND (staff_company IS NULL OR staff_company=?)',[$u['org'],$company]),'id');
     $ids=[];
     foreach ($submitted as $id) {
         if (!is_string($id) || !ctype_digit($id) || !in_array((int)$id,array_map('intval',$available),true)) fail('Choose active workspace members.');
@@ -144,7 +159,7 @@ function businessAction(array $u,string $op): never {
     if ($op==='business_catalog') {
         $kind=choice('kind',array_keys(CATALOG_TYPES));
         $id=number('record',0);
-        if ($id) $company=(int)businessCatalogItem($org,$id,[$kind],isset($_POST['company_id'])?$company:null)['company'];
+        if ($id) $company=(int)businessCatalogItem($org,$id,[$kind],isset($_POST['company_id']) || ($u['staff_company']??null)!==null?$company:null)['company'];
         $values=[field('name'),field('phone',60,true),field('email',254,true),field('details',4000,true)];
         if ($values[2]!=='' && !filter_var($values[2],FILTER_VALIDATE_EMAIL)) fail('Enter a valid email address.');
         txn(function() use($org,$company,$kind,$id,$values) {
@@ -194,7 +209,7 @@ function businessAction(array $u,string $op): never {
             $due=$kind==='bill'?day('due'):null;
             query("INSERT INTO business_jobs(org,company,kind,source,external_id,title,party,product,currency,amount,balance,due,details,attributes,created) VALUES(?,?,?,'manual',?,?,?,?,?,?,?,?,?,JSON_OBJECT(),UTC_TIMESTAMP())",[$org,$company,$kind,$reference,$title,$party?:null,$product,$currency,$amount,$amount,$due,field('details',4000,true)]);
             $id=(int)db()->lastInsertId();
-            saveBusinessAssignees($id,businessAssignees($u));
+            saveBusinessAssignees($id,businessAssignees($u,$company));
             businessEvent(businessJob($u,$id,$kind),$actor,$kind==='bill'?'Bill created':'Pricing request created');
             return $id;
         }
@@ -203,7 +218,7 @@ function businessAction(array $u,string $op): never {
         if ($op==='business_assign') {
             $assigned=array_column(rows('SELECT member FROM business_assignees WHERE job=?',[$id]),'member');
             businessExpected('assignment_revision',assignmentRevision($assigned,(bool)$job['assignees_can_issue']));
-            $members=businessAssignees($u);
+            $members=businessAssignees($u,(int)$job['company']);
             $canIssue=$kind==='quote' && $members && field('can_issue',1,true)==='1';
             saveBusinessAssignees($id,$members);
             query('UPDATE business_jobs SET assignees_can_issue=? WHERE id=?',[(int)$canIssue,$id]);

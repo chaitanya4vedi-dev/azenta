@@ -344,7 +344,7 @@ public final class WorkspaceActivity extends Activity {
             menuRow(sheet, menu, "Search workspace", "Products, companies and assigned work", "search", this::openWorkspaceSearch);
             menuRow(sheet, menu, "Outstanding bills", "Collections and payment promises", "inbox", () -> openBusiness("/?p=bills"));
             menuRow(sheet, menu, "Quotations", "Pricing requests and supplier offers", "tasks", () -> openBusiness("/?p=quotes"));
-            if (!"Employee".equals(user().optString("role"))) {
+            if (!employee || user().optBoolean("companyReview")) {
                 menuRow(sheet, menu, "Catalog", "Products, customers and vendors", "search", () -> openBusiness("/?p=catalog"));
             }
             if ("Admin".equals(user().optString("role"))) {
@@ -752,7 +752,10 @@ public final class WorkspaceActivity extends Activity {
         EditText name=null,workspace=null,token=null;
         if(authMode.equals("register")||authMode.equals("join")){name=edit("Your name",InputType.TYPE_CLASS_TEXT);name.setSingleLine(true);}
         if(authMode.equals("register")){workspace=edit("Organization name",InputType.TYPE_CLASS_TEXT);workspace.setSingleLine(true);}
-        if(authMode.equals("join")){token=edit("Invitation token",InputType.TYPE_CLASS_TEXT);token.setSingleLine(true);}
+        if(authMode.equals("join")){
+            token=edit("One-time invitation token",InputType.TYPE_CLASS_TEXT);token.setSingleLine(true);
+            label("Enter the name on your invitation and choose your own email and password.", 13);
+        }
         CheckBox privacy = new CheckBox(this);
         privacy.setText("I have read the privacy notice");
         if (name != null) {
@@ -2149,11 +2152,14 @@ public final class WorkspaceActivity extends Activity {
                     .show();
             return;
         }
+        String hash = release.optString("sha256");
+        String versionName = release.optString("versionName");
+        boolean partial = AppUpdate.hasPartial(this, version, hash);
         updateDialog = new AlertDialog.Builder(this)
                 .setTitle("Update Azenta")
-                .setMessage("Version " + release.optString("versionName") + " is available.")
+                .setMessage("Version " + versionName + (partial ? " is ready to resume downloading." : " is available."))
                 .setNegativeButton("Later", null)
-                .setPositiveButton("Download", (dialog, button) -> fetchUpdate(version, release.optString("sha256")))
+                .setPositiveButton(partial ? "Resume download" : "Download", (dialog, button) -> fetchUpdate(version, hash, versionName))
                 .show();
     }
 
@@ -2165,12 +2171,29 @@ public final class WorkspaceActivity extends Activity {
         }
     }
 
-    private void fetchUpdate(int version, String hash) {
+    private void fetchUpdate(int version, String hash, String versionName) {
         updateDownloading = true;
+        LinearLayout panel = col();
+        panel.setPadding(dp(22), dp(20), dp(22), dp(18));
+        panel.setBackgroundColor(CANVAS);
+        panel.addView(txt("Azenta " + versionName, 15, GREEN, true));
+        TextView stage = txt(AppUpdate.hasPartial(this, version, hash) ? "Resuming download" : "Connecting", 23, INK, true);
+        ViewCompat.setAccessibilityHeading(stage, true);
+        panel.addView(stage);
+        TextView percent = txt("—", 31, GREEN, true);
+        percent.setPadding(0, dp(8), 0, dp(5));
+        panel.addView(percent);
         ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
         progress.setIndeterminate(true);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Downloading update").setView(progress)
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));
+        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(LINE));
+        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GREEN));
+        panel.addView(progress, lp(-1, 12));
+        TextView detail = txt("Azenta saves progress so you can resume if the connection drops.", 13, MUTED, false);
+        detail.setPadding(0, dp(9), 0, 0);
+        panel.addView(detail);
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(panel)
                 .setCancelable(false).create();
         dialog.show();
         io.execute(() -> {
@@ -2178,8 +2201,12 @@ public final class WorkspaceActivity extends Activity {
                 Intent installer = AppUpdate.download(getApplicationContext(), version, hash, value -> runOnUiThread(() -> {
                     if (isDestroyed()) return;
                     progress.setIndeterminate(value < 0);
-                    if (value >= 0) progress.setProgress(value);
-                    if (value == 100) dialog.setTitle("Verifying update");
+                    if (value >= 0) {
+                        progress.setProgress(value);
+                        percent.setText(String.format(Locale.getDefault(), "%d%%", value));
+                        stage.setText(value == 100 ? "Verifying update" : "Downloading update");
+                        if (value == 100) detail.setText("Checking the download and its signing certificate.");
+                    }
                 }));
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
@@ -2192,7 +2219,14 @@ public final class WorkspaceActivity extends Activity {
                     if (isDestroyed()) return;
                     updateDownloading = false;
                     dialog.dismiss();
-                    toast("Could not download and verify the update.");
+                    boolean resumable = AppUpdate.hasPartial(this, version, hash);
+                    updateDialog = new AlertDialog.Builder(this)
+                            .setTitle("Update paused")
+                            .setMessage(resumable ? "Your download progress is saved. Retry when you have a stable connection."
+                                    : "Azenta could not download or verify this update. Retry to start a fresh download.")
+                            .setNegativeButton("Later", null)
+                            .setPositiveButton("Retry", (choice, button) -> fetchUpdate(version, hash, versionName))
+                            .show();
                 });
             }
         });

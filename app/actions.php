@@ -25,24 +25,30 @@ function action(): never {
             if (field('privacy_ack',1,true)!=='1' || field('privacy_version',20,true)!==PRIVACY_VERSION) fail('Read and acknowledge the current privacy notice to create an account.');
             $name=field('name',120);
             $id=txn(function() use($op,$name,$email,$pass,$hash) {
-                $manager=null; $role='Admin';
+                $manager=null; $role='Admin'; $staff=null;
                 if ($op==='join') {
                     $token=hash('sha256',field('token',100));
-                    $invitation=one('SELECT org FROM invites WHERE token=? AND email=? AND expires>UTC_TIMESTAMP()',[$token,$email]);
-                    if (!$invitation) fail('This invitation has expired or belongs to another email.');
+                    $invitation=one('SELECT org FROM staff_onboarding WHERE token_hash=? AND expires>UTC_TIMESTAMP()',[$token]);
+                    $invitation??=one('SELECT org FROM invites WHERE token=? AND email=? AND expires>UTC_TIMESTAMP()',[$token,$email]);
+                    if (!$invitation) fail('This invitation is invalid, expired, or already used.');
                     $lic=one('SELECT * FROM organizations WHERE id=? FOR UPDATE',[$invitation['org']]);
-                    $i=one('SELECT * FROM invites WHERE token=? AND email=? AND expires>UTC_TIMESTAMP() FOR UPDATE',[$token,$email]);
-                    if (!$i) fail('This invitation has expired or belongs to another email.');
-                    $org=(int)$i['org']; $manager=$i['manager']; $role=$i['role'];
+                    $staff=one('SELECT * FROM staff_onboarding WHERE org=? AND token_hash=? AND claimed_user IS NULL AND expires>UTC_TIMESTAMP() FOR UPDATE',[$lic['id'],$token]);
+                    $i=$staff??one('SELECT * FROM invites WHERE org=? AND token=? AND email=? AND expires>UTC_TIMESTAMP() FOR UPDATE',[$lic['id'],$token,$email]);
+                    if (!$i) fail('This invitation is invalid, expired, or already used.');
+                    $org=(int)$i['org']; $manager=$staff?staffClaimManager($staff):$i['manager']; $role=$i['role'];
                     if ($lic['expires']<indiaToday() || (int)one('SELECT COUNT(*) n FROM users WHERE org=? AND enabled=1',[$org])['n'] >= (int)$lic['seats']) fail('Ask your administrator to check the workspace license.');
-                    query('DELETE FROM invites WHERE token=?',[$token]);
+                    if ($staff) {
+                        if (strcasecmp($name,$staff['name'])!==0) fail('Enter your name as it appears on the staff invitation.');
+                        $name=$staff['name'];
+                    } else query('DELETE FROM invites WHERE token=?',[$token]);
                 } else {
                     query('INSERT INTO organizations(name,expires) VALUES(?,?)',[field('workspace',120),gmdate('Y-m-d',strtotime('+13 days'))]);
                     $org=(int)db()->lastInsertId();
                 }
                 if (one('SELECT id FROM users WHERE email=?',[$email])) fail('This email is already registered.');
-                query('INSERT INTO users(org,manager,name,email,pass,recovery,role) VALUES(?,?,?,?,?,?,?)',[$org,$manager,$name,$email,$pass,$hash,$role]);
+                query('INSERT INTO users(org,manager,name,email,pass,recovery,role,staff_company) VALUES(?,?,?,?,?,?,?,?)',[$org,$manager,$name,$email,$pass,$hash,$role,$staff['company']??null]);
                 $id=(int)db()->lastInsertId();
+                if ($staff) completeStaffClaim($staff,$id,$email);
                 if ($op==='register') query('UPDATE organizations SET owner_id=? WHERE id=?',[$id,$org]);
                 recordPrivacyAcknowledgement($id);
                 return $id;
@@ -119,6 +125,7 @@ function action(): never {
     if ($op==='rsvp') rsvp($u);
     if ($op==='member') changeMember($u);
     if ($op==='invite') inviteMember($u);
+    if ($op==='staff_invite') inviteStaff($u);
     if ($op==='objective') {
         $owner=number('owner'); allow(manages($u,$owner));
         query('INSERT INTO objectives(org,title,owner,due,target,unit) VALUES(?,?,?,?,?,?)',[$u['org'],field('title'),$owner,day('due'),number('target'),field('unit',50)]);

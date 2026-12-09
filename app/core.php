@@ -66,12 +66,14 @@ function isPlatformAdmin(array $account): bool {
 }
 function me(): ?array {
     if (empty($_SESSION['uid'])) return null;
-    $account=one('SELECT u.*,o.name AS workspace,o.plan,o.expires,o.seats,o.owner_id FROM users u JOIN organizations o ON o.id=u.org WHERE u.id=? AND u.enabled=1 AND u.pass=?',[$_SESSION['uid'],$_SESSION['version']??'']);
+    $account=one('SELECT u.*,o.name AS workspace,o.plan,o.expires,o.seats,o.owner_id,s.designation FROM users u JOIN organizations o ON o.id=u.org
+        LEFT JOIN staff_onboarding s ON s.claimed_user=u.id WHERE u.id=? AND u.enabled=1 AND u.pass=?',[$_SESSION['uid'],$_SESSION['version']??'']);
     if ($account) $account['platform']=isPlatformAdmin($account);
     return $account;
 }
 function workspaceRole(array $account,?int $owner): string {
-    return (int)$account['id']===$owner?'Workspace owner':$account['role'];
+    if ((int)$account['id']===$owner) return 'Workspace owner';
+    return ($account['designation']??'')==='Director'?'Director':$account['role'];
 }
 function signedIn(int $id): void { session_regenerate_id(true); $_SESSION=['uid'=>$id,'version'=>one('SELECT pass FROM users WHERE id=?',[$id])['pass'],'csrf'=>bin2hex(random_bytes(32))]; }
 function jump(string $page='home',int $id=0): never { header('Location: /?p='.rawurlencode($page).($id?'&id='.$id:''),true,303); exit; }
@@ -81,7 +83,8 @@ function txn(callable $fn): mixed { db()->beginTransaction(); try { $v=$fn(); db
 const ROLES=['Employee','Team lead','Manager','Senior manager','General manager','Admin'];
 const STATES=['Planned','In progress','Blocked','Done'];
 function people(array $u): array {
-    $all=rows('SELECT id,name,role,manager,email,enabled,platform FROM users WHERE org=? ORDER BY name',[$u['org']]);
+    $all=rows('SELECT u.id,u.name,u.role,u.manager,u.email,u.enabled,u.platform,s.designation,s.responsibilities
+        FROM users u LEFT JOIN staff_onboarding s ON s.claimed_user=u.id WHERE u.org=? ORDER BY u.name',[$u['org']]);
     foreach ($all as &$person) {
         $person['platform']=isPlatformAdmin($person);
         $person['roleLabel']=workspaceRole($person,(int)$u['owner_id']);

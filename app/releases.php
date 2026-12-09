@@ -1,6 +1,48 @@
 <?php
 declare(strict_types=1);
 
+function androidDownloadResponse(): never {
+    $version=filter_var($_GET['v']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $directory=dirname(__DIR__).'/public/android';
+    $path=$directory.'/azenta-'.$version.'.apk';
+    $release=is_readable($directory.'/release.json')?json_decode(file_get_contents($directory.'/release.json'),true):null;
+    $stream=$version && $version===($release['versionCode']??null) && is_readable($path)?fopen($path,'rb'):false;
+    if (!$stream) { http_response_code(404); exit; }
+    session_write_close();
+    ob_end_clean();
+    ini_set('zlib.output_compression','0');
+    $size=fstat($stream)['size'];
+    $start=0; $end=$size-1;
+    $etag='"'.($release['sha256']??('azenta-'.$version)).'"';
+    header('Content-Type: application/vnd.android.package-archive');
+    header('Content-Disposition: attachment; filename="azenta-'.$version.'.apk"');
+    header('Cache-Control: no-store, no-transform');
+    header('Accept-Ranges: bytes');
+    header('ETag: '.$etag);
+    $range=$_SERVER['HTTP_RANGE']??'';
+    if ($range!=='' && ($_SERVER['HTTP_IF_RANGE']??$etag)===$etag) {
+        if (!preg_match('/^bytes=(\d{1,12})-(\d{0,12})$/D',$range,$matches)
+            || (int)$matches[1]>=$size || ($matches[2]!=='' && (int)$matches[2]<(int)$matches[1])) {
+            header('Content-Range: bytes */'.$size);
+            http_response_code(416);
+            fclose($stream);
+            exit;
+        }
+        $start=(int)$matches[1];
+        if ($matches[2]!=='') $end=min($end,(int)$matches[2]);
+        http_response_code(206);
+        header('Content-Range: bytes '.$start.'-'.$end.'/'.$size);
+    }
+    $length=$end-$start+1;
+    header('Content-Length: '.$length);
+    if ($_SERVER['REQUEST_METHOD']!=='HEAD') {
+        fseek($stream,$start);
+        stream_copy_to_stream($stream,fopen('php://output','wb'),$length);
+    }
+    fclose($stream);
+    exit;
+}
+
 function announceAndroidRelease(): ?int {
     $public=dirname(__DIR__).'/public/android';
     $manifest=$public.'/release.json';

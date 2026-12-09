@@ -8,6 +8,12 @@ function companyProfiles(int $org): array {
     return $workspace?[['company'=>0,'name'=>$workspace['name']]]:[];
 }
 
+function permittedCompanyProfiles(array $u): array {
+    $profiles=companyProfiles((int)$u['org']);
+    if (($u['staff_company']??null)===null) return $profiles;
+    return array_values(array_filter($profiles,fn($company)=>(int)$company['company']===(int)$u['staff_company']));
+}
+
 function businessCompany(int $org,int $company,bool $withLogo=false): array {
     $columns=$withLogo?'*':'company,name,address,tax_id,font,logo_mime,tally_key_hash,profile_email,profile_phone,website,registration,signatory,stamp_mime';
     $row=one("SELECT $columns FROM business_companies WHERE org=? AND company=?",[$org,$company]);
@@ -75,6 +81,11 @@ function employeeProfilePage(array $u): void {
 function requestedCompany(array $u,mixed $value=0): int {
     $id=filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>2147483647]]);
     if ($id===false) fail('Choose a company.');
+    if (($u['staff_company']??null)!==null) {
+        $assigned=(int)$u['staff_company'];
+        allow($id===0 || $id===$assigned);
+        $id=$assigned;
+    }
     return (int)businessCompany((int)$u['org'],$id)['company'];
 }
 

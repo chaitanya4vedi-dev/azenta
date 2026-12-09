@@ -23,7 +23,7 @@ function nativeApi(?array $u,string $view,int $id=0,int $peer=0,int $after=0,int
         echo json_encode(chatBatch($u,$peer,$after,$before,$before<=0),JSON_THROW_ON_ERROR); exit;
     }
     $members=array_values(array_filter(people($u),fn($person)=>(bool)$person['enabled']));
-    $base=['user'=>['id'=>(int)$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role'],'roleLabel'=>workspaceRole($u,(int)$u['owner_id']),'workspace'=>$u['workspace'],'platform'=>(bool)$u['platform']],'people'=>$members,'csrf'=>$csrf];
+    $base=['user'=>['id'=>(int)$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role'],'roleLabel'=>workspaceRole($u,(int)$u['owner_id']),'workspace'=>$u['workspace'],'platform'=>(bool)$u['platform'],'companyReview'=>businessCanReview($u)],'people'=>$members,'csrf'=>$csrf];
     if ($view==='home') {
         $gs=goals($u);
         $tasks=rows("SELECT t.id,t.objective,t.title,t.due,t.status,t.priority,t.instructions,o.title AS objective_title FROM tasks t JOIN objectives o ON o.id=t.objective WHERE o.org=? AND t.owner=? ORDER BY t.due,t.id LIMIT 100",[$u['org'],$u['id']]);

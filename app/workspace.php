@@ -14,15 +14,25 @@ function workspacePage(array $u,string $p): void {
                 if (isset($_SESSION['invitation'])) {
                     $invite=$_SESSION['invitation']; unset($_SESSION['invitation']);
                     panel('Invitation ready');
-                    echo '<p>Share this seven-day invitation with '.h($invite['email']).'.</p>';
+                    echo '<p>Share this seven-day invitation privately with '.h($invite['name']??$invite['email']).'.</p>';
                     copyableValue('Invitation link','https://azenta.ashki.in/?p=join&token='.$invite['token'],'Copy invitation link');
                     copyableValue('Android invitation token',$invite['token'],'Copy Android token');
                     echo '</section>';
                 }
                 drawer('Invite a colleague'); form('invite'); input('Work email','email','email'); selectBox('Role','role',choices(memberRoles($u))); selectBox('Reports to','manager',ownerOptions($u),$u['id']); endform('Create invitation'); echo '</details>';
+                drawer('Invite staff without an email address'); form('staff_invite',['reissue'=>0]);
+                selectBox('Company','company_id',array_column(permittedCompanyProfiles($u),'name','company'));
+                input('Staff name','name'); input('Designation','designation');
+                selectBox('Role','role',choices(array_values(array_diff(memberRoles($u),['Admin']))));
+                selectBox('Reports to','manager',ownerOptions($u),$u['id']);
+                input('Usual responsibilities','responsibilities','text',false);
+                endform('Create staff signup link'); echo '</details>';
+                staffOnboardingPanel($u);
             }
             panel('Reporting directory'); $all=people($u); $names=array_column($all,'name','id');
-            foreach($all as $person) { echo '<article><strong>'.h($person['name']).'</strong><small>'.h($person['roleLabel']).' · '.h($person['email']).'</small>'.(isset($names[$person['manager']])?'<p>Reports to '.h($names[$person['manager']]).'</p>':''); editMember($u,$person); echo '</article>'; } echo '</section>'; break;
+            foreach($all as $person) { echo '<article><strong>'.h($person['name']).'</strong><small>'.h($person['roleLabel']).' · '.h($person['email']).'</small>'.(isset($names[$person['manager']])?'<p>Reports to '.h($names[$person['manager']]).'</p>':'');
+                if ($person['responsibilities']) echo '<small>'.h($person['responsibilities']).'</small>';
+                editMember($u,$person); echo '</article>'; } echo '</section>'; break;
         case 'account':
             echo '<nav class="business-nav"><a href="/?p=employee_profile">Employee profile</a><a href="/?p=notifications">Notification settings</a><a href="/?p=privacy">Privacy notice</a><a href="/?p=privacy_cases">Grievances</a></nav>';
             drawer('Change password'); form('password'); input('Current password','current_password','password'); input('New password (12–72 bytes)','password','password'); endform('Change password'); echo '</details>';

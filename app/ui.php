@@ -32,7 +32,7 @@ function androidDownload(bool $force=false): void {
     $path='/android/azenta-'.$version.'.apk';
     if (!is_readable(dirname(__DIR__).'/public'.$path)) return;
     $review=($release['delivery']??null)==='review';
-    echo '<div class="app-download"><a href="'.h($path).'" download>Download Azenta for Android</a>';
+    echo '<div class="app-download"><a href="/?p=android_download&amp;v='.(int)$version.'" download>Download Azenta for Android</a>';
     echo '<small>Signed Android release '.h($release['versionName']??$version).'.</small>';
     if ($review) echo '<small>If Google Play Protect blocks this download at install time, use Azenta in your browser. Automatic updates are paused.</small>';
     echo '</div>';
@@ -42,11 +42,13 @@ function authPage(string $page): void {
     $page=isset($titles[$page])?$page:'login';
     echo '<main class="auth"><section class="cover">'; brand();
     echo '<div class="covertext"><small>WORK MANAGEMENT</small><h1>One workspace for your team.</h1><p>Set targets, assign work and review progress together.</p></div><div class="tiles" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div><footer>Maverick Studios</footer></section><section class="entry">';
-    intro('Azenta workspace',$titles[$page],['login'=>'Enter your workspace credentials.','register'=>'Start a 14-day trial for up to 15 people.','join'=>'Use the email address on your invitation.','recover'=>'Use the recovery code saved when you joined.'][$page]);
+    $token=$page==='join' && is_string($_GET['token']??null)?$_GET['token']:'';
+    $staff=preg_match('/^[a-f0-9]{48}$/D',$token)?one('SELECT name FROM staff_onboarding WHERE token_hash=? AND expires>UTC_TIMESTAMP()',[hash('sha256',$token)]):null;
+    intro('Azenta workspace',$titles[$page],['login'=>'Enter your workspace credentials.','register'=>'Start a 14-day trial for up to 15 people.','join'=>$staff?'Choose your own work email and password.':'Use your invitation and choose a password.','recover'=>'Use the recovery code saved when you joined.'][$page]);
     form($page);
     if ($page==='register') input('Organization name','workspace');
-    if (in_array($page,['join','register'],true)) input('Your name','name');
-    if ($page==='join') input('Invitation token','token','text',true,(string)($_GET['token']??''));
+    if (in_array($page,['join','register'],true)) input('Your name','name','text',true,$staff['name']??'');
+    if ($page==='join') input('Invitation token','token','text',true,$token);
     input('Email address','email','email');
     if ($page==='recover') input('Recovery code','code');
     input($page==='login'?'Password':'Password (12–72 bytes)','password','password');

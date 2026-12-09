@@ -5,6 +5,93 @@ function memberRoles(array $u): array {
     return (int)$u['id']===(int)$u['owner_id']?ROLES:array_values(array_diff(ROLES,['Admin']));
 }
 
+function staffInvitation(array $administrator,int $company,string $name,string $role,string $designation,
+    string $responsibilities,int $manager,?int $pendingManager=null): string {
+    $org=(int)$administrator['org'];
+    $token=bin2hex(random_bytes(24));
+    txn(function() use($administrator,$org,$company,$name,$role,$designation,$responsibilities,$manager,$pendingManager,$token) {
+        $workspace=one('SELECT owner_id,expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
+        $actor=one("SELECT id FROM users WHERE id=? AND org=? AND role='Admin' AND enabled=1",[$administrator['id'],$org]);
+        allow($actor && $workspace && businessWritable($workspace) && in_array($role,memberRoles($workspace+$actor),true));
+        requestedCompany($administrator,$company);
+        $managerAccount=one('SELECT role FROM users WHERE id=? AND org=? AND enabled=1',[$manager,$org]);
+        if (!staffReportsTo($managerAccount,$role)) fail('Choose an active reporting manager with a higher role.');
+        $previous=one('SELECT id,claimed_user FROM staff_onboarding WHERE org=? AND company=? AND name=?',[$org,$company,$name]);
+        if ($previous && $previous['claimed_user']) fail('This staff invitation has already been claimed.');
+        if ($pendingManager!==null) {
+            $supervisor=one('SELECT id,role FROM staff_onboarding WHERE id=? AND org=? AND company=?',[$pendingManager,$org,$company]);
+            if (!staffReportsTo($supervisor,$role) || (int)$supervisor['id']===(int)($previous['id']??0)) fail('Choose a higher-role staff member as reporting manager.');
+        }
+        $params=[$org,$company,$name,$role,$designation,$responsibilities,$manager,$pendingManager,hash('sha256',$token)];
+        query('INSERT INTO staff_onboarding(org,company,name,role,designation,responsibilities,manager,pending_manager,token_hash,expires)
+            VALUES(?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP()+INTERVAL 7 DAY) ON DUPLICATE KEY UPDATE
+            role=VALUES(role),designation=VALUES(designation),responsibilities=VALUES(responsibilities),manager=VALUES(manager),
+            pending_manager=VALUES(pending_manager),token_hash=VALUES(token_hash),expires=VALUES(expires)',$params);
+    });
+    return $token;
+}
+
+function staffReportsTo(?array $manager,string $role): bool {
+    return $manager!==null && array_search($manager['role'],ROLES,true)>array_search($role,ROLES,true);
+}
+
+function staffClaimManager(array $invitation): int {
+    $supervisor=$invitation['pending_manager']?one('SELECT u.id,u.role FROM staff_onboarding s JOIN users u ON u.id=s.claimed_user
+        WHERE s.id=? AND s.org=? AND u.enabled=1',[$invitation['pending_manager'],$invitation['org']]):null;
+    if (staffReportsTo($supervisor,$invitation['role'])) return (int)$supervisor['id'];
+    $fallback=one('SELECT id,role FROM users WHERE id=? AND org=? AND enabled=1',[$invitation['manager'],$invitation['org']]);
+    if (!staffReportsTo($fallback,$invitation['role'])) fail('Ask your administrator to reissue the invitation with an active manager.');
+    return (int)$fallback['id'];
+}
+
+function completeStaffClaim(array $invite,int $id,string $email): void {
+    query('UPDATE staff_onboarding SET token_hash=NULL,claimed_user=? WHERE id=?',[$id,$invite['id']]);
+    query('INSERT INTO employee_profiles(user_id,name,designation,email) VALUES(?,?,?,?)',[$id,$invite['name'],$invite['designation'],$email]);
+    foreach (rows('SELECT s.manager,s.claimed_user,u.role FROM staff_onboarding s JOIN users u ON u.id=s.claimed_user
+        WHERE s.pending_manager=? AND s.org=? AND u.enabled=1',[$invite['id'],$invite['org']]) as $report) {
+        if (staffReportsTo($invite,$report['role'])) query('UPDATE users SET manager=? WHERE id=? AND manager=?',[$id,$report['claimed_user'],$report['manager']]);
+    }
+}
+
+function inviteStaff(array $u): never {
+    allow($u['role']==='Admin');
+    $company=requestedCompany($u,$_POST['company_id']??0);
+    $reissue=number('reissue',0);
+    if ($reissue) {
+        $staff=one('SELECT * FROM staff_onboarding WHERE id=? AND org=? AND company=? AND claimed_user IS NULL',[$reissue,$u['org'],$company]);
+        allow((bool)$staff);
+        $name=$staff['name'];
+        $token=staffInvitation($u,$company,$name,$staff['role'],$staff['designation'],$staff['responsibilities'],
+            (int)$staff['manager'],$staff['pending_manager']?(int)$staff['pending_manager']:null);
+    } else {
+        $name=field('name',120);
+        $role=choice('role',array_values(array_diff(memberRoles($u),['Admin'])));
+        $token=staffInvitation($u,$company,$name,$role,field('designation',120),field('responsibilities',250,true),number('manager'));
+    }
+    $_SESSION['invitation']=['name'=>$name,'token'=>$token];
+    jump('team');
+}
+
+function staffOnboardingPanel(array $u): void {
+    $staff=rows('SELECT s.*,m.name AS fallback_name,p.name AS manager_name,c.name AS company_name
+        FROM staff_onboarding s JOIN users m ON m.id=s.manager LEFT JOIN staff_onboarding p ON p.id=s.pending_manager
+        LEFT JOIN business_companies c ON c.org=s.org AND c.company=s.company WHERE s.org=? ORDER BY s.name',[$u['org']]);
+    if (!$staff) return;
+    panel('Staff signup');
+    foreach ($staff as $person) {
+        $active=(bool)$person['claimed_user'];
+        echo '<article><strong>'.h($person['name']).'</strong><small>'.h($person['designation'].' · '.($active?'Joined':'Invitation pending')).'</small>';
+        echo '<p>'.h(($person['company_name']??$u['workspace']).' · Reports to '.($person['manager_name']??$person['fallback_name'])).'</p>';
+        if ($person['responsibilities']!=='') echo '<small>'.h($person['responsibilities']).'</small>';
+        if (!$active) {
+            form('staff_invite',['reissue'=>$person['id'],'company_id'=>$person['company']]);
+            endform('Replace signup link');
+        }
+        echo '</article>';
+    }
+    echo '</section>';
+}
+
 function canEditMember(array $u,array $person): bool {
     $id=(int)$person['id'];
     return $u['role']==='Admin' && $id!==(int)$u['id'] && $id!==(int)$u['owner_id']
