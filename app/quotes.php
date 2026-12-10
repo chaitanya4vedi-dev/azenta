@@ -58,6 +58,8 @@ function saveBusinessBrand(array $u,int $companyId): void {
 
 function saveBusinessOffer(array $job,int $actor): void {
     $jobId=(int)$job['id'];
+    $request=businessRemarkRequest();
+    if (businessRemarkSaved($jobId,$actor,$request)) return;
     $vendor=businessCatalogItem((int)$job['org'],number('vendor'),['vendor'],(int)$job['company']);
     $specs=field('specs',500);
     // A supplied configuration key gives team members a stable comparison label for differently worded offers.
@@ -67,10 +69,14 @@ function saveBusinessOffer(array $job,int $actor): void {
     $hash=hash('sha256',$normalized);
     $unit=businessMoney(field('unit_amount'));
     $valid=day('valid_until');
+    $metadata=businessRemarkMetadata(isset($_POST['method'])?choice('method',BUSINESS_REMARK_METHODS):'Phone','Offer received');
+    $notes=field('details',4000,true);
     $different=$valid>=indiaToday() && one('SELECT id FROM business_offers WHERE job=? AND vendor=? AND spec_hash=? AND unit_amount<>? AND valid_until>=DATE(UTC_TIMESTAMP() + INTERVAL 330 MINUTE) LIMIT 1',[$jobId,$vendor['id'],$hash,$unit]);
     query('INSERT INTO business_offers(job,vendor,author,unit_amount,specs,spec_hash,valid_until,lead_time,note,created) VALUES(?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
-        [$jobId,$vendor['id'],$actor,$unit,$specs,$hash,$valid,field('lead',180,true),field('details',4000,true)]);
-    businessEvent($job,$actor,$different?'Vendor price discrepancy':'Vendor offer recorded',$vendor['name'].' · '.$job['currency'].' '.businessAmount($unit));
+        [$jobId,$vendor['id'],$actor,$unit,$specs,$hash,$valid,field('lead',180,true),$notes]);
+    businessEvent($job,$actor,$different?'Vendor price discrepancy':'Vendor offer recorded',
+        $vendor['name'].' · '.$job['currency'].' '.businessAmount($unit).' per unit',
+        metadata:$metadata+['company_contact'=>$vendor['name'],'remark'=>$notes,'request'=>$request]);
     if ($different) addAlerts(platformRecipients(),'operations','Vendor price discrepancy','/?p=operations','Same vendor and configuration reported different active prices.');
     if ($different) query("INSERT INTO operational_incidents(fingerprint,component,first_seen,last_seen,last_notified) VALUES(?,'Vendor price discrepancy',UTC_TIMESTAMP(),UTC_TIMESTAMP(),UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE last_seen=VALUES(last_seen),occurrences=occurrences+1,resolved=NULL",
         [hash('sha256','vendor-offer|'.$job['org'].'|'.$jobId.'|'.$vendor['id'].'|'.$hash)]);
@@ -82,9 +88,49 @@ function quoteLine(string $name,string $specs,int $unit,int $quantity,string $hs
     return ['name'=>$name,'specs'=>$specs,'unit'=>$unit,'quantity'=>$quantity,'amount'=>$unit*$quantity,'hsn'=>$hsn,'unit_label'=>$unitLabel?:'Nos'];
 }
 
-function issueBusinessQuote(array $u,array $job): void {
+function quotationIssueRequest(): ?string {
+    $request=field('issue_request',32,true);
+    if ($request!=='' && !preg_match('/\A[0-9a-f]{32}\z/',$request)) fail('Invalid quotation form. Open it again.');
+    return $request?:null;
+}
+
+function issueDirectQuotation(array $u,int $company): never {
+    allow(businessLead($u));
+    $org=(int)$u['org'];
+    $quote=txn(function() use($u,$org,$company) {
+        $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
+        $member=one('SELECT role,enabled,staff_company,company_review FROM users WHERE id=? AND org=?',[$u['id'],$org]);
+        allow($workspace && businessWritable($workspace) && $member && $member['enabled']);
+        $u=array_replace($u,$member);
+        allow(businessLead($u) && requestedCompany($u,$company)===$company);
+        $request=quotationIssueRequest();
+        if ($request) {
+            $existing=one('SELECT q.id FROM business_quotes q JOIN business_jobs j ON j.id=q.job
+                WHERE q.author=? AND q.issue_request=? AND j.org=? AND j.company=?',[$u['id'],$request,$org,$company]);
+            if ($existing) return (int)$existing['id'];
+        }
+        $product=businessCatalogItem($org,number('product'),['product'],$company);
+        $customer=businessCatalogItem($org,number('customer'),['customer','contact'],$company);
+        $currency=businessCurrency(field('currency',3));
+        query("INSERT INTO business_jobs(org,company,kind,source,external_id,title,party,product,currency,details,attributes,created)
+            VALUES(?,?,'quote','manual',?,?,?,?,?,'',JSON_OBJECT(),UTC_TIMESTAMP())",
+            [$org,$company,bin2hex(random_bytes(12)),field('title',180,true)?:$product['name'],$customer['id'],$product['id'],$currency]);
+        $id=(int)db()->lastInsertId();
+        saveBusinessAssignees($id,businessAssignees($u,$company));
+        return issueBusinessQuote($u,businessJob($u,$id,'quote',true));
+    });
+    register_shutdown_function('dispatchAfterResponse',$org);
+    jump('quote_document',$quote);
+}
+
+function issueBusinessQuote(array $u,array $job): int {
     $id=(int)$job['id'];
     $org=(int)$u['org'];
+    $request=quotationIssueRequest();
+    if ($request) {
+        $existing=one('SELECT id FROM business_quotes WHERE job=? AND author=? AND issue_request=?',[$id,$u['id'],$request]);
+        if ($existing) return (int)$existing['id'];
+    }
     $brand=businessCompany($org,(int)$job['company'],true);
     if (!companyProfileReady($brand)) fail('Ask a workspace administrator to complete this company profile before issuing quotations.');
     $issuer=employeeProfile($u);
@@ -92,6 +138,10 @@ function issueBusinessQuote(array $u,array $job): void {
     $includeStamp=field('include_stamp',1,true)==='1';
     if ($includeStamp && !$brand['stamp']) fail('A company administrator needs to upload a stamp first.');
     $offerId=number('offer',0);
+    if ($job['selected_offer'] && (int)$job['selected_offer']!==$offerId) fail('Use the selected supplier offer, or update the team decision first.');
+    if (!$job['selected_offer'] && ($offerId || one('SELECT id FROM business_offers WHERE job=? AND valid_until>=? LIMIT 1',[$id,indiaToday()]))) {
+        fail('Confirm a supplier offer before generating a quotation for this request.');
+    }
     $offer=$offerId?one('SELECT * FROM business_offers WHERE id=? AND job=? AND valid_until>=DATE(UTC_TIMESTAMP() + INTERVAL 330 MINUTE)',[$offerId,$id]):null;
     if ($offerId && !$offer) fail('Choose a current offer from this pricing request.');
     $product=businessCatalogItem($org,(int)$job['product'],['product'],(int)$job['company']);
@@ -134,11 +184,12 @@ function issueBusinessQuote(array $u,array $job): void {
         'place_of_supply'=>field('place_of_supply',100,true),
         'customer_tax_id'=>field('customer_tax_id',80,true),
     ];
-    query('INSERT INTO business_quotes(job,author,snapshot,logo,logo_mime,stamp,stamp_mime,created) VALUES(?,?,?,?,?,?,?,UTC_TIMESTAMP())',
-        [$id,$u['id'],json_encode($snapshot,JSON_THROW_ON_ERROR),$brand['logo']??null,$brand['logo_mime']??null,$includeStamp?$brand['stamp']:null,$includeStamp?$brand['stamp_mime']:null]);
+    query('INSERT INTO business_quotes(job,author,snapshot,logo,logo_mime,stamp,stamp_mime,issue_request,created) VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+        [$id,$u['id'],json_encode($snapshot,JSON_THROW_ON_ERROR),$brand['logo']??null,$brand['logo_mime']??null,$includeStamp?$brand['stamp']:null,$includeStamp?$brand['stamp_mime']:null,$request]);
     $quote=(int)db()->lastInsertId();
     query("UPDATE business_jobs SET state='Quoted',party=? WHERE id=?",[$customer['id'],$id]);
-    businessEvent($job,(int)$u['id'],'Quotation issued','Quotation AZ-'.str_pad((string)$quote,6,'0',STR_PAD_LEFT).($offer?' · Vendor offer #'.$offerId:''));
+    businessEvent($job,(int)$u['id'],'Quotation issued','Quotation '.quoteReference($quote).($offer?' · Vendor offer #'.$offerId:''),metadata:['quotation'=>$quote]);
+    return $quote;
 }
 
 function businessQuoteRecord(array $u,int $id,bool $lock=false): array {
@@ -146,6 +197,29 @@ function businessQuoteRecord(array $u,int $id,bool $lock=false): array {
     if (!$quote) fail('Quotation unavailable.');
     businessJob($u,(int)$quote['job'],'quote',$lock);
     return $quote;
+}
+
+function recordQuotationDelivery(array $u): never {
+    $id=number('quotation');
+    $request=businessRemarkRequest();
+    if (!$request) fail('Open the quotation again before recording delivery.');
+    $metadata=businessRemarkMetadata(choice('method',['Email','WhatsApp','In person','Other']),'Sent')+['quotation'=>$id,'request'=>$request];
+    $recipient=field('contact_person',120);
+    $notes=field('details',2000,true);
+    $org=(int)$u['org'];
+    txn(function() use($u,$org,$id,$metadata,$recipient,$notes,$request) {
+        $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
+        $member=one('SELECT role,enabled,staff_company,company_review FROM users WHERE id=? AND org=?',[$u['id'],$org]);
+        allow($workspace && businessWritable($workspace) && $member && $member['enabled']);
+        $u=array_replace($u,$member);
+        $document=businessQuoteRecord($u,$id,true);
+        $job=businessJob($u,(int)$document['job'],'quote',true);
+        if (businessRemarkSaved((int)$job['id'],(int)$u['id'],$request)) return;
+        businessEvent($job,(int)$u['id'],'Quotation delivery recorded',quoteReference($id).' · '.$recipient,
+            metadata:$metadata+['remark'=>$notes]);
+    });
+    register_shutdown_function('dispatchAfterResponse',$org);
+    jump('quote_document',$id);
 }
 
 function quoteLogo(array $quote): never {

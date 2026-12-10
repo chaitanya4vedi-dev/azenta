@@ -465,3 +465,11 @@ document.addEventListener('click', async event => {
       (node.matches('[data-catalog-picker]') || node.querySelector('[data-catalog-picker]'))))) setup();
   }).observe(document.body, {childList: true, subtree: true});
 })();
+function openBusinessSection() {
+  const anchor = document.getElementById(window.location.hash.slice(1));
+  if (!anchor?.matches('details.drawer')) return;
+  anchor.open = true;
+  anchor.scrollIntoView({block: 'start'});
+}
+window.addEventListener('hashchange', openBusinessSection);
+openBusinessSection();

@@ -52,12 +52,18 @@ function employeeProfile(array $u): ?array {
 function saveEmployeeProfile(array $u): never {
     $quote=filter_var($_POST['quote_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if ($quote!==false) businessJob($u,$quote,'quote');
+    $company=null;
+    if (isset($_POST['quote_company'])) {
+        allow(businessLead($u));
+        $company=requestedCompany($u,$_POST['quote_company']);
+    }
     $profile=[field('name',120),field('designation',120),field('employee_id',60,true),profileEmail('email'),profilePhone('phone')];
     query('INSERT INTO employee_profiles(user_id,name,designation,employee_id,email,phone) VALUES(?,?,?,?,?,?)
         ON DUPLICATE KEY UPDATE name=VALUES(name),designation=VALUES(designation),employee_id=VALUES(employee_id),email=VALUES(email),phone=VALUES(phone)',
         [$u['id'],...$profile]);
     notice('Employee profile saved.');
     if ($quote!==false) jump('quote',$quote);
+    if ($company!==null) companyJump('quote_create',$company);
     jump('employee_profile');
 }
 
@@ -65,9 +71,14 @@ function employeeProfilePage(array $u): void {
     $profile=employeeProfile($u)??[];
     $quote=max(0,(int)($_GET['quote']??0));
     if ($quote) businessJob($u,$quote,'quote');
+    $company=null;
+    if (isset($_GET['quote_company'])) {
+        allow(businessLead($u));
+        $company=requestedCompany($u,$_GET['quote_company']);
+    }
     intro('Account','Employee profile','New quotations show your name and designation. Customers can also see any employee ID or work contact details you add here.');
     panel('Quotation contact details');
-    form('employee_profile',$quote?['quote_id'=>$quote]:[]);
+    form('employee_profile',$quote?['quote_id'=>$quote]:($company!==null?['quote_company'=>$company]:[]));
     input('Full name','name','text',true,$profile['name']??$u['name']);
     input('Designation','designation','text',true,$profile['designation']??'');
     input('Employee ID','employee_id','text',false,$profile['employee_id']??'');
@@ -76,6 +87,7 @@ function employeeProfilePage(array $u): void {
     endform('Save employee profile');
     echo '</section>';
     if ($quote) echo '<p><a href="/?p=quote&amp;id='.$quote.'">Back to pricing request</a></p>';
+    if ($company!==null) echo '<p><a href="/?p=quote_create&amp;company='.$company.'">Back to quotation composer</a></p>';
 }
 
 function requestedCompany(array $u,mixed $value=0): int {
@@ -98,7 +110,8 @@ function activeBusinessCompany(array $u): int {
 }
 
 function switchBusinessCompany(array $u): never {
-    $page=choice('page',['business','bills','quotes','business_search','catalog','imports','companies']);
+    $page=choice('page',['business','bills','quotes','quote_create','business_search','catalog','imports','companies']);
+    if ($page==='quote_create') allow(businessLead($u));
     if (in_array($page,['imports','companies'],true)) allow($u['role']==='Admin');
     if ($page==='catalog') allow(businessCanBrowseCatalog($u));
     $company=requestedCompany($u,number('selected_company',0));
