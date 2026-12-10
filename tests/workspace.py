@@ -492,6 +492,8 @@ admin.post("/?p=quotes", "business_brand", company="Orbit Supply", address="Ahme
 admin.post("/?p=employee_profile", "employee_profile", name="Alpha", designation="Sales manager")
 approve_form = admin.request(quote_path)
 offer_id = re.search(r'<option value="(\d+)">North Vendor · INR 9,200.00', approve_form)[1]
+admin.post(quote_path, "business_issue", expected=422, kind="quote", job=quote_id,
+           customer=customer_id, offer=offer_id, quantity=1, valid_until="2099-01-01")
 admin.post(quote_path, "business_select_offer", kind="quote", job=quote_id, offer=offer_id,
            selected_offer=0, details="Team approved the 32 GB configuration.")
 approved = employee.request(quote_path)
@@ -759,7 +761,7 @@ employee.post(xml_path, "business_followup", **collection)
 workspace_admin.post(xml_path, "business_followup", **(collection | {"details": "Customer shared the remittance advice.", "request_id": uuid4().hex}))
 audit = team_lead.request(xml_path)
 assert audit.count("Customer will confirm the bank reference.") == 1
-assert "Customer shared the remittance advice." in audit and "2026-12-18 15:00 IST" in audit
+assert "Customer shared the remittance advice." in audit and "18 Dec 2026, 3:00 PM IST" in audit
 assert any(item["kind"] == "Collection follow-up" and item["destination"] == xml_path
            for item in category_alerts(employee, "collections"))
 

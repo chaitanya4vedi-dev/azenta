@@ -180,7 +180,7 @@ function quotationDeliveryPanel(array $u,int $id,int $jobId): void {
         endform('Done · Record delivery');
     }
     [$events,$page]=queryPage('SELECT e.*,u.name',' FROM business_events e LEFT JOIN users u ON u.id=e.author
-        WHERE e.job=? AND e.event=\'Quotation delivery recorded\' AND JSON_EXTRACT(e.metadata,\'$.quotation\')=?',
+        WHERE e.job=? AND e.event=\'Quotation delivery recorded\' AND JSON_UNQUOTE(JSON_EXTRACT(e.metadata,\'$.quotation\'))=?',
         ' ORDER BY e.id DESC',[$jobId,$id],'delivery_page');
     if (!$events) echo '<p>No delivery recorded yet.</p>';
     foreach ($events as $event) presentBusinessEvent($event);

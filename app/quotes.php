@@ -139,6 +139,9 @@ function issueBusinessQuote(array $u,array $job): int {
     if ($includeStamp && !$brand['stamp']) fail('A company administrator needs to upload a stamp first.');
     $offerId=number('offer',0);
     if ($job['selected_offer'] && (int)$job['selected_offer']!==$offerId) fail('Use the selected supplier offer, or update the team decision first.');
+    if (!$job['selected_offer'] && ($offerId || one('SELECT id FROM business_offers WHERE job=? AND valid_until>=? LIMIT 1',[$id,indiaToday()]))) {
+        fail('Confirm a supplier offer before generating a quotation for this request.');
+    }
     $offer=$offerId?one('SELECT * FROM business_offers WHERE id=? AND job=? AND valid_until>=DATE(UTC_TIMESTAMP() + INTERVAL 330 MINUTE)',[$offerId,$id]):null;
     if ($offerId && !$offer) fail('Choose a current offer from this pricing request.');
     $product=businessCatalogItem($org,(int)$job['product'],['product'],(int)$job['company']);

@@ -319,7 +319,7 @@ function businessDetail(array $u,int $id,string $kind): void {
     if (businessWritable($u) && businessLead($u)) {
         drawer('Manage assignments'); form('business_assign',['job'=>$id,'kind'=>$kind,'assignment_revision'=>assignmentRevision(array_column($members,'id'),(bool)$job['assignees_can_issue'])]);
         businessAssignmentFields($u,$company,array_map('intval',array_column($members,'id')));
-        if (!$bill) echo '<label class="check"><input type="checkbox" name="can_issue" value="1"'.($job['assignees_can_issue']?' checked':'').'>Allow assigned members to issue customer quotations</label>';
+        if (!$bill) echo '<label class="check"><input type="checkbox" name="can_issue" value="1"'.($job['assignees_can_issue']?' checked':'').'>Allow assigned members to approve supplier offers and issue customer quotations</label>';
         endform('Save assignments'); echo '</details>';
     }
     if ($bill && businessWritable($u) && businessCanWork($u,$job)) {
@@ -475,7 +475,7 @@ function businessQuoteOffers(array $u,array $job): void {
             $issuer=employeeProfile($u);
             echo '<section class="panel" id="quote-issue"><h2>Generate customer quotation</h2>';
             if (quotationSetupReady($u,$profile,$issuer,$id)) {
-                if ($selected && !isset($active[$selected])) echo '<p>Confirm a current supplier offer before generating a quotation for this request.</p>';
+                if (($selected || $active) && !isset($active[$selected])) echo '<p>Confirm a current supplier offer before generating a quotation for this request.</p>';
                 else quotationIssueForm($u,$job,$profile,$issuer,$active,$revision);
             }
             echo '</section>';
@@ -549,7 +549,7 @@ function quotationIssueFields(array $u,array $profile,array $issuer,?array $job=
         $selected=(int)$job['selected_offer'];
         if ($selected) {
             echo '<p>Selected supplier offer · '.h($offers[$selected]).'</p><input type="hidden" name="offer" value="'.$selected.'">';
-        } else selectBox('Pricing basis','offer',[0=>'Set selling price manually']+$offers);
+        } else echo '<input type="hidden" name="offer" value="0">';
         input('Selling price override ('.$job['currency'].')','selling_price','text',false);
         input('Markup on vendor cost (%)','markup','text',false);
     } else input('Unit selling price','selling_price');
