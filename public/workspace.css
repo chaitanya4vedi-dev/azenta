@@ -48,6 +48,13 @@
 .business-work-links a:hover,.quote-share-links a:hover,.quote-actions a:hover { background:#e7f1ed; }
 .business-work-links .business-link-primary,.quote-share-links .business-link-primary { background:var(--green); color:white; border-color:var(--green); }
 .business-work-links .business-link-primary:hover,.quote-share-links .business-link-primary:hover { background:var(--forest); }
+.workflow-actions { margin-block: .8rem 1rem; }
+#bulk-collections { margin-block: 1rem; }
+.bill-selection { min-height:44px; }
+.business-remark { display:grid; gap:.35rem; padding:.85rem 0; border-top:1px solid var(--line); }
+.business-remark p { margin:0; overflow-wrap:anywhere; }
+.remark-context { color:var(--forest); font-weight:700; }
+.remark-next { border-left:3px solid var(--green); padding-left:.65rem; }
 .business-work-tools { margin-top:1rem; }
 .copy-value { display:flex; flex-wrap:wrap; align-items:end; gap:.35rem .6rem; margin:.75rem 0; }
 .copy-value label { flex:1; min-width:min(16rem,100%); margin:0; }
@@ -601,7 +608,7 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
   @page { size: A4 portrait; margin: 14mm 15mm; }
   body { background: #fff; }
   .quote-document { margin: 0; width: 100%; max-width: none; }
-  .quote-actions, #share-quotation { display: none; }
+  .quote-actions, #share-quotation, #quotation-delivery { display: none; }
   .qdl-paper { padding: 0; border: 0; border-radius: 0; box-shadow: none; font-size: 10pt; }
   .qdl-header, .qdl-parties, .qdl-finance, .qdl-attestation, .qdl-lines tr { break-inside: avoid; }
   .qdl-lines thead { display: table-header-group; }

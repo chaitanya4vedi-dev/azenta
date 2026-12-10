@@ -41,7 +41,7 @@ public final class BusinessActivity extends Activity {
     private static final int PICK_FILE = 701;
     private static final int SAVE_QUOTATION = 702;
     private static final Set<String> PAGES = new HashSet<>(Arrays.asList(
-            "business", "bills", "bill", "quotes", "quote", "quote_document", "quote_logo", "team",
+            "business", "bills", "bill", "quotes", "quote", "quote_create", "quote_document", "quote_logo", "team",
             "business_search", "catalog", "catalog_item", "imports", "import_template", "companies", "activity", "privacy",
             "privacy_cases", "privacy_case", "privacy_queue", "notifications", "operations", "platform", "employee_profile"));
     private static final Set<String> NATIVE_DESTINATIONS = new HashSet<>(Arrays.asList(
@@ -55,6 +55,7 @@ public final class BusinessActivity extends Activity {
     private AlertDialog pdfProgress;
     private File pendingPdf;
     private ValueCallback<Uri[]> upload;
+    private enum PdfAction { PREVIEW, SHARE, SAVE }
 
     static boolean supports(String path) {
         if (path == null || !path.startsWith("/?")) return false;
@@ -137,7 +138,9 @@ public final class BusinessActivity extends Activity {
                 String page = target.getQueryParameter("p");
                 if ("quote_pdf".equals(page)) {
                     if (userNavigation && quoteId(target) == quotationId) {
-                        exportQuotation("1".equals(target.getQueryParameter("share")));
+                        PdfAction action = "1".equals(target.getQueryParameter("preview")) ? PdfAction.PREVIEW
+                                : "1".equals(target.getQueryParameter("share")) ? PdfAction.SHARE : PdfAction.SAVE;
+                        exportQuotation(action);
                     }
                     return true;
                 }
@@ -248,8 +251,9 @@ public final class BusinessActivity extends Activity {
     private void showQuotationActions() {
         if (quotationId <= 0) return;
         PopupMenu menu = new PopupMenu(this, quoteActions);
-        menu.getMenu().add("Share PDF").setOnMenuItemClickListener(item -> { exportQuotation(true); return true; });
-        menu.getMenu().add("Save PDF").setOnMenuItemClickListener(item -> { exportQuotation(false); return true; });
+        menu.getMenu().add("Preview A4 PDF").setOnMenuItemClickListener(item -> { exportQuotation(PdfAction.PREVIEW); return true; });
+        menu.getMenu().add("Share PDF").setOnMenuItemClickListener(item -> { exportQuotation(PdfAction.SHARE); return true; });
+        menu.getMenu().add("Save PDF").setOnMenuItemClickListener(item -> { exportQuotation(PdfAction.SAVE); return true; });
         menu.getMenu().add("Print").setOnMenuItemClickListener(item -> {
             PrintManager manager = getSystemService(PrintManager.class);
             if (manager != null) {
@@ -261,7 +265,7 @@ public final class BusinessActivity extends Activity {
         menu.show();
     }
 
-    private void exportQuotation(boolean share) {
+    private void exportQuotation(PdfAction action) {
         if (quotationId <= 0 || pdfDownload != null || pendingPdf != null) return;
         String session = getSharedPreferences("session", 0).getString("cookie", null);
         if (session == null) { toast("Sign in to export this quotation."); return; }
@@ -282,7 +286,7 @@ public final class BusinessActivity extends Activity {
         pdfDownload = pdfWorker.submit(() -> {
             try {
                 File pdf = QuotationExport.download(this, id, session);
-                runOnUiThread(() -> finishPdfDownload(progress, pdf, share, session));
+                runOnUiThread(() -> finishPdfDownload(progress, pdf, action, session));
             } catch (IOException | RuntimeException failure) {
                 runOnUiThread(() -> {
                     if (pdfProgress != progress) return;
@@ -293,7 +297,7 @@ public final class BusinessActivity extends Activity {
         });
     }
 
-    private void finishPdfDownload(AlertDialog progress, File pdf, boolean share, String session) {
+    private void finishPdfDownload(AlertDialog progress, File pdf, PdfAction action, String session) {
         if (pdfProgress != progress || isFinishing() || isDestroyed()) {
             QuotationExport.discard(pdf);
             return;
@@ -307,7 +311,9 @@ public final class BusinessActivity extends Activity {
             return;
         }
         try {
-            if (share) {
+            if (action == PdfAction.PREVIEW) {
+                startActivity(QuotationPreviewActivity.intent(this, pdf, session));
+            } else if (action == PdfAction.SHARE) {
                 startActivity(QuotationExport.share(this, pdf));
             } else {
                 pendingPdf = pdf;
@@ -320,7 +326,7 @@ public final class BusinessActivity extends Activity {
         } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException unavailable) {
             pendingPdf = null;
             QuotationExport.discard(pdf);
-            toast(share ? "No app can share this PDF." : "No document picker can save this PDF.");
+            toast("Could not open the PDF action.");
         }
     }
 

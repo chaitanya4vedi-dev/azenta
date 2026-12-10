@@ -124,6 +124,7 @@ try {
             elseif ($p==='conference') conferencePage($u,$id);
             elseif ($p==='business') businessWorkPage($u);
             elseif ($p==='bills'||$p==='quotes') businessList($u,$p==='bills'?'bill':'quote');
+            elseif ($p==='quote_create') directQuotationPage($u);
             elseif ($p==='bill'||$p==='quote') businessDetail($u,$id,$p);
             elseif ($p==='catalog'||$p==='catalog_item') businessCatalogPage($u,$p==='catalog_item'?$id:0);
             elseif ($p==='imports') businessImportsPage($u);

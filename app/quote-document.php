@@ -147,9 +147,10 @@ function businessQuoteDocument(array $row,?array $u,?string $shareKey=null): voi
     $embedded=androidBusinessView();
     $pdf=$shareKey===null?'/?p=quote_pdf&id='.$id:'/?p=quote_shared_pdf&key='.$shareKey;
     echo '<main class="quote-document'.($embedded?' embedded':'').'"><nav class="quote-actions" aria-label="Quotation actions">';
-    if ($u) echo '<a href="/?p=quote&amp;id='.(int)$row['job'].'">Back to pricing request</a><a href="#share-quotation">Customer link</a>';
+    if ($u) echo '<a href="/?p=quote&amp;id='.(int)$row['job'].'">Back to quotation work</a><a href="#share-quotation">Customer link</a><a href="#quotation-delivery">Delivery</a>';
     if ($embedded && $u) {
-        echo '<a class="qdl-download" href="'.h($pdf.'&share=1').'">Share PDF</a>';
+        echo '<a class="qdl-download" href="'.h($pdf.'&preview=1').'">Preview A4 PDF</a>';
+        echo '<a href="'.h($pdf.'&share=1').'">Share PDF</a>';
         echo '<a href="'.h($pdf).'">Save PDF</a>';
     } elseif (!$embedded) {
         echo '<a class="qdl-download" href="'.h($pdf).'" download>Download PDF</a>';
@@ -161,8 +162,30 @@ function businessQuoteDocument(array $row,?array $u,?string $shareKey=null): voi
         echo '<div id="share-quotation">';
         quoteShareControls($u,$id,(int)$row['job'],$quote);
         echo '</div>';
+        quotationDeliveryPanel($u,$id,(int)$row['job']);
     }
     echo '</main>';
+}
+
+function quotationDeliveryPanel(array $u,int $id,int $jobId): void {
+    $job=businessJob($u,$jobId,'quote');
+    echo '<section class="panel" id="quotation-delivery"><h2>Customer delivery</h2>';
+    if (businessWritable($u) && businessCanWork($u,$job)) {
+        echo '<p>Share the PDF or customer link, then record when you sent it. Your team will receive an update.</p>';
+        form('quote_record_delivery',['quotation'=>$id,'request_id'=>bin2hex(random_bytes(16))]);
+        selectBox('Delivery method','method',choices(['Email','WhatsApp','In person','Other']));
+        input('Recipient name or address','contact_person');
+        input('Sent date and time (IST, defaults to now)','contact_at','datetime-local',false);
+        area('Delivery remark or message reference','details','',false);
+        endform('Done · Record delivery');
+    }
+    [$events,$page]=queryPage('SELECT e.*,u.name',' FROM business_events e LEFT JOIN users u ON u.id=e.author
+        WHERE e.job=? AND e.event=\'Quotation delivery recorded\' AND JSON_EXTRACT(e.metadata,\'$.quotation\')=?',
+        ' ORDER BY e.id DESC',[$jobId,$id],'delivery_page');
+    if (!$events) echo '<p>No delivery recorded yet.</p>';
+    foreach ($events as $event) presentBusinessEvent($event);
+    webPagination($page,'delivery_page','Delivery history');
+    echo '</section>';
 }
 
 function businessQuotePdf(array $row): never {

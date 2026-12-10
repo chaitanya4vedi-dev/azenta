@@ -25,7 +25,7 @@ class Browser:
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
     def request(self, path="/", fields=None, expected=200, headers=None):
-        body = urllib.parse.urlencode(fields).encode() if fields else None
+        body = urllib.parse.urlencode(fields, doseq=True).encode() if fields else None
         request = urllib.request.Request(BASE + path, body, headers=headers or {})
         try:
             response = self.http.open(request, timeout=10)
@@ -492,6 +492,12 @@ admin.post("/?p=quotes", "business_brand", company="Orbit Supply", address="Ahme
 admin.post("/?p=employee_profile", "employee_profile", name="Alpha", designation="Sales manager")
 approve_form = admin.request(quote_path)
 offer_id = re.search(r'<option value="(\d+)">North Vendor · INR 9,200.00', approve_form)[1]
+admin.post(quote_path, "business_select_offer", kind="quote", job=quote_id, offer=offer_id,
+           selected_offer=0, details="Team approved the 32 GB configuration.")
+approved = employee.request(quote_path)
+assert "Supplier offer selected" in approved and "Team approved the 32 GB configuration." in approved
+admin.post(quote_path, "business_issue", expected=422, kind="quote", job=quote_id,
+           customer=customer_id, offer=0, selling_price="10000", quantity=1, valid_until="2099-01-01")
 quote = admin.post(quote_path, "business_issue", kind="quote", job=quote_id, customer=customer_id,
                    offer=offer_id, quantity=2, markup="10", tax_rate="18", valid_until="2099-01-01",
                    terms="Freight included", line_name_19="Setup", line_price_19="250", line_qty_19=1)
@@ -734,6 +740,52 @@ assert upcoming["pagination"]["total"] >= 1 and not any(item["past"] for item in
 focused = json.loads(employee.request(f"/?p=api&view=meetings&group=upcoming&page=1&size=10&id={meeting}"))
 assert focused["items"][0]["id"] == int(meeting) and focused["items"][0]["past"]
 print("Passed: filtered pagination, page sizes, total and last-page bounds, chat history, tasks and inbox.")
+
+invoice_list = "/?p=bills&company=0"
+assert 'form="bulk-collections-form"' in admin.request(invoice_list)
+batch = {"company_id": 0, "bills[]": [bill, xml_bill], "assignees[]": [member, native(workspace_admin)["user"]]}
+admin.post(invoice_list, "business_assign_bills", **batch)
+admin.post(invoice_list, "business_assign_bills", **batch)
+assert sum(item["kind"] == "Collections assignments updated" for item in category_alerts(employee, "collections")) == 1
+xml_path = "/?p=bill&id=" + xml_bill
+assert "Collections team updated" in employee.request(xml_path)
+company_bill = re.search(r'p=bill&amp;id=(\d+)">Second-company invoice', second_list)[1]
+admin.post(invoice_list, "business_assign_bills", expected=422, **(batch | {"bills[]": [xml_bill, company_bill]}))
+collection = dict(kind="bill", job=xml_bill, method="WhatsApp", outcome="Reached",
+                  contact_person="Receivables desk", contact_at="2026-12-08T11:30",
+                  next_contact_at="2026-12-18T15:00", details="Customer will confirm the bank reference.", request_id=uuid4().hex)
+employee.post(xml_path, "business_followup", **collection)
+employee.post(xml_path, "business_followup", **collection)
+workspace_admin.post(xml_path, "business_followup", **(collection | {"details": "Customer shared the remittance advice.", "request_id": uuid4().hex}))
+audit = team_lead.request(xml_path)
+assert audit.count("Customer will confirm the bank reference.") == 1
+assert "Customer shared the remittance advice." in audit and "2026-12-18 15:00 IST" in audit
+assert any(item["kind"] == "Collection follow-up" and item["destination"] == xml_path
+           for item in category_alerts(employee, "collections"))
+
+composer = "/?p=quote_create&company=0"
+android = {"User-Agent": "Android AzentaBusiness/1"}
+assert "Generate quotation" in admin.request("/?p=quotes&company=0", headers=android)
+assert "Complete your employee profile" in team_lead.request(composer, headers=android)
+employee.request(composer, expected=422)
+assert "Generate A4 quotation" in admin.request(composer, headers=android)
+manual = {"company_id": 0, "product": product_id, "customer": customer_id, "offer": 0, "selling_price": "1500",
+          "currency": "INR", "quantity": 2, "valid_until": "2099-01-01", "assignees[]": member, "issue_request": uuid4().hex}
+manual_page = admin.post(composer, "business_direct_quote", **manual)
+manual_id = re.search(r'name="quotation" value="(\d+)"', manual_page)[1]
+retried = admin.post(composer, "business_direct_quote", **manual)
+assert f'name="quotation" value="{manual_id}"' in retried and "3,000.00" in retried
+manual_path = "/?p=quote_document&id=" + manual_id
+assert "Preview A4 PDF" in employee.request(manual_path, headers=android)
+delivery = dict(quotation=manual_id, method="Email", contact_person="buyer@example.org",
+                contact_at="2026-12-08T12:45", details="Buyer confirmed receipt.", request_id=uuid4().hex)
+assert "Buyer confirmed receipt." in employee.post(manual_path, "quote_record_delivery", **delivery)
+assert admin.request(manual_path).count("Buyer confirmed receipt.") == 1
+assert employee.post(manual_path, "quote_record_delivery", **delivery).count("Buyer confirmed receipt.") == 1
+assert sum(item["kind"] == "Quotation delivery recorded" and item["destination"] == manual_path
+           for item in category_alerts(admin, "quotations")) == 1
+outside.request(manual_path, expected=422)
+print("Passed: bulk assignments, shared remarks, supplier approval, direct Android quotation, and delivery alerts.")
 
 android_dir = Path("public/android")
 manifest = android_dir / "release.json"

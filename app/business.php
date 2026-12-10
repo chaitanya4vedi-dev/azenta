@@ -6,6 +6,7 @@ const CATALOG_TYPES=['customer'=>'Customer','vendor'=>'Vendor','product'=>'Produ
 const BUSINESS_CURRENCIES=['INR','USD','EUR','GBP','AED','SGD','CAD','AUD'];
 const BUSINESS_CONTACT_CHANNELS=['call'=>'Call','whatsapp'=>'WhatsApp'];
 const BUSINESS_CONTACT_OUTCOMES=['Reached','No answer','Left voicemail','Message sent','Reply received','Other'];
+const BUSINESS_REMARK_METHODS=['Phone','WhatsApp','Email','Message','Meeting','Other'];
 
 function businessLead(array $u): bool {
     return $u['role']!=='Employee';
@@ -145,15 +146,18 @@ function catalogInput(string $kind): array {
 function businessRecipients(int $org,int $job): array {
     return array_column(rows("SELECT u.id FROM users u JOIN business_jobs j ON j.org=u.org AND j.id=?
         WHERE u.org=? AND u.enabled=1 AND (u.staff_company IS NULL OR u.staff_company=j.company)
-        AND (u.role<>'Employee' OR EXISTS(SELECT 1 FROM business_assignees a WHERE a.job=j.id AND a.member=u.id)) ORDER BY u.id",[$job,$org]),'id');
+        AND (u.role<>'Employee' OR (u.staff_company=j.company AND u.company_review=1)
+             OR EXISTS(SELECT 1 FROM business_assignees a WHERE a.job=j.id AND a.member=u.id)) ORDER BY u.id",[$job,$org]),'id');
 }
 
-function businessEvent(array $job,?int $actor,string $event,string $notes='',?string $promise=null,bool $notify=true): void {
-    query('INSERT INTO business_events(job,author,event,details,happened,promised) VALUES(?,?,?,?,UTC_TIMESTAMP(),?)',[$job['id'],$actor,$event,$notes,$promise]);
+function businessEvent(array $job,?int $actor,string $event,string $notes='',?string $promise=null,bool $notify=true,array $metadata=[]): void {
+    query('INSERT INTO business_events(job,author,event,details,happened,promised,metadata) VALUES(?,?,?,?,UTC_TIMESTAMP(),?,?)',
+        [$job['id'],$actor,$event,$notes,$promise,$metadata?json_encode($metadata,JSON_THROW_ON_ERROR):null]);
     if (!$notify) return; // Accounting batch imports publish one workspace alert after all rows are applied.
     advanceBusinessWorkspace((int)$job['org']);
     $bill=$job['kind']==='bill';
-    addAlerts(businessRecipients((int)$job['org'],(int)$job['id']),$bill?'collections':'quotations',$event,'/?p='.($bill?'bill':'quote').'&id='.$job['id'],businessCompany((int)$job['org'],(int)($job['company']??0))['name'].' · '.$job['title']);
+    $destination=isset($metadata['quotation'])?'/?p=quote_document&id='.$metadata['quotation']:'/?p='.($bill?'bill':'quote').'&id='.$job['id'];
+    addAlerts(businessRecipients((int)$job['org'],(int)$job['id']),$bill?'collections':'quotations',$event,$destination,businessCompany((int)$job['org'],(int)($job['company']??0))['name'].' · '.$job['title']);
 }
 
 function businessAssignees(array $u,int $company): array {
@@ -180,6 +184,71 @@ function businessPromise(): ?string {
     return localInputTime($value,$zone);
 }
 
+function businessRemarkMetadata(string $method,string $outcome): array {
+    $time=field('contact_at',16,true);
+    $when=$time===''?gmdate('Y-m-d H:i:s'):localInputTime($time,'Asia/Kolkata');
+    if ($when>gmdate('Y-m-d H:i:s',time()+300)) fail('Enter the date and time the contact took place.');
+    $next=field('next_contact_at',16,true);
+    $next=$next===''?null:localInputTime($next,'Asia/Kolkata');
+    if ($next && $next<$when) fail('The next follow-up must be after the recorded contact.');
+    return ['method'=>$method,'outcome'=>$outcome,'contact_at'=>$when,'contact_person'=>field('contact_person',120,true),'next_contact_at'=>$next];
+}
+
+function businessRemarkRequest(): ?string {
+    $request=field('request_id',32,true);
+    if ($request!=='' && !preg_match('/\A[0-9a-f]{32}\z/',$request)) fail('Open the form again before saving.');
+    return $request?:null;
+}
+
+function businessRemarkSaved(int $job,int $actor,?string $request): bool {
+    return $request!==null && (bool)one("SELECT id FROM business_events WHERE job=? AND author=?
+        AND JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.request'))=? LIMIT 1",[$job,$actor,$request]);
+}
+
+function assignBillBatch(array $u,int $company): never {
+    allow(businessLead($u));
+    $submitted=$_POST['bills']??[];
+    if (!is_array($submitted) || !$submitted || count($submitted)>100) fail('Select up to 100 outstanding invoices.');
+    $ids=[];
+    foreach ($submitted as $value) {
+        $id=filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>2147483647]]);
+        if (!$id) fail('Choose valid outstanding invoices.');
+        $ids[$id]=$id;
+    }
+    sort($ids);
+    $org=(int)$u['org'];
+    $count=txn(function() use($u,$org,$company,$ids) {
+        $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
+        $member=one('SELECT role,enabled,staff_company FROM users WHERE id=? AND org=?',[$u['id'],$org]);
+        allow($workspace && businessWritable($workspace) && $member && $member['enabled']);
+        $u=array_replace($u,$member);
+        allow(businessLead($u) && requestedCompany($u,$company)===$company);
+        $members=businessAssignees($u,$company);
+        if (!$members) fail('Choose at least one member.');
+        $recipients=[]; $changed=0;
+        foreach ($ids as $id) {
+            $job=businessJob($u,$id,'bill',true);
+            allow((int)$job['company']===$company && (int)$job['balance']>0 && !in_array($job['state'],['Paid','Balance unknown'],true));
+            $existing=array_column(rows('SELECT member FROM business_assignees WHERE job=?',[$id]),'member');
+            $added=array_diff($members,$existing);
+            if (!$added) continue;
+            foreach ($added as $assignee) query('INSERT INTO business_assignees(job,member) VALUES(?,?)',[$id,$assignee]);
+            businessEvent($job,(int)$u['id'],'Collections team updated',count($added).' teammate(s) added.',notify:false);
+            $recipients=[...$recipients,...businessRecipients($org,$id)];
+            $changed++;
+        }
+        if ($changed) {
+            advanceBusinessWorkspace($org);
+            addAlerts($recipients,'collections','Collections assignments updated','/?p=bills&company='.$company,
+                businessCompany($org,$company)['name'].' · '.$changed.' invoice(s) assigned');
+        }
+        return $changed;
+    });
+    if ($count) register_shutdown_function('dispatchAfterResponse',$org);
+    notice($count?$count.' invoice(s) updated.':'The selected members were already assigned.');
+    companyJump('bills',$company);
+}
+
 function businessContactAction(array $u,bool $automatic): never {
     $id=number('job');
     $kind=choice('kind',['bill','quote']);
@@ -191,13 +260,21 @@ function businessContactAction(array $u,bool $automatic): never {
     $outcome=$automatic?null:choice('outcome',BUSINESS_CONTACT_OUTCOMES);
     $notes=$automatic?'':field('details',2000,true);
     if (preg_match('//u',$notes)!==1) fail('Check the follow-up notes.');
-    txn(function() use($u,$id,$kind,$vendor,$quotation,$channel,$request,$outcome,$notes,$automatic) {
+    $metadata=$automatic?[]:businessRemarkMetadata(BUSINESS_CONTACT_CHANNELS[$channel],$outcome);
+    txn(function() use($u,$id,$kind,$vendor,$quotation,$channel,$request,$outcome,$notes,$automatic,$metadata) {
+        $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$u['org']]);
+        allow($workspace && businessWritable($workspace));
+        $member=one('SELECT role,enabled,staff_company,company_review FROM users WHERE org=? AND id=?',[$u['org'],$u['id']]);
+        allow($member && $member['enabled']);
+        $u=array_replace($u,$member);
         $job=businessJob($u,$id,$kind,true);
         $party=$job['party'];
         $contactName=null;
         if ($vendor) {
             allow($kind==='quote');
-            $party=businessCatalogItem((int)$u['org'],$vendor,['vendor'],(int)$job['company'])['id'];
+            $selected=businessCatalogItem((int)$u['org'],$vendor,['vendor'],(int)$job['company']);
+            $party=$selected['id'];
+            $contactName=$selected['name'];
         }
         if ($quotation) {
             allow($automatic && $kind==='quote' && !$vendor && $channel==='whatsapp');
@@ -214,9 +291,11 @@ function businessContactAction(array $u,bool $automatic): never {
         $added=query('INSERT INTO business_contact_activity(job,contact,author,channel,outcome,contact_name,notes,request_id,happened)
             VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE id=id',
             [$id,$party,$u['id'],$channel,$outcome,$contactName,$notes,$request])->rowCount();
-        if ($added) advanceBusinessWorkspace((int)$u['org']);
+        if ($added && $automatic) advanceBusinessWorkspace((int)$u['org']);
+        elseif ($added) businessEvent($job,(int)$u['id'],'Contact remark recorded',$notes,metadata:$metadata+['company_contact'=>$contactName]);
     });
     if ($automatic) { http_response_code(204); exit; }
+    register_shutdown_function('dispatchAfterResponse',(int)$u['org']);
     notice('Contact follow-up saved.'); jump($kind,$id);
 }
 
@@ -226,6 +305,8 @@ function businessAction(array $u,string $op): never {
     $org=(int)$u['org'];
     $actor=(int)$u['id'];
     $company=requestedCompany($u,$_POST['company_id']??0);
+    if ($op==='business_assign_bills') assignBillBatch($u,$company);
+    if ($op==='business_direct_quote') issueDirectQuotation($u,$company);
     if (in_array($op,['business_company_create','business_tally_key','business_tally_revoke'],true)) manageCompany($u,$op,$company);
     if ($op==='business_catalog') {
         $kind=choice('kind',array_keys(CATALOG_TYPES));
@@ -270,15 +351,20 @@ function businessAction(array $u,string $op): never {
         }
         companyJump('imports',$company);
     }
-    if ($op==='business_brand') { saveBusinessBrand($u,$company); notice('Company profile saved.'); companyJump(($_POST['return_page']??'')==='companies'?'companies':'quotes',$company); }
+    if ($op==='business_brand') {
+        saveBusinessBrand($u,$company);
+        notice('Company profile saved.');
+        $return=$_POST['return_page']??'';
+        companyJump(in_array($return,['companies','quote_create'],true)?$return:'quotes',$company);
+    }
     $kind=choice('kind',['bill','quote']);
     $page=$kind==='bill'?'bill':'quote';
     $id=txn(function() use($u,$op,$kind,$org,$actor,$company) {
         $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
         if (!$workspace || !businessWritable($workspace)) fail('Your workspace is read-only.');
-        $member=one('SELECT role,enabled FROM users WHERE id=?',[$actor]);
-        allow((bool)$member['enabled']);
-        $u['role']=$member['role'];
+        $member=one('SELECT role,enabled,staff_company,company_review FROM users WHERE id=? AND org=?',[$actor,$org]);
+        allow($member && $member['enabled']);
+        $u=array_replace($u,$member);
         if (in_array($op,['business_create','business_assign','business_status'],true)) allow(businessLead($u));
         if ($op==='business_create') {
             $party=number('party',0);
@@ -310,16 +396,21 @@ function businessAction(array $u,string $op): never {
             query('UPDATE business_jobs SET assignees_can_issue=? WHERE id=?',[(int)$canIssue,$id]);
             businessEvent($job,$actor,'Assignments updated',$kind==='quote'?($canIssue?'Assigned members can issue quotations.':'Quotation issuance is reserved for leads and admins.'):'');
         } elseif ($op==='business_followup' && $kind==='bill') {
+            $request=businessRemarkRequest();
+            if (businessRemarkSaved($id,$actor,$request)) return $id;
             if (in_array($job['state'],['Paid','Balance unknown'],true)) fail('A known outstanding balance is required to log collections.');
-            $method=choice('method',['Phone','WhatsApp','Email','Message','Meeting','Other']);
+            $method=choice('method',BUSINESS_REMARK_METHODS);
             $outcome=choice('outcome',['No answer','Reached','Payment promised','Disputed','Other']);
+            $metadata=businessRemarkMetadata($method,$outcome);
+            $notes=field('details',4000,$outcome==='No answer');
             $promise=businessPromise();
             if ($outcome==='Payment promised' && !$promise) fail('Enter when the customer promised to pay.');
+            if ($promise && field('contact_at',16,true)!=='' && $promise<$metadata['contact_at']) fail('The promised payment time must follow the customer contact.');
             if ($outcome!=='Payment promised' && $promise) fail('Select Payment promised to save a promise date.');
             if ($promise || $outcome==='Disputed') businessExpected('commitment_revision',paymentCommitmentRevision($job));
             if ($promise) query("UPDATE business_jobs SET promised=?,state='Promised' WHERE id=?",[$promise,$id]);
             if ($outcome==='Disputed') query("UPDATE business_jobs SET state='Disputed',promised=NULL WHERE id=?",[$id]);
-            businessEvent($job,$actor,$outcome==='Payment promised'?'Payment promised':'Collection follow-up',$method.' · '.$outcome."\n".field('details',4000,true),$promise);
+            businessEvent($job,$actor,$outcome==='Payment promised'?'Payment promised':'Collection follow-up',$notes,$promise,metadata:$metadata+['request'=>$request]);
         } elseif ($op==='business_status' && $kind==='bill') {
             allow($job['source']==='manual');
             businessExpected('previous_balance',(string)$job['balance']);
@@ -329,13 +420,25 @@ function businessAction(array $u,string $op): never {
             businessEvent($job,$actor,$balance?'Invoice balance updated':'Invoice paid',field('details',4000));
         } elseif ($op==='business_offer' && $kind==='quote') {
             saveBusinessOffer($job,$actor);
+        } elseif ($op==='business_select_offer' && $kind==='quote') {
+            allow(businessCanIssue($u,$job));
+            businessExpected('selected_offer',(string)($job['selected_offer']??0));
+            businessExpected('offer_revision',(string)businessOfferRevision($id));
+            $offer=one('SELECT o.id,o.unit_amount,c.name FROM business_offers o JOIN business_catalog c ON c.id=o.vendor WHERE o.job=? AND o.id=? AND o.valid_until>=?',[$id,number('offer'),indiaToday()]);
+            if (!$offer) fail('Choose an offer that is still valid.');
+            if ((int)$job['selected_offer']!==(int)$offer['id']) {
+                query('UPDATE business_jobs SET selected_offer=? WHERE id=?',[$offer['id'],$id]);
+                businessEvent($job,$actor,'Supplier offer selected',$offer['name'].' · '.$job['currency'].' '.businessAmount((int)$offer['unit_amount']).' per unit',metadata:['remark'=>field('details',2000,true)]);
+            }
         } elseif ($op==='business_issue' && $kind==='quote') {
             allow(businessCanIssue($u,$job));
             businessExpected('offer_revision',(string)businessOfferRevision($id));
-            issueBusinessQuote($u,$job);
+            $document=issueBusinessQuote($u,$job);
+            return androidBusinessView()?['quote_document',$document]:$id;
         } else fail('Unknown action.');
         return $id;
     });
     register_shutdown_function('dispatchAfterResponse',$org);
+    if (is_array($id)) { notice('Customer quotation generated.'); jump($id[0],$id[1]); }
     notice('Changes saved.'); jump($page,$id);
 }
