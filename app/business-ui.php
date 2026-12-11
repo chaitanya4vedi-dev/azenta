@@ -374,6 +374,14 @@ function businessDetail(array $u,int $id,string $kind): void {
             }
             echo '</tbody></table></div></details>';
         }
+        if (!empty($source['ledger_entries']) && is_array($source['ledger_entries'])) {
+            echo '<details class="command-lines" open><summary>Other invoice ledger entries (source amounts)</summary><p class="command-muted">Accounting entries as supplied by Tally; these are not a calculated tax breakdown.</p><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Ledger</th><th scope="col">Amount</th></tr></thead><tbody>';
+            foreach ($source['ledger_entries'] as $entry) {
+                if (!is_array($entry)) continue;
+                echo '<tr><td>'.h(is_scalar($entry['name']??null)?$entry['name']:'—').'</td><td>'.h(is_scalar($entry['amount']??null)?$entry['amount']:'—').'</td></tr>';
+            }
+            echo '</tbody></table></div></details>';
+        }
         if (empty($source['lines'])) echo '<p class="empty">Invoice line items were not provided by the source. Import the voucher history to enrich this invoice.</p>';
         if ($source) echo '<details><summary>Invoice source details</summary><pre class="source-data">'.h(json_encode($source,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)).'</pre></details>';
     }
@@ -604,6 +612,7 @@ function quotationIssueFields(array $u,array $profile,array $issuer,?array $job=
     $company=(int)$profile['company'];
     echo '<p>Issuing as '.h($profile['name']).' · Prepared by '.h($issuer['name']).', '.h($issuer['designation']).'</p>';
     businessCatalogPicker($u,$company,'customer','customer',['customer','contact'],false,$job['party']??null,(int)($job['id']??0));
+    echo '<p class="command-muted">When left blank, customer billing address and GSTIN are drawn from available catalog data when the quotation is issued. Review the issued details and verify the tax treatment.</p>';
     area('Customer billing address','customer_address','',false);
     echo '<div class="pair">'; input('Customer GSTIN','customer_tax_id','text',false); input('Place of supply','place_of_supply','text',false); echo '</div>';
     input('Buyer enquiry or reference','buyer_reference','text',false);

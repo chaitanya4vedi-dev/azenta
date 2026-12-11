@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 company = "Tekvista Test & Co."
 requests = []
 exports = {
-    "AzentaConnectedCompanies": '<COMPANY NAME="Tekvista Test &amp; Co."/><COMPANY NAME="Agile Test"/>',
+    "AzentaConnectedCompanies": '<COMPANY NAME="Tekvista Test &amp; Co."><ADDRESS.LIST><ADDRESS>Fixture address</ADDRESS></ADDRESS.LIST><GSTIN>19AAAAA0000A1Z5</GSTIN><CIN>U12345WB2020PTC123456</CIN></COMPANY><COMPANY NAME="Agile Test"/>',
     "AzentaGroupImport": '<GROUP NAME="Dealer Accounts"><PARENT>Regional Debtors</PARENT></GROUP>'
     '<GROUP NAME="Regional Debtors"><PARENT>Sundry Debtors</PARENT></GROUP>',
     "AzentaLedgerImport": '<LEDGER NAME="Test Dealer"><GUID>party-1</GUID><PARENT>Dealer Accounts</PARENT>'
@@ -62,10 +62,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Tally) as server, TemporaryDirectory(
     path = Path(directory) / "tally-config.php"
     config = {"company": company, "url": f"http://127.0.0.1:{server.server_port}", "encoding": "utf-8", "voucher_days": 90}
     good = preview(path, config)
-    assert good.returncode == 0 and "3 records matched." in good.stdout, (good.stdout, good.stderr)
-    assert all(kind + ": 1" in good.stdout for kind in ("customer", "product", "bill")), good.stdout
+    assert good.returncode == 0 and "4 records matched." in good.stdout, (good.stdout, good.stderr)
+    assert all(kind + ": 1" in good.stdout for kind in ("company", "customer", "product", "bill")), good.stdout
     assert all(field + ": 1/1 populated" in good.stdout
-               for field in ("postal_code", "state", "alias", "opening_value", "hsn")), good.stdout
+               for field in ("address", "tax_id", "registration", "postal_code", "state", "alias", "opening_value", "hsn")), good.stdout
     assert "700001" not in good.stdout and "Stock alias" not in good.stdout
     assert requests == list(exports), requests
     requests.clear()

@@ -128,10 +128,10 @@ function catalogRevision(array $record): string {
 function catalogExtraFields(string $kind): array {
     return $kind==='product'
         ? ['sku'=>'SKU','alias'=>'Alternate name','category'=>'Category','group'=>'Product group','unit'=>'Unit',
-            'additional_units'=>'Additional units','hsn'=>'HSN','closing_balance'=>'Stock balance','opening_balance'=>'Opening stock']
+            'additional_units'=>'Additional units','hsn'=>'HSN','closing_balance'=>'Stock balance','opening_balance'=>'Opening stock','standard_selling_rate'=>'Standard selling rate','standard_cost_rate'=>'Standard cost rate','opening_rate'=>'Opening rate','opening_value'=>'Opening value']
         : ['contact_person'=>'Contact person','mailing_name'=>'Mailing name','gstin'=>'GSTIN','parent'=>'Ledger group',
             'city'=>'City','state'=>'State','postal_code'=>'Postal code','country'=>'Country','website'=>'Website',
-            'gst_registration_type'=>'GST registration type'];
+            'gst_registration_type'=>'GST registration type','mobile'=>'Mobile','landline'=>'Landline'];
 }
 
 function catalogInput(string $kind): array {

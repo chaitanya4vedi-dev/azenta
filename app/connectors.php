@@ -143,25 +143,57 @@ function zohoBusinessRows(array $config): Generator {
     }
 }
 
-function tallyWorkstationCompanyIsLoaded(array $config): bool {
+function tallyConnectedCompany(array $config): ?SimpleXMLElement {
     $id='AzentaConnectedCompanies';
-    $request='<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>'.$id.'</ID></HEADER>'
-        .'<BODY><DESC><TDL><TDLMESSAGE><COLLECTION NAME="'.$id.'"><TYPE>Company</TYPE><NATIVEMETHOD>Name</NATIVEMETHOD>'
-        .'</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>';
-    $xml=tallyResponse($config,'Connected Companies',$request);
+    $request=static function(array $fields)use($id):string {
+        $methods=implode('',array_map(fn($field)=>'<NATIVEMETHOD>'.$field.'</NATIVEMETHOD>',$fields));
+        return '<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>'.$id.'</ID></HEADER>'
+            .'<BODY><DESC><TDL><TDLMESSAGE><COLLECTION NAME="'.$id.'"><TYPE>Company</TYPE>'.$methods
+            .'</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>';
+    };
+    // Fall back to the name-only export when a Tally release does not support these methods.
+    try {
+        $xml=tallyResponse($config,'Connected Companies',$request(['Name','MailingName','Address','StateName','PinCode','Email','PhoneNumber','MobileNumber','Website','GSTIN','GSTRegistrationNumber','GSTRegistrationDetails','CIN']));
+    } catch (RuntimeException $error) {
+        $xml=tallyResponse($config,'Connected Companies',$request(['Name']));
+    }
     $expected=trim($config['company']);
     foreach ($xml->xpath('//COMPANY')?:[] as $company) {
         $name=trim((string)$company['NAME']);
         if ($name==='' && isset($company->NAME)) $name=trim((string)$company->NAME);
         if ($name==='') $name=trim((string)($company->xpath('./NAME.LIST/NAME')[0]??''));
         if ($name==='') $name=trim((string)$company);
-        if ($name===$expected) return true;
+        if ($name===$expected) return $company;
     }
-    return false;
+    return null;
+}
+
+function tallyWorkstationCompanyIsLoaded(array $config): bool {
+    return tallyConnectedCompany($config)!==null;
+}
+
+function tallyCompanyProfileRow(SimpleXMLElement $node,string $name): ?array {
+    $address=implode("\n",array_filter(array_map(fn($part)=>trim((string)$part),$node->xpath('./ADDRESS.LIST/ADDRESS | ./ADDRESS[not(*)]')?:[])));
+    $gstins=[];
+    foreach ($node->xpath('.//GSTIN | .//GSTREGISTRATIONNUMBER | .//GSTINNUMBER')?:[] as $part) {
+        $value=strtoupper(trim((string)$part));
+        if (preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]{3}$/D',$value)) $gstins[$value]=true;
+    }
+    $gst=count($gstins)===1?array_key_first($gstins):'';
+    $cin=strtoupper(tallyTag($node,['CIN','CORPORATEIDENTITYNUMBER']));
+    if (!preg_match('/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/D',$cin)) $cin='';
+    $fields=array_filter(['address'=>$address,'tax_id'=>$gst,'registration'=>$cin,
+        'profile_email'=>tallyTag($node,['EMAIL']),'profile_phone'=>tallyTag($node,['PHONENUMBER','MOBILENUMBER','PHONE']),
+        'website'=>tallyTag($node,['WEBSITE'])],fn($value)=>$value!=='');
+    if (!$fields) return null;
+    return ['kind'=>'company','external_id'=>hash('sha256',$name),'name'=>$name,'mailing_name'=>tallyTag($node,['MAILINGNAME'])]+$fields;
 }
 
 function tallyBusinessRows(array $config): Generator {
-    if (!tallyWorkstationCompanyIsLoaded($config)) throw new RuntimeException('The configured Tally company is not open.');
+    $connected=tallyConnectedCompany($config);
+    if ($connected===null) throw new RuntimeException('The configured Tally company is not open.');
+    $profile=tallyCompanyProfileRow($connected,trim($config['company']));
+    if ($profile!==null) yield $profile;
     $company=htmlspecialchars($config['company'],ENT_XML1|ENT_QUOTES,'UTF-8');
     $currency=businessCurrency($config['currency']??'INR');
     $variables='<STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>'.$company.'</SVCURRENTCOMPANY></STATICVARIABLES>';
