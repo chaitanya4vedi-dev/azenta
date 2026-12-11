@@ -151,11 +151,16 @@ function tallyConnectedCompany(array $config): ?SimpleXMLElement {
             .'<BODY><DESC><TDL><TDLMESSAGE><COLLECTION NAME="'.$id.'"><TYPE>Company</TYPE>'.$methods
             .'</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>';
     };
-    // Fall back to the name-only export when a Tally release does not support these methods.
+    $fields=['Name','MailingName','Address','StateName','PinCode','Email','PhoneNumber','MobileNumber','Website','GSTIN','GSTRegistrationNumber','GSTRegistrationDetails','CIN'];
+    // Keep the established profile fields when additional methods are unavailable.
     try {
-        $xml=tallyResponse($config,'Connected Companies',$request(['Name','MailingName','Address','StateName','PinCode','Email','PhoneNumber','MobileNumber','Website','GSTIN','GSTRegistrationNumber','GSTRegistrationDetails','CIN']));
+        $xml=tallyResponse($config,'Connected Companies',$request([...$fields,'IncomeTaxNumber','CountryName','FaxNumber','BooksFrom','StartingFrom']));
     } catch (RuntimeException $error) {
-        $xml=tallyResponse($config,'Connected Companies',$request(['Name']));
+        try {
+            $xml=tallyResponse($config,'Connected Companies',$request($fields));
+        } catch (RuntimeException $error) {
+            $xml=tallyResponse($config,'Connected Companies',$request(['Name']));
+        }
     }
     $expected=trim($config['company']);
     foreach ($xml->xpath('//COMPANY')?:[] as $company) {
@@ -182,27 +187,37 @@ function tallyCompanyProfileRow(SimpleXMLElement $node,string $name): ?array {
     $gst=count($gstins)===1?array_key_first($gstins):'';
     $cin=strtoupper(tallyTag($node,['CIN','CORPORATEIDENTITYNUMBER']));
     if (!preg_match('/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/D',$cin)) $cin='';
-    $fields=array_filter(['address'=>$address,'tax_id'=>$gst,'registration'=>$cin,
+    $fields=array_filter(['address'=>$address,'tax_id'=>$gst,'registration'=>$cin,'pan'=>tallyPan($node),
+        'gst_registrations'=>array_keys($gstins),'state'=>tallyTag($node,['STATENAME']),
+        'postal_code'=>tallyTag($node,['PINCODE']),'country'=>tallyTag($node,['COUNTRYNAME']),
+        'fax'=>tallyTag($node,['FAXNUMBER']),'books_from'=>tallyTag($node,['BOOKSFROM']),
+        'financial_year_from'=>tallyTag($node,['STARTINGFROM']),
         'profile_email'=>tallyTag($node,['EMAIL']),'profile_phone'=>tallyTag($node,['PHONENUMBER','MOBILENUMBER','PHONE']),
-        'website'=>tallyTag($node,['WEBSITE'])],fn($value)=>$value!=='');
+        'mobile'=>tallyTag($node,['MOBILENUMBER']),'website'=>tallyTag($node,['WEBSITE'])]);
     if (!$fields) return null;
     return ['kind'=>'company','external_id'=>hash('sha256',$name),'name'=>$name,'mailing_name'=>tallyTag($node,['MAILINGNAME'])]+$fields;
 }
 
 function tallyBusinessRows(array $config): Generator {
+    $historyOnly=($config['history_only']??false)===true;
+    if ($historyOnly && (!isset($config['voucher_from'],$config['voucher_to']) || isset($config['requests']['Day Book']))) {
+        throw new RuntimeException('Use explicit voucher dates and the built-in Day Book export for a history-only run.');
+    }
+    $window=tallyVoucherWindow($config);
     $connected=tallyConnectedCompany($config);
     if ($connected===null) throw new RuntimeException('The configured Tally company is not open.');
     $profile=tallyCompanyProfileRow($connected,trim($config['company']));
-    if ($profile!==null) yield $profile;
     $company=htmlspecialchars($config['company'],ENT_XML1|ENT_QUOTES,'UTF-8');
     $currency=businessCurrency($config['currency']??'INR');
     $variables='<STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>'.$company.'</SVCURRENTCOMPANY></STATICVARIABLES>';
-    $groups=tallyHierarchy(tallyCollection($config,'Groups','Group',['Name','Parent'],$variables),'GROUP');
-    $ledgers=tallyEnrichedCollection($config,'Ledgers','Ledger',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN',...array_values(TALLY_PARTY_DETAILS)],array_values(TALLY_PARTY_EXTRA),$variables);
-    yield from tallyExportRows($ledgers,'combined',$currency,groups:$groups);
-    $stock=tallyEnrichedCollection($config,'Stock Items','Stock Item',['Name','GUID','Parent','Category','PartNo','Description','BaseUnits','AdditionalUnits','GSTHSNCode','HSNDetails','GSTDetails','OpeningBalance','ClosingBalance',...array_values(TALLY_STOCK_DETAILS)],array_values(TALLY_STOCK_EXTRA),$variables);
-    yield from tallyExportRows($stock,'product',$currency);
-    $window=tallyVoucherWindow($config);
+    if (!$historyOnly) {
+        if ($profile!==null) yield $profile;
+        $groups=tallyHierarchy(tallyCollection($config,'Groups','Group',['Name','Parent'],$variables),'GROUP');
+        $ledgers=tallyEnrichedCollection($config,'Ledgers','Ledger',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN',...array_values(TALLY_PARTY_DETAILS)],array_values(TALLY_PARTY_EXTRA),$variables,['IncomeTaxNumber','LedgerFax','LedgerDesignation']);
+        yield from tallyExportRows($ledgers,'combined',$currency,groups:$groups);
+        $stock=tallyEnrichedCollection($config,'Stock Items','Stock Item',['Name','GUID','Parent','Category','PartNo','Description','BaseUnits','AdditionalUnits','GSTHSNCode','HSNDetails','GSTDetails','OpeningBalance','ClosingBalance',...array_values(TALLY_STOCK_DETAILS)],array_values(TALLY_STOCK_EXTRA),$variables,['GSTClassification','CostingMethod','ValuationMethod']);
+        yield from tallyExportRows($stock,'product',$currency);
+    }
     if ($window) {
         [$from,$to]=$window;
         $voucherTypes=tallyHierarchy(tallyCollection($config,'Voucher Types','Voucher Type',['Name','Parent'],$variables),'VOUCHERTYPE');
@@ -210,7 +225,19 @@ function tallyBusinessRows(array $config): Generator {
         $parameters=str_replace('</STATICVARIABLES>',$dates.'</STATICVARIABLES>',$variables);
         $request='<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Data</TYPE><ID>DayBook</ID></HEADER>'
             .'<BODY><DESC>'.$parameters.'</DESC></BODY></ENVELOPE>';
-        yield from tallyVoucherRows(tallyResponse($config,'Day Book',$request),$currency,$voucherTypes);
+        foreach (tallyVoucherRows(tallyResponse($config,'Day Book',$request),$currency,$voucherTypes) as $row) {
+            if ($historyOnly) {
+                $date=importDate($row['invoice_date'], 'invoice date');
+                if (!$date || $date<$from->format('Y-m-d') || $date>$to->format('Y-m-d')) {
+                    throw new RuntimeException('Tally returned an invoice outside the requested backfill period.');
+                }
+            }
+            yield $row;
+        }
+    }
+    if ($historyOnly) {
+        yield ['kind'=>'sync_status','external_id'=>'tally-history-v1'];
+        return;
     }
     $outstandingCount=0; $complete=true;
     foreach (['Bills Receivable'=>'customer','Bills Payable'=>'vendor'] as $report=>$type) {
@@ -229,11 +256,15 @@ function tallyBusinessRows(array $config): Generator {
     if ($complete) yield ['kind'=>'sync_status','external_id'=>'tally-outstanding-v1','outstanding_count'=>$outstandingCount];
 }
 
-function tallyEnrichedCollection(array $config,string $report,string $type,array $fields,array $extra,string $variables): SimpleXMLElement {
+function tallyEnrichedCollection(array $config,string $report,string $type,array $fields,array $extra,string $variables,array $newMethods): SimpleXMLElement {
     try {
         return tallyCollection($config,$report,$type,array_merge($fields,$extra),$variables);
     } catch (RuntimeException $error) {
-        return tallyCollection($config,$report,$type,$fields,$variables);
+        try {
+            return tallyCollection($config,$report,$type,[...$fields,...array_diff($extra,$newMethods)],$variables);
+        } catch (RuntimeException $error) {
+            return tallyCollection($config,$report,$type,$fields,$variables);
+        }
     }
 }
 
@@ -252,9 +283,9 @@ function tallyVoucherWindow(array $config): ?array {
         if ($to<$from || $from->diff($to)->days>366) throw new RuntimeException('Choose an invoice history period of up to 366 days.');
         return [$from,$to];
     }
-    if (!isset($config['voucher_days'])) return null;
-    $days=filter_var($config['voucher_days'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>366]]);
-    if ($days===false) throw new RuntimeException('Use a rolling invoice history of 1 to 366 days.');
+    $days=filter_var($config['voucher_days']??90,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>366]]);
+    if ($days===false) throw new RuntimeException('Use a rolling invoice history of 1 to 366 days, or 0 to omit voucher history.');
+    if ($days===0) return null;
     $to=new DateTimeImmutable('today',new DateTimeZone('Asia/Kolkata'));
     return [$to->modify('-'.($days-1).' days'),$to];
 }

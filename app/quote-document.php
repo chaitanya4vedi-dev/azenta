@@ -147,7 +147,7 @@ function businessQuoteDocument(array $row,?array $u,?string $shareKey=null): voi
     $embedded=androidBusinessView();
     $pdf=$shareKey===null?'/?p=quote_pdf&id='.$id:'/?p=quote_shared_pdf&key='.$shareKey;
     echo '<main class="quote-document'.($embedded?' embedded':'').'"><nav class="quote-actions" aria-label="Quotation actions">';
-    if ($u) echo '<a href="/?p=quote&amp;id='.(int)$row['job'].'">Back to quotation work</a><a href="#share-quotation">Customer link</a><a href="#quotation-delivery">Delivery</a>';
+    if ($u) echo '<a href="/?p=quote&amp;id='.(int)$row['job'].'">Back to quotation work</a><a href="#share-quotation">Customer link</a><a href="#quotation-delivery">Quotation delivery</a><a href="#product-shipment">Product shipment</a>';
     if ($embedded && $u) {
         echo '<a class="qdl-download" href="'.h($pdf.'&preview=1').'">Preview A4 PDF</a>';
         echo '<a href="'.h($pdf.'&share=1').'">Share PDF</a>';
@@ -163,8 +163,28 @@ function businessQuoteDocument(array $row,?array $u,?string $shareKey=null): voi
         quoteShareControls($u,$id,(int)$row['job'],$quote);
         echo '</div>';
         quotationDeliveryPanel($u,$id,(int)$row['job']);
+        quotationShipmentPanel($u,$id,(int)$row['job'],$quote);
     }
     echo '</main>';
+}
+
+function quotationShipmentPanel(array $u,int $id,int $jobId,array $quote): void {
+    $job=businessJob($u,$jobId,'quote');
+    $events=quotationShipments($jobId,$id);
+    $last=$events[0]??null;
+    echo '<section class="panel" id="product-shipment"><div class="command-section-heading"><h2>Product shipment</h2><span class="command-state">'
+        .h($last['event']??'Awaiting dispatch').'</span></div>';
+    quoteDetailsList(['Destination company'=>$quote['customer'],'Destination address'=>$quote['customer_address']??'']);
+    if (businessWritable($u) && businessCanWork($u,$job) && ($last['event']??null)!=='Products delivered') {
+        $dispatch=$last===null;
+        form('quote_record_shipment',['quotation'=>$id,'request_id'=>bin2hex(random_bytes(16)),
+            'shipment_revision'=>$last['id']??0,'stage'=>$dispatch?'dispatch':'deliver']);
+        input($dispatch?'Carrier and tracking reference':'Received by or proof of delivery reference','details');
+        area('Notes','remark','',false);
+        endform($dispatch?'Record dispatch':'Record delivery');
+    }
+    foreach ($events as $event) presentBusinessEvent($event);
+    echo '</section>';
 }
 
 function quotationDeliveryPanel(array $u,int $id,int $jobId): void {

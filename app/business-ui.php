@@ -154,7 +154,8 @@ function businessCommandFinance(array $u,int $company,string $scope,array $param
 function tallySyncCard(int $org,int $company): void {
     $status=tallySyncSummary($org,$company);
     echo '<section class="command-sync sync-card"><div><small>ACCOUNTING CONNECTION</small><h3>'.h($status['label']).'</h3><p>'.h($status['detail']).'</p>';
-    echo '<p class="command-muted">Accepted batches in the last 24 hours: '.number_format($status['batches']).'. A successful batch with no changes does not send an accounting data-update notification.</p></div>';
+    echo '<p class="command-muted">Accepted batches in the last 24 hours: '.number_format($status['batches']).'.</p>';
+    echo '<p class="command-muted">Last complete outstanding report: '.h($status['outstanding_at']?indiaTime($status['outstanding_at']).' IST':'Awaiting a confirmed report').'.</p></div>';
     echo '<a href="/?p=imports&amp;company='.$company.'">Import history</a></section>';
 }
 
@@ -381,6 +382,10 @@ function businessDetail(array $u,int $id,string $kind): void {
     }
     echo '<dt>Assigned to</dt><dd>'.h(implode(', ',array_column($members,'name'))?:'Unassigned').'</dd></dl>';
     $routes=$party?businessContactRoutes($party):[];
+    if ($bill && $party && $canContact && $party['kind']==='customer' && $job['balance']>0
+        && empty($invoiceAttributes['tally_outstanding_unconfirmed']) && !in_array($job['state'],['Balance unknown','Disputed','Paid'],true)) {
+        $routes=billCollectionRoutes($party,$job);
+    }
     if ($routes) {
         echo '<div class="business-work-links" aria-label="Company contact">';
         foreach ($routes as $label=>$route) {
@@ -396,7 +401,13 @@ function businessDetail(array $u,int $id,string $kind): void {
         if ($job['invoice_date']) unset($source['invoice_date']);
         $invoiceFacts=['voucher_number'=>'Voucher number','source_reference'=>'Buyer reference','party_gstin'=>'Party GSTIN',
             'place_of_supply'=>'Place of supply','consignee'=>'Consignee','destination'=>'Destination','carrier'=>'Carrier',
-            'dispatch_document'=>'Dispatch document','transport_document'=>'Transport document','vehicle_number'=>'Vehicle number'];
+            'dispatch_document'=>'Dispatch document','transport_document'=>'Transport document','vehicle_number'=>'Vehicle number',
+            'party_mailing_name'=>'Buyer name','party_state'=>'Party state','party_country'=>'Party country',
+            'party_gst_registration_type'=>'GST registration type','voucher_address'=>'Voucher address','buyer_address'=>'Buyer address',
+            'dispatch_date'=>'Dispatch date','purchase_order'=>'Purchase order','payment_terms'=>'Payment terms',
+            'bill_credit_period'=>'Bill credit period','e_invoice_irn'=>'Invoice reference number',
+            'e_invoice_ack_number'=>'e-Invoice acknowledgement','e_invoice_ack_date'=>'e-Invoice acknowledgement date',
+            'e_way_bill_number'=>'e-Way Bill number','e_way_bill_date'=>'e-Way Bill date'];
         $facts=[];
         foreach ($invoiceFacts as $key=>$label) {
             if (is_scalar($source[$key]??null) && trim((string)$source[$key])!=='') $facts[$label]=$source[$key];
@@ -409,6 +420,9 @@ function businessDetail(array $u,int $id,string $kind): void {
         if (isset($source['lines']) && is_array($source['lines']) && $source['lines']) {
             $columns=['name'=>'Item','hsn'=>'HSN/SAC','quantity'=>'Quantity','rate'=>'Rate','amount'=>'Amount'];
             foreach (['actual_quantity'=>'Actual quantity','discount'=>'Discount','order_number'=>'Order number','batch_number'=>'Batch','description'=>'Description'] as $key=>$label) {
+                if (array_column($source['lines'],$key)) $columns[$key]=$label;
+            }
+            foreach (['gst_classification'=>'GST classification','gst_rate'=>'Reported GST rate'] as $key=>$label) {
                 if (array_column($source['lines'],$key)) $columns[$key]=$label;
             }
             echo '<details open class="command-lines"><summary>Invoice line items</summary><div class="table-scroll"><table class="business-table"><thead><tr>';
@@ -843,6 +857,17 @@ function companySettingsPage(array $u): void {
     echo '<div><dt>Company logo</dt><dd>'.($profile['logo_mime']?'Saved for quotations':'Not uploaded').'</dd></div></dl>';
     echo '<p class="command-muted">Check the legal address, GST registration and company registration before issuing a quotation. Existing saved company details and logo are retained during sync.</p><a href="/?p=quote_create&amp;company='.$company.'">Open quotation composer</a></section>';
     tallySyncCard((int)$u['org'],$company);
+    $tallyFacts=json_decode($profile['tally_details']??'{}',true,512,JSON_THROW_ON_ERROR);
+    if ($tallyFacts) {
+        panel('Company details from Tally');
+        echo '<dl class="accounting-facts catalog-facts">';
+        foreach (TALLY_COMPANY_FACTS as $key=>$label) {
+            $value=$tallyFacts[$key]??'';
+            if ($key==='gst_registrations' && is_array($value)) $value=implode(', ',$value);
+            if (is_string($value) && catalogReportedValue($value)) echo '<div><dt>'.h($label).'</dt><dd>'.h($value).'</dd></div>';
+        }
+        echo '</dl></section>';
+    }
     businessBrandForm($u,$company,'companies');
     drawer('Add another company'); form('business_company_create');
     input('Legal company name','company_name');

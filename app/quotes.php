@@ -232,6 +232,40 @@ function recordQuotationDelivery(array $u): never {
     jump('quote_document',$id);
 }
 
+function quotationShipments(int $job,int $quotation): array {
+    return rows("SELECT e.*,u.name FROM business_events e LEFT JOIN users u ON u.id=e.author
+        WHERE e.job=? AND e.event IN ('Products dispatched','Products delivered')
+        AND JSON_UNQUOTE(JSON_EXTRACT(e.metadata,'$.quotation'))=? ORDER BY e.id DESC",[$job,$quotation]);
+}
+
+function recordQuotationShipment(array $u): never {
+    $id=number('quotation');
+    $request=businessRemarkRequest();
+    if (!$request) fail('Open the quotation again before recording a shipment.');
+    $org=(int)$u['org'];
+    txn(function() use($u,$org,$id,$request) {
+        $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
+        $member=one('SELECT role,enabled,staff_company,company_review FROM users WHERE id=? AND org=?',[$u['id'],$org]);
+        allow($workspace && businessWritable($workspace) && $member && $member['enabled']);
+        $u=array_replace($u,$member);
+        $document=businessQuoteRecord($u,$id,true);
+        $job=businessJob($u,(int)$document['job'],'quote',true);
+        if (businessRemarkSaved((int)$job['id'],(int)$u['id'],$request)) return;
+        $last=quotationShipments((int)$job['id'],$id)[0]??null;
+        businessExpected('shipment_revision',(string)($last['id']??0));
+        $stage=choice('stage',['dispatch','deliver']);
+        $event=$stage==='dispatch'?'Products dispatched':'Products delivered';
+        if (($stage==='dispatch' && $last) || ($stage==='deliver' && ($last['event']??null)!=='Products dispatched')) {
+            fail('Open the quotation to check the current shipment status.');
+        }
+        $details=field('details',500);
+        $remark=field('remark',2000,true);
+        businessEvent($job,(int)$u['id'],$event,$details,metadata:['quotation'=>$id,'request'=>$request,'remark'=>$remark]);
+    });
+    register_shutdown_function('dispatchAfterResponse',$org);
+    jump('quote_document',$id);
+}
+
 function quoteLogo(array $quote): never {
     if (!$quote['logo'] || !in_array($quote['logo_mime'],['image/png','image/jpeg'],true)) {
         http_response_code(404); exit;
@@ -304,6 +338,19 @@ function businessContactRoutes(array $party): array {
     if ($phone!=='') $routes['Call']='tel:'.$phone;
     if (filter_var($party['email'],FILTER_VALIDATE_EMAIL)) $routes['Email']='mailto:'.str_replace('%40','@',rawurlencode($party['email']));
     if ($whatsapp!=='') $routes['WhatsApp']='https://wa.me/'.$whatsapp;
+    return $routes;
+}
+
+function billCollectionRoutes(array $party,array $job): array {
+    $routes=businessContactRoutes($party);
+    $reference=$job['title'];
+    $message='Hello, the outstanding balance for '.$reference.' is '.$job['currency'].' '
+        .businessAmount((int)$job['balance']).'.';
+    if ($job['due']) $message.=' The due date is '.indiaDate($job['due']).'.';
+    $message.=' Please let us know the expected payment date or if you need a copy of the invoice.';
+    $body=rawurlencode($message);
+    if (isset($routes['WhatsApp'])) $routes['WhatsApp'].='?text='.$body;
+    if (isset($routes['Email'])) $routes['Email'].='?subject='.rawurlencode('Payment follow-up for invoice '.$reference).'&body='.$body;
     return $routes;
 }
 

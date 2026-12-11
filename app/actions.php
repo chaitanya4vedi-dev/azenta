@@ -121,6 +121,7 @@ function action(): never {
     if ($op==='business_company_switch') switchBusinessCompany($u);
     if (in_array($op,['quote_share_create','quote_share_revoke'],true)) quoteShareAction($u,$op);
     if ($op==='quote_record_delivery') recordQuotationDelivery($u);
+    if ($op==='quote_record_shipment') recordQuotationShipment($u);
     if ($op==='resolve_incident') {
         allow((bool)$u['platform']);
         query('UPDATE operational_incidents SET resolved=UTC_TIMESTAMP() WHERE fingerprint=?',[field('fingerprint',64)]);
