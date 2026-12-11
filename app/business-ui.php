@@ -365,12 +365,20 @@ function businessDetail(array $u,int $id,string $kind): void {
         $source=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
         if ($job['invoice_date']) unset($source['invoice_date']);
         if (isset($source['lines']) && is_array($source['lines']) && $source['lines']) {
-            echo '<details open class="command-lines"><summary>Invoice line items</summary><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Rate</th><th scope="col">Amount</th></tr></thead><tbody>';
+            echo '<details open class="command-lines"><summary>Invoice line items</summary><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Item</th><th scope="col">HSN/SAC</th><th scope="col">Quantity</th><th scope="col">Rate</th><th scope="col">Amount</th></tr></thead><tbody>';
             foreach ($source['lines'] as $line) {
                 if (!is_array($line)) continue;
                 echo '<tr>';
-                foreach (['name','quantity','rate','amount'] as $key) echo '<td>'.h(is_scalar($line[$key]??null)?$line[$key]:'—').'</td>';
+                foreach (['name','hsn','quantity','rate','amount'] as $key) echo '<td>'.h(is_scalar($line[$key]??null)?$line[$key]:'—').'</td>';
                 echo '</tr>';
+            }
+            echo '</tbody></table></div></details>';
+        }
+        if (!empty($source['ledger_entries']) && is_array($source['ledger_entries'])) {
+            echo '<details class="command-lines" open><summary>Other invoice ledger entries (source amounts)</summary><p class="command-muted">Accounting entries as supplied by Tally; these are not a calculated tax breakdown.</p><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Ledger</th><th scope="col">Amount</th></tr></thead><tbody>';
+            foreach ($source['ledger_entries'] as $entry) {
+                if (!is_array($entry)) continue;
+                echo '<tr><td>'.h(is_scalar($entry['name']??null)?$entry['name']:'—').'</td><td>'.h(is_scalar($entry['amount']??null)?$entry['amount']:'—').'</td></tr>';
             }
             echo '</tbody></table></div></details>';
         }
@@ -604,8 +612,11 @@ function quotationIssueFields(array $u,array $profile,array $issuer,?array $job=
     $company=(int)$profile['company'];
     echo '<p>Issuing as '.h($profile['name']).' · Prepared by '.h($issuer['name']).', '.h($issuer['designation']).'</p>';
     businessCatalogPicker($u,$company,'customer','customer',['customer','contact'],false,$job['party']??null,(int)($job['id']??0));
+    echo '<div data-quotation-customer-defaults data-company="'.$company.'" data-job="'.(int)($job['id']??0).'">';
+    echo '<p class="command-muted">Customer billing address and GSTIN are filled from available catalog data. Review them and verify the tax treatment before issuing. Blank fields use the catalog value when issued.</p>';
     area('Customer billing address','customer_address','',false);
     echo '<div class="pair">'; input('Customer GSTIN','customer_tax_id','text',false); input('Place of supply','place_of_supply','text',false); echo '</div>';
+    echo '<small role="status" data-quotation-customer-status></small></div>';
     input('Buyer enquiry or reference','buyer_reference','text',false);
     if ($job) {
         $selected=(int)$job['selected_offer'];

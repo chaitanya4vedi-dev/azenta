@@ -676,6 +676,8 @@ previous_batch = category_alerts(admin, "accounting")[0]["id"]
 tally_payload = json.dumps([{"kind":"bill","external_id":"INV-44","name":"Workstation fixture invoice",
                              "currency":"INR","amount":"80000","balance":"74000",
                              "party_id":"C-1","due":"2026-12-31"},
+                            {"kind":"company","external_id":"fixture-company-profile","name":"Agile Innotech Fixture",
+                             "registration":"U12345KA2020PTC123456","tax_id":"19AAAAA0000A1Z5","address":"Must not overwrite"},
                             {"kind":"product","external_id":"stable-stock-id","name":"Workstation fixture stock",
                              "sku":"SYNC-1","closing_balance":"3 PCS"}]).encode()
 def post_tally(company_number, expected, stamp_offset=0):
@@ -688,7 +690,10 @@ def post_tally(company_number, expected, stamp_offset=0):
         response = error
     assert response.status == expected, (response.status,response.read())
     return json.load(response)
-assert post_tally(company, 200) == {"records":2}
+assert post_tally(company, 200) == {"records":3}
+profile_after_sync = admin.request("/?p=companies&company=" + company)
+assert "U12345KA2020PTC123456" in profile_after_sync
+assert "29AAACA0000A1Z5" in profile_after_sync and "Must not overwrite" not in profile_after_sync
 batch, earlier_batch, *_ = category_alerts(admin, "accounting")
 assert batch["kind"] == "Accounting data updated"
 assert "1 product, 1 invoice" in batch["detail"] and earlier_batch["id"] == previous_batch
@@ -696,7 +701,7 @@ assert category_alerts(outside, "accounting") == []
 assert category_alerts(company_member, "accounting")[0]["kind"] == "Accounting data updated"
 assert "Invoice imported" not in [item["kind"] for item in category_alerts(admin, "collections")]
 assert [record["id"] for record in json.loads(admin.request(stock_lookup))["items"]] == [legacy_product]
-assert post_tally(company, 200, 20) == {"records":2}
+assert post_tally(company, 200, 20) == {"records":3}
 assert category_alerts(admin, "accounting")[0]["id"] == batch["id"]
 assert post_tally(0, 401)["error"]
 assert "74,000.00" in admin.request("/?p=bills&company=" + company)

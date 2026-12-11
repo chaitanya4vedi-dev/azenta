@@ -13,7 +13,7 @@ function workspaceAlertRecipients(int $org): array {
 }
 
 function notifyAccountingBatch(int $org,int $company,string $companyName,array $changes): void {
-    $labels=['customer'=>'customer','vendor'=>'supplier','contact'=>'contact','product'=>'product','bill'=>'invoice'];
+    $labels=['company'=>'company profile','customer'=>'customer','vendor'=>'supplier','contact'=>'contact','product'=>'product','bill'=>'invoice'];
     $parts=[];
     foreach ($labels as $kind=>$label) {
         if (!empty($changes[$kind])) $parts[]=$changes[$kind].' '.$label.($changes[$kind]===1?'':'s');

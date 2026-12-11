@@ -88,6 +88,15 @@ function quoteLine(string $name,string $specs,int $unit,int $quantity,string $hs
     return ['name'=>$name,'specs'=>$specs,'unit'=>$unit,'quantity'=>$quantity,'amount'=>$unit*$quantity,'hsn'=>$hsn,'unit_label'=>$unitLabel?:'Nos'];
 }
 
+function quotationCustomerDefaults(array $customer): array {
+    $attributes=json_decode($customer['attributes'],true,512,JSON_THROW_ON_ERROR);
+    $address=$customer['source']==='tally'?(is_string($attributes['billing_address']??null)?$attributes['billing_address']:(string)$customer['details']):'';
+    $tax=is_string($attributes['gstin']??null)?strtoupper(trim($attributes['gstin'])):'';
+    if (strlen($address)>3000) $address='';
+    if (!preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]{3}$/D',$tax)) $tax='';
+    return ['customer_address'=>$address,'customer_tax_id'=>$tax];
+}
+
 function quotationIssueRequest(): ?string {
     $request=field('issue_request',32,true);
     if ($request!=='' && !preg_match('/\A[0-9a-f]{32}\z/',$request)) fail('Invalid quotation form. Open it again.');
@@ -170,19 +179,20 @@ function issueBusinessQuote(array $u,array $job): int {
     $taxAmount=intdiv($subtotal,10000)*$tax+intdiv(($subtotal%10000)*$tax+5000,10000);
     $valid=day('valid_until');
     if ($valid<indiaToday()) fail('Enter a quotation expiry date on or after today.');
+    $customerDefaults=quotationCustomerDefaults($customer);
     $snapshot=[
         'company'=>$brand['name'],'address'=>$brand['address']??'','tax_id'=>$brand['tax_id']??'','font'=>'sans',
         'company_email'=>$brand['profile_email'],'company_phone'=>$brand['profile_phone'],
         'company_website'=>$brand['website'],'company_registration'=>$brand['registration'],
         'prepared_by'=>$issuer,'signatory'=>$brand['signatory'],
-        'customer'=>$customer['name'],'customer_address'=>field('customer_address',3000,true),
+        'customer'=>$customer['name'],'customer_address'=>field('customer_address',3000,true)?:$customerDefaults['customer_address'],
         'customer_email'=>$customer['email'],'customer_phone'=>$customer['phone'],'currency'=>$job['currency'],'valid_until'=>$valid,
         'lines'=>$lines,'subtotal'=>$subtotal,'tax_rate'=>$tax,'tax'=>$taxAmount,'total'=>$subtotal+$taxAmount,
         'terms'=>field('terms',5000,true),'buyer_reference'=>field('buyer_reference',120,true),
         'payment_terms'=>field('payment_terms',600,true),'delivery_terms'=>field('delivery_terms',600,true),
         'tax_mode'=>isset($_POST['tax_mode'])?choice('tax_mode',['GST','IGST','CGST_SGST']):'GST',
         'place_of_supply'=>field('place_of_supply',100,true),
-        'customer_tax_id'=>field('customer_tax_id',80,true),
+        'customer_tax_id'=>field('customer_tax_id',80,true)?:$customerDefaults['customer_tax_id'],
     ];
     query('INSERT INTO business_quotes(job,author,snapshot,logo,logo_mime,stamp,stamp_mime,issue_request,created) VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
         [$id,$u['id'],json_encode($snapshot,JSON_THROW_ON_ERROR),$brand['logo']??null,$brand['logo_mime']??null,$includeStamp?$brand['stamp']:null,$includeStamp?$brand['stamp_mime']:null,$request]);

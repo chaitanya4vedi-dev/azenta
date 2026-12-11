@@ -8,6 +8,11 @@ const TALLY_STOCK_DETAILS=['alias'=>'Alias','standard_selling_rate'=>'StandardPr
 const TALLY_PARTY_DETAILS=['mailing_name'=>'MailingName','city'=>'City','state'=>'LedStateName',
     'postal_code'=>'PinCode','country'=>'CountryName','website'=>'Website','gst_registration_type'=>'GSTRegistrationType'];
 
+const TALLY_PARTY_EXTRA=['credit_period'=>'CreditPeriod','credit_limit'=>'CreditLimit','bill_wise'=>'IsBillWiseOn',
+    'opening_balance'=>'OpeningBalance','closing_balance'=>'ClosingBalance','ledger_currency'=>'CurrencyName'];
+const TALLY_STOCK_EXTRA=['gst_applicable'=>'GSTApplicable','gst_type_of_supply'=>'GSTTypeOfSupply',
+    'gst_taxability'=>'GSTTaxability','closing_value'=>'ClosingValue','closing_rate'=>'ClosingRate'];
+
 function tallyDetailFields(SimpleXMLElement $node,array $mapping): array {
     $details=[];
     foreach ($mapping as $key=>$method) {
@@ -217,12 +222,13 @@ function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?st
             default=>in_array($kind,['customer','vendor','contact'],true)?$kind:null,
         };
         if (!$type || ($kind!=='combined' && $kind!==$type)) continue;
+        $primaryAddress=implode("\n",array_map('strval',$node->xpath('./ADDRESS.LIST/ADDRESS | ./ADDRESS[not(*)]')?:[]));
         $addresses=array_map('strval',$node->xpath('.//ADDRESS'));
         $records[]=['kind'=>$type,'external_id'=>(string)$node->GUID?:$name,'name'=>$name,
             'phone'=>(string)$node->LEDGERMOBILE?:((string)$node->LEDGERPHONE?: (string)$node->PHONE),
             'email'=>(string)$node->EMAIL,'details'=>implode("\n",$addresses),'parent'=>$parent,'gstin'=>(string)$node->PARTYGSTIN,
             'mobile'=>(string)$node->LEDGERMOBILE,'landline'=>(string)$node->LEDGERPHONE,'contact_person'=>(string)$node->LEDGERCONTACT]
-            +tallyDetailFields($node,TALLY_PARTY_DETAILS);
+            +($primaryAddress!==''?['billing_address'=>$primaryAddress]:[])+tallyDetailFields($node,TALLY_PARTY_DETAILS+TALLY_PARTY_EXTRA);
     }
     if (in_array($kind,['combined','product'],true)) {
         foreach ($xml->xpath('//STOCKITEM') as $node) {
@@ -234,7 +240,20 @@ function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?st
                 'unit'=>(string)$node->BASEUNITS,'additional_units'=>(string)$node->ADDITIONALUNITS,
                 'hsn'=>tallyStockHsn($node),'opening_balance'=>(string)$node->OPENINGBALANCE,
                 'closing_balance'=>(string)$node->CLOSINGBALANCE];
-            if ($name!=='') $records[]=['kind'=>'product']+$product+tallyDetailFields($node,TALLY_STOCK_DETAILS);
+            $taxDetails=[];
+            foreach ($node->xpath('./GSTDETAILS.LIST')?:[] as $tax) {
+                $rates=[];
+                foreach ($tax->xpath('.//RATEDETAILS.LIST')?:[] as $rate) {
+                    $head=tallyTag($rate,['GSTRATEDUTYHEAD']);
+                    $value=tallyTag($rate,['GSTRATE']);
+                    if ($head!=='' && $value!=='') $rates[]=['component'=>$head,'rate'=>$value];
+                }
+                $entry=tallyDetailFields($tax,['applicable_from'=>'ApplicableFrom','taxability'=>'Taxability','hsn'=>'HSNCode']);
+                if ($rates) $entry['rates']=$rates;
+                if ($entry) $taxDetails[]=$entry;
+            }
+            if ($name!=='') $records[]=['kind'=>'product']+$product+tallyDetailFields($node,TALLY_STOCK_DETAILS+TALLY_STOCK_EXTRA)
+                +($taxDetails?['gst_rate_history'=>$taxDetails]:[]);
         }
     }
     if (in_array($kind,['combined','bill'],true)) {
@@ -312,9 +331,18 @@ function tallyVoucherRows(SimpleXMLElement $xml,string $currency,array $types=[]
         if ($party==='' || $number==='') continue;
         $lines=[];
         foreach ($voucher->xpath('./ALLINVENTORYENTRIES.LIST | ./INVENTORYENTRIES.LIST') as $line) {
-            $lines[]=['name'=>(string)$line->STOCKITEMNAME,'quantity'=>(string)$line->BILLEDQTY,'rate'=>(string)$line->RATE,'amount'=>(string)$line->AMOUNT];
+            $item=['name'=>(string)$line->STOCKITEMNAME,'quantity'=>(string)$line->BILLEDQTY,'rate'=>(string)$line->RATE,'amount'=>(string)$line->AMOUNT];
+            $hsn=tallyTag($line,['GSTHSNCODE','HSNCODE','HSN']);
+            if ($hsn!=='') $item['hsn']=$hsn;
+            $lines[]=$item;
         }
         $entries=$voucher->xpath('./ALLLEDGERENTRIES.LIST | ./LEDGERENTRIES.LIST');
+        $ledgerLines=[];
+        foreach ($entries as $entry) {
+            $ledgerName=tallyTag($entry,['LEDGERNAME']);
+            $ledgerAmount=tallyTag($entry,['AMOUNT']);
+            if ($ledgerName!=='' && $ledgerAmount!=='' && strcasecmp($ledgerName,$party)!==0) $ledgerLines[]=['name'=>$ledgerName,'amount'=>$ledgerAmount];
+        }
         foreach ($entries as $entry) {
             if (strcasecmp(tallyTag($entry,['LEDGERNAME']),$party)!==0) continue;
             $allocations=array_filter($entry->xpath('./BILLALLOCATIONS.LIST'),fn($bill)=>strcasecmp((string)$bill->BILLTYPE,'New Ref')===0);
@@ -327,6 +355,8 @@ function tallyVoucherRows(SimpleXMLElement $xml,string $currency,array $types=[]
                     'name'=>$reference,'party_id'=>$party,'party_name'=>$party,'party_kind'=>$kind,'currency'=>$currency,'amount'=>$amount,
                     'details'=>(string)$voucher->NARRATION,'invoice_date'=>$date,'voucher_number'=>$number,
                     'voucher_guid'=>(string)$voucher->GUID,'voucher_type'=>$voucherType,'lines'=>$lines,'balance_unavailable'=>true]
+                    +($ledgerLines?['ledger_entries'=>$ledgerLines]:[])
+                    +tallyDetailFields($voucher,['party_gstin'=>'PartyGSTIN','place_of_supply'=>'PlaceOfSupply','source_reference'=>'Reference','source_reference_date'=>'ReferenceDate'])
                     +(strcasecmp($sourceType,$voucherType)!==0?['voucher_type_name'=>$sourceType]:[]);
             }
         }
@@ -350,7 +380,7 @@ function importBusinessRows(int $org,?int $actor,string $source,array $records,b
             if (!is_array($row)) fail('Invalid record.');
             $kind=strtolower(importText($row['kind']??null,12,true));
             $external=importText($row['external_id']??null,160,true);
-            if (!in_array($kind,[...array_keys(CATALOG_TYPES),'bill'],true)) fail('Unsupported record type.');
+            if (!in_array($kind,[...array_keys(CATALOG_TYPES),'bill'],true) && !($kind==='company' && $source==='tally' && $actor===null)) fail('Unsupported record type.');
             $key=$kind.'|'.strtolower($external);
             $row['kind']=$kind; $row['external_id']=$external;
             if (isset($seen[$key])) {
@@ -385,6 +415,10 @@ function importBusinessRows(int $org,?int $actor,string $source,array $records,b
 
         $changes=[];
         foreach ($catalog as $row) {
+            if ($row['kind']==='company') {
+                if (importTallyCompanyProfile($org,$company,$profile,$row)) $changes['company']=1;
+                continue;
+            }
             if (importCatalogRecord($org,$source,$row,$company)) $changes[$row['kind']]=($changes[$row['kind']]??0)+1;
         }
         foreach ($bills as $row) {
@@ -396,6 +430,31 @@ function importBusinessRows(int $org,?int $actor,string $source,array $records,b
         if ($receipt!==null) query('INSERT INTO accounting_ingress(org,company,digest,received,row_count) VALUES(?,?,?,UTC_TIMESTAMP(),?)',[$org,$company,$receipt,count($records)]);
         return count($records);
     });
+}
+
+function importTallyCompanyProfile(int $org,int $company,array $profile,array $row): bool {
+    $name=$row['name']??'';
+    $mailing=$row['mailing_name']??'';
+    if (!is_string($name) || !is_string($mailing) || trim($name)==='' || strcasecmp($profile['name'],trim($name))!==0
+        || (trim($mailing)!=='' && strcasecmp(trim($mailing),trim($name))!==0)) return false;
+    $limits=['address'=>3000,'tax_id'=>80,'registration'=>80,'profile_email'=>254,'profile_phone'=>60,'website'=>250];
+    $values=[];
+    foreach ($limits as $key=>$max) {
+        if (trim((string)($profile[$key]??''))!=='') continue;
+        $value=$row[$key]??'';
+        if (!is_string($value)) continue;
+        $value=trim($value);
+        if ($value==='' || strlen($value)>$max || !preg_match('//u',$value) || str_contains($value,"\0")) continue;
+        if ($key==='tax_id' && !preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]{3}$/D',$value)) continue;
+        if ($key==='registration' && !preg_match('/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/D',$value)) continue;
+        if ($key==='profile_email' && !filter_var($value,FILTER_VALIDATE_EMAIL)) continue;
+        if ($key==='website' && (!filter_var($value,FILTER_VALIDATE_URL) || !in_array(strtolower((string)parse_url($value,PHP_URL_SCHEME)),['http','https'],true))) continue;
+        $values[$key]=$value;
+    }
+    if (!$values) return false;
+    query("INSERT INTO business_companies(org,company,name,address) VALUES(?,?,?,'') ON DUPLICATE KEY UPDATE company=company",[$org,$company,$profile['name']]);
+    foreach ($values as $key=>$value) query("UPDATE business_companies SET $key=? WHERE org=? AND company=? AND $key=''",[$value,$org,$company]);
+    return true;
 }
 
 function importAttributes(array $row): string {
@@ -450,7 +509,7 @@ function importCatalogRecord(int $org,string $source,array $row,int $company): b
     }
     if ($current && $source==='tally') {
         $attributes=json_decode($current['attributes'],true,512,JSON_THROW_ON_ERROR);
-        $supplemental=$row['kind']==='product'?TALLY_STOCK_DETAILS:TALLY_PARTY_DETAILS;
+        $supplemental=$row['kind']==='product'?(TALLY_STOCK_DETAILS+TALLY_STOCK_EXTRA+['gst_rate_history'=>true]):(TALLY_PARTY_DETAILS+TALLY_PARTY_EXTRA+['billing_address'=>true]);
         $row+=array_intersect_key($attributes,$supplemental);
     }
     $effective=array_replace($row,json_decode($current['overrides']??'{}',true,512,JSON_THROW_ON_ERROR));

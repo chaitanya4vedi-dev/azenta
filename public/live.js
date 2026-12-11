@@ -473,3 +473,51 @@ function openBusinessSection() {
 }
 window.addEventListener('hashchange', openBusinessSection);
 openBusinessSection();
+
+
+// Preview customer defaults using the same authorization as quotation issuance.
+(() => {
+  const initialized = new WeakSet();
+  function setup() {
+    for (const box of document.querySelectorAll('[data-quotation-customer-defaults]')) {
+      if (initialized.has(box)) continue;
+      const form = box.closest('form');
+      const select = form?.elements.namedItem('customer');
+      const address = form?.elements.namedItem('customer_address');
+      const tax = form?.elements.namedItem('customer_tax_id');
+      const status = box.querySelector('[data-quotation-customer-status]');
+      if (!select || !address || !tax || !status) continue;
+      initialized.add(box);
+      let pending;
+      async function load(changed) {
+        pending?.abort();
+        if (changed) { address.value = ''; tax.value = ''; }
+        const customer = select.value;
+        if (!customer || customer === '0') { status.textContent = ''; return; }
+        const controller = new AbortController();
+        pending = controller;
+        status.textContent = 'Loading customer details…';
+        try {
+          const params = new URLSearchParams({p:'business_lookup', mode:'quotation_customer',
+            company:box.dataset.company, job:box.dataset.job, customer});
+          const response = await fetch('/?' + params, {signal:controller.signal, cache:'no-store'});
+          if (!response.ok) throw new Error('lookup');
+          const data = await response.json();
+          if (controller.signal.aborted || select.value !== customer || !box.isConnected) return;
+          if (!address.value) address.value = data.customer_address || '';
+          if (!tax.value) tax.value = data.customer_tax_id || '';
+          status.textContent = address.value || tax.value ? 'Catalog details loaded. Review before issuing.' : 'No billing address or valid GSTIN was reported.';
+        } catch {
+          if (!controller.signal.aborted) status.textContent = 'Customer details unavailable. Enter them manually.';
+        }
+      }
+      select.addEventListener('change', () => load(true));
+      load(false);
+    }
+  }
+  setup();
+  new MutationObserver(records => {
+    if (records.some(record => [...record.addedNodes].some(node => node.nodeType === 1 &&
+      (node.matches('[data-quotation-customer-defaults]') || node.querySelector('[data-quotation-customer-defaults]'))))) setup();
+  }).observe(document.body, {childList:true, subtree:true});
+})();

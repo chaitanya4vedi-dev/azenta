@@ -134,6 +134,19 @@ function businessSearchAllWords(array $terms,string $value): bool {
 
 function businessSearchApi(array $u): never {
     $query=businessSearchQuery($_GET['q']??'');
+    if (($_GET['mode']??'')==='quotation_customer') {
+        $company=requestedCompany($u,$_GET['company']??0);
+        $jobId=(int)($_GET['job']??0);
+        if ($jobId>0) {
+            $job=businessJob($u,$jobId,'quote');
+            allow((int)$job['company']===$company && businessCanIssue($u,$job));
+        } else allow(businessLead($u));
+        $customer=businessCatalogItem((int)$u['org'],(int)($_GET['customer']??0),['customer','contact'],$company);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo json_encode(quotationCustomerDefaults($customer),JSON_THROW_ON_ERROR);
+        exit;
+    }
     if (($_GET['mode']??'')==='vendor_contact') {
         $job=businessJob($u,(int)($_GET['job']??0),'quote');
         $vendor=businessCatalogItem((int)$u['org'],(int)($_GET['vendor']??0),['vendor'],(int)$job['company']);
