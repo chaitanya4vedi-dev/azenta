@@ -839,7 +839,17 @@ fixture = android_dir / "azenta-99.apk"
 android_dir.mkdir(exist_ok=True)
 Browser().request("/?p=release_dispatch", expected=405)
 Browser().request("/?p=release_dispatch", {"probe":"1"}, expected=401)
-if not manifest.exists() and not fixture.exists():
+saved_manifest = manifest.read_bytes() if manifest.exists() else None
+if saved_manifest is not None and json.loads(saved_manifest) == {"delivery": "paused"}:
+    assert json.loads(Browser().request("/android/release.json")) == {"delivery": "paused"}
+    paused_page = Browser().request("/?p=app_update")
+    assert "Android downloads are temporarily unavailable" in paused_page
+    assert "Download Azenta for Android" not in paused_page
+    Browser().request("/?p=android_download&v=99", expected=404)
+    before_updates = category_alerts(admin, "updates")
+    subprocess.run(["php", "bin/workspace-jobs.php", "--release-only"], check=True)
+    assert category_alerts(admin, "updates") == before_updates
+if (saved_manifest is None or json.loads(saved_manifest) == {"delivery": "paused"}) and not fixture.exists():
     try:
         manifest.write_text(json.dumps({"versionCode": 99, "versionName": "1.99", "delivery": "review"}))
         fixture.write_bytes(b"fixture")
@@ -875,4 +885,7 @@ if not manifest.exists() and not fixture.exists():
             newer_fixture.unlink(missing_ok=True)
     finally:
         fixture.unlink(missing_ok=True)
-        manifest.unlink(missing_ok=True)
+        if saved_manifest is None:
+            manifest.unlink(missing_ok=True)
+        else:
+            manifest.write_bytes(saved_manifest)
