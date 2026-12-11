@@ -149,6 +149,20 @@ function overview(array $u,bool $home): void {
         $late=count(array_filter($goals,fn($g)=>$g['due']<indiaToday() && $g['achieved']<$g['target']));
         echo '<div class="metrics">'; foreach(['Active objectives'=>count($goals)-$done,'Past deadline'=>$late,'Target reached'=>$done] as $key=>$n) echo '<div><span>'.h($key).'</span><b>'.$n.'</b></div>'; echo '</div>';
     }
+    if ($home) {
+        echo '<section class="panel command-launch"><div class="command-section-heading"><div><small>CONNECTED WORKSPACE</small><h2>What do you need to do?</h2></div><a href="/?p=business_search">Find a record</a></div><div class="command-shortcuts">';
+        foreach ([
+            ['bills','01','Collect payments','View invoices and follow-ups'],
+            ['quotes','02','Manage quotations','Pricing requests and customer offers'],
+            ['tasks','03','My tasks','Priorities and assigned work'],
+            ['meetings','04','Meetings','Agenda and team calls'],
+            ['chat','05','Workspace chat','Keep conversations connected'],
+            ['business','06','Business work','Company work queue and setup']
+        ] as [$page,$number,$title,$description]) {
+            echo '<a href="/?p='.$page.'"><span class="command-number" aria-hidden="true">'.$number.'</span><strong>'.h($title).'</strong><small>'.h($description).'</small><span class="command-arrow" aria-hidden="true">↗</span></a>';
+        }
+        echo '</div></section>';
+    }
     goalForm($u);
     if (!$home) {
         $term=is_string($_GET['q']??null)?substr(trim($_GET['q']),0,100):'';

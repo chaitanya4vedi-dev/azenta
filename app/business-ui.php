@@ -103,6 +103,7 @@ function businessWorkPage(array $u): void {
         FROM business_jobs j WHERE j.org=? AND j.company=? AND ((j.kind='bill' AND j.balance>0) OR (j.kind='quote' AND j.state='Open'))$scope GROUP BY j.kind",
         [$u['id'],$u['org'],$company,...$params]);
     $counts=array_column($counts,null,'kind');
+    businessCommandFinance($u,$company,$scope,$params);
     echo '<div class="business-work-grid">';
     foreach (['bill'=>['bills','Collections','Outstanding bills assigned to you','outstanding'],'quote'=>['quotes','Pricing & quotations','Open pricing requests assigned to you','open']] as $kind=>[$page,$label,$mine,$filter]) {
         $count=$counts[$kind]??['active'=>0,'mine'=>0,'assigned'=>0];
@@ -115,6 +116,37 @@ function businessWorkPage(array $u): void {
     echo '</div>';
     if ($u['role']==='Admin') echo '<section class="panel business-work-tools"><h2>Workspace setup</h2><div class="business-work-links"><a href="/?p=team">Manage people and roles</a><a href="/?p=imports&amp;company='.$company.'">Accounting imports</a><a href="/?p=companies&amp;company='.$company.'">Companies and Tally</a></div></section>';
     if ($u['platform']) echo '<p><a href="/?p=platform">Platform administration</a></p>';
+}
+
+
+function businessCommandFinance(array $u,int $company,string $scope,array $params): void {
+    $buckets=rows("SELECT j.currency,CASE c.kind WHEN 'vendor' THEN 'Payable' WHEN 'customer' THEN 'Receivable' ELSE 'Unclassified' END AS direction,
+        COUNT(*) AS invoices,SUM(j.balance) AS total,
+        SUM(CASE WHEN j.due < DATE(UTC_TIMESTAMP()+INTERVAL 330 MINUTE) THEN j.balance ELSE 0 END) AS overdue,
+        SUM(CASE WHEN j.due IS NULL THEN j.balance ELSE 0 END) AS undated
+        FROM business_jobs j LEFT JOIN business_catalog c ON c.id=j.party AND c.org=j.org AND c.company=j.company
+        WHERE j.org=? AND j.company=? AND j.kind='bill' AND j.balance>0 AND j.state<>'Balance unknown'$scope
+        GROUP BY j.currency,direction ORDER BY direction,j.currency",[$u['org'],$company,...$params]);
+    echo '<section class="panel command-finance"><div class="command-section-heading"><div><small>FINANCIAL WORKSPACE</small><h2>Outstanding at a glance</h2></div><a href="/?p=bills&amp;company='.$company.'">Open invoices</a></div>';
+    echo '<p class="command-muted">Outstanding balances in your permitted records, grouped by currency and party type.</p>';
+    if (!$buckets) emptyBox('No positive reported outstanding balances in this view.');
+    else {
+        echo '<div class="command-finance-grid">';
+        foreach ($buckets as $bucket) {
+            $total=(int)$bucket['total']; $late=(int)$bucket['overdue']; $undated=(int)$bucket['undated'];
+            $percent=$total>0?(int)round(100*$late/$total):0;
+            $currency=$bucket['currency'];
+            echo '<article class="command-finance-card"><small>'.h($bucket['direction'].' · '.$currency).'</small><strong class="command-value">'.h($currency.' '.businessAmount($total)).'</strong><small>'.number_format((int)$bucket['invoices']).' invoices</small>';
+            echo '<div class="command-aging"><span>Overdue</span><strong>'.h(businessAmount($late)).'</strong></div><progress max="100" value="'.$percent.'" aria-label="'.h($bucket['direction'].' overdue share in '.$currency).'">'.$percent.'%</progress>';
+            echo '<div class="command-aging"><span>'.$percent.'% overdue</span><span>Undated: '.h(businessAmount($undated)).'</span></div></article>';
+        }
+        echo '</div>';
+    }
+    if ($u['role']==='Admin') {
+        $last=one("SELECT created,row_count FROM business_imports WHERE org=? AND company=? AND source='tally' AND author IS NULL ORDER BY id DESC LIMIT 1",[$u['org'],$company]);
+        echo '<div class="command-sync"><div><strong>Tally sync history</strong><small>'.h($last?'Last accepted automatic import: '.indiaTime($last['created']).' IST · '.number_format((int)$last['row_count']).' records':'No automatic Tally import recorded for this company.').'</small></div><a href="/?p=imports&amp;company='.$company.'">Review connection</a></div>';
+    }
+    echo '</section>';
 }
 
 function businessList(array $u,string $kind): void {
@@ -275,6 +307,35 @@ function businessDetail(array $u,int $id,string $kind): void {
     }
     echo '<a href="#business-history">View remarks and activity</a></div>';
     echo '<div data-refresh-section="record">';
+    if ($bill) {
+        $invoiceAttributes=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
+        $known=$job['state']!=='Balance unknown';
+        $originalKnown=empty($invoiceAttributes['tally_amount_estimated']);
+        echo '<section class="panel command-invoice" aria-label="Invoice overview"><div class="command-section-heading"><div><small>'.h(BUSINESS_SOURCES[$job['source']]).' · INVOICE SUMMARY</small><h2>Payment overview</h2></div><span class="command-state">'.h($job['state']).'</span></div><div class="command-invoice-grid">';
+        foreach ([
+            ['Original amount',$originalKnown?$job['currency'].' '.businessAmount((int)$job['amount']):'Not reported'],
+            ['Outstanding balance',$known?$job['currency'].' '.businessAmount((int)$job['balance']):'Not reported'],
+            ['Payment due',indiaDate($job['due'])]
+        ] as [$label,$value]) echo '<div><small>'.h($label).'</small><strong>'.h($value).'</strong></div>';
+        echo '</div>';
+        if ($known && $originalKnown && (int)$job['amount']>0 && (int)$job['balance']<=(int)$job['amount']) {
+            $remaining=(int)round(100*(int)$job['balance']/(int)$job['amount']);
+            echo '<div class="command-aging"><span>Share of original amount outstanding</span><strong>'.$remaining.'%</strong></div><progress max="100" value="'.$remaining.'" aria-label="Outstanding share of original invoice">'.$remaining.'%</progress>';
+        }
+        if (!$known || !$originalKnown) echo '<p class="command-muted">The source has not reported every financial field. Missing amounts are not treated as zero.</p>';
+        if ($party) {
+            $partyAttributes=json_decode($party['attributes'],true,512,JSON_THROW_ON_ERROR);
+            $partyFacts=['Name'=>$party['name'],'GSTIN'=>$partyAttributes['gstin']??null,'Phone'=>$party['phone'],'Email'=>$party['email'],'Address'=>$party['details'],'State'=>$partyAttributes['state']??null];
+            echo '<h3>Linked '.h(strtolower(CATALOG_TYPES[$party['kind']])).'</h3><dl class="command-facts">';
+            foreach ($partyFacts as $label=>$value) {
+                if (!is_scalar($value) || !catalogReportedValue((string)$value)) continue;
+                echo '<div><dt>'.h($label).'</dt><dd>'.h($value).'</dd></div>';
+            }
+            echo '</dl>';
+            if (businessCanBrowseCatalog($u)) echo '<a href="/?p=catalog_item&amp;id='.(int)$party['id'].'">View full catalog record</a>';
+        }
+        echo '</section>';
+    }
     panel($bill?'Invoice details':'Pricing request details');
     $reference=$bill && $job['source']==='tally' && preg_match('/\A[0-9a-f]{64}\z/',$job['external_id'])?$job['title']:$job['external_id'];
     echo '<dl><dt>Reference</dt><dd>'.h($reference).'</dd>';
@@ -304,7 +365,7 @@ function businessDetail(array $u,int $id,string $kind): void {
         $source=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
         if ($job['invoice_date']) unset($source['invoice_date']);
         if (isset($source['lines']) && is_array($source['lines']) && $source['lines']) {
-            echo '<details><summary>Invoice line items</summary><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Rate</th><th scope="col">Amount</th></tr></thead><tbody>';
+            echo '<details open class="command-lines"><summary>Invoice line items</summary><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Rate</th><th scope="col">Amount</th></tr></thead><tbody>';
             foreach ($source['lines'] as $line) {
                 if (!is_array($line)) continue;
                 echo '<tr>';
@@ -313,6 +374,7 @@ function businessDetail(array $u,int $id,string $kind): void {
             }
             echo '</tbody></table></div></details>';
         }
+        if (empty($source['lines'])) echo '<p class="empty">Invoice line items were not provided by the source. Import the voucher history to enrich this invoice.</p>';
         if ($source) echo '<details><summary>Invoice source details</summary><pre class="source-data">'.h(json_encode($source,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)).'</pre></details>';
     }
     echo '</section></div>';
