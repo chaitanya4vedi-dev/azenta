@@ -13,8 +13,9 @@ $options = @()
 $phpDirectory = Split-Path -Parent $php
 $extensionDirectory = Join-Path $phpDirectory 'ext'
 if ($Upload -and (Test-Path -LiteralPath (Join-Path $extensionDirectory 'php_openssl.dll'))) {
-    & $php -r 'exit(extension_loaded("openssl") ? 0 : 1);'
-    if ($LASTEXITCODE -ne 0) {
+    $modules = & $php -m
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($modules -notcontains 'openssl') {
         $options = @('-d', "extension_dir=$extensionDirectory", '-d', 'extension=openssl')
     }
 }
