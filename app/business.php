@@ -132,7 +132,7 @@ function catalogExtraFields(string $kind): array {
             'additional_units'=>'Additional units','hsn'=>'HSN','closing_balance'=>'Stock balance','opening_balance'=>'Opening stock','standard_selling_rate'=>'Standard selling rate','standard_cost_rate'=>'Standard cost rate','opening_rate'=>'Opening rate','opening_value'=>'Opening value','closing_value'=>'Closing value','closing_rate'=>'Closing rate','gst_applicable'=>'GST applicable','gst_type_of_supply'=>'GST supply type','gst_taxability'=>'GST taxability']
         : ['contact_person'=>'Contact person','mailing_name'=>'Mailing name','gstin'=>'GSTIN','parent'=>'Ledger group',
             'city'=>'City','state'=>'State','postal_code'=>'Postal code','country'=>'Country','website'=>'Website',
-            'gst_registration_type'=>'GST registration type','mobile'=>'Mobile','landline'=>'Landline','credit_period'=>'Credit period','credit_limit'=>'Credit limit','bill_wise'=>'Bill-wise accounting','opening_balance'=>'Opening balance','closing_balance'=>'Closing balance','ledger_currency'=>'Ledger currency'];
+            'gst_registration_type'=>'GST registration type','mobile'=>'Mobile','landline'=>'Landline','credit_period'=>'Credit period','credit_limit'=>'Credit limit','bill_wise'=>'Bill-wise accounting','opening_balance'=>'Opening balance','closing_balance'=>'Closing balance','ledger_currency'=>'Ledger currency','company_registration'=>'Company registration (CIN)'];
 }
 
 function catalogInput(string $kind): array {

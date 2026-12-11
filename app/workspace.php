@@ -108,6 +108,16 @@ function meetingsPage(array $u): void {
     $upcomingPage=pagination(count($upcoming),'upcoming_page');
     $upcoming=meetingFocusFirst($upcoming,$focus);
     if (!$upcoming) emptyBox('No upcoming meetings.');
+    else {
+        $next=$upcoming[0];
+        foreach ($upcoming as $candidate) {
+            if ($candidate['starts']<$next['starts']) $next=$candidate;
+        }
+        $live=$next['starts']<=gmdate('Y-m-d H:i:s');
+        echo '<aside class="meeting-brief"><div><small>'.($live?'In progress':'Next meeting').'</small><strong>'.h($next['title']).'</strong><span>'.h(indiaTime($next['starts'])).' IST · '.(int)$next['duration_minutes'].' min</span></div>';
+        if ($live && $calling) echo '<a class="meeting-link primary" href="/?p=conference&amp;id='.(int)$next['id'].'">Join Azenta call</a>';
+        echo '</aside>';
+    }
     $day=null;
     foreach (pageItems($upcoming,$upcomingPage) as $meeting) {
         $date=indiaTime($meeting['starts'],'Y-m-d');

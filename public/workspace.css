@@ -694,3 +694,18 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
   .business-list-table td[data-label="Latest follow-up"] { min-width:9rem; }
 }
 @media screen and (max-width:600px) { .business-list-table td[data-label="Latest follow-up"] { min-width:0; } }
+
+.quote-byline,.meeting-brief { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1rem; background:#edf4f1; color:#183d39; padding:1rem 1.2rem; border-radius:.8rem; }
+.quote-byline div,.meeting-brief div { display:grid; gap:.2rem; min-width:0; overflow-wrap:anywhere; }
+.quote-byline small,.meeting-brief small { font-weight:700; color:#42645c; }
+.quote-stage { min-width:0; margin:1.35rem 0; padding:1rem clamp(.8rem,3vw,1.5rem); border:1px solid #c9dad3; border-radius:.8rem; }
+.quote-stage legend { padding:0 .45rem; color:#183d39; font-size:1.12rem; font-weight:750; }
+.meeting-brief { margin:.75rem 0 1.25rem; }
+.meeting-brief strong { font-size:1.25rem; }
+@media screen {
+ .qdl-identity { background:#eef5f1; border-radius:.75rem; padding:1rem 1.25rem; }
+ .qdl-reference { font-variant-numeric:tabular-nums; }
+ .qdl-lines tbody tr:nth-child(even) { background:#f7faf8; }
+ .qdl-totals tr:last-child { background:#123e39; color:white; }
+ .qdl-totals tr:last-child :is(th,td) { color:inherit; }
+}

@@ -641,7 +641,8 @@ function quotationIssueForm(array $u,array $job,array $profile,array $issuer,arr
 
 function quotationIssueFields(array $u,array $profile,array $issuer,?array $job=null,array $offers=[]): void {
     $company=(int)$profile['company'];
-    echo '<p>Issuing as '.h($profile['name']).' · Prepared by '.h($issuer['name']).', '.h($issuer['designation']).'</p>';
+    echo '<header class="quote-byline"><div><small>Issuing company</small><strong>'.h($profile['name']).'</strong></div><div><small>Prepared by</small><strong>'.h($issuer['name']).'</strong></div></header>';
+    echo '<fieldset class="quote-stage"><legend>Customer and billing</legend>';
     businessCatalogPicker($u,$company,'customer','customer',['customer','contact'],false,$job['party']??null,(int)($job['id']??0));
     echo '<div data-quotation-customer-defaults data-company="'.$company.'" data-job="'.(int)($job['id']??0).'">';
     echo '<p class="command-muted">Customer billing address and GSTIN are filled from available catalog data. Review them and verify the tax treatment before issuing. Blank fields use the catalog value when issued.</p>';
@@ -649,6 +650,7 @@ function quotationIssueFields(array $u,array $profile,array $issuer,?array $job=
     echo '<div class="pair">'; input('Customer GSTIN','customer_tax_id','text',false); input('Place of supply','place_of_supply','text',false); echo '</div>';
     echo '<small role="status" data-quotation-customer-status></small></div>';
     input('Buyer enquiry or reference','buyer_reference','text',false);
+    echo '</fieldset><fieldset class="quote-stage"><legend>Items and pricing</legend>';
     if ($job) {
         $selected=(int)$job['selected_offer'];
         if ($selected) {
@@ -672,11 +674,13 @@ function quotationIssueFields(array $u,array $profile,array $issuer,?array $job=
         echo '</div></details>';
     }
     echo '</div></details><button type="button" data-quote-add-line hidden>Add line</button><span role="status" class="quote-line-status" data-quote-line-status></span></div>';
+    echo '</fieldset><fieldset class="quote-stage"><legend>Validity and terms</legend>';
     input('Quote valid through','valid_until','date');
     area('Payment terms','payment_terms','',false);
     area('Delivery terms','delivery_terms','',false);
     area('Warranty and additional terms','terms','',false);
     if ($profile['stamp_mime']) echo '<label class="check"><input type="checkbox" name="include_stamp" value="1">Include company stamp</label>';
+    echo '</fieldset>';
 }
 
 function businessCatalogPage(array $u,int $id=0): void {

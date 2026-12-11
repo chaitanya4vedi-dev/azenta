@@ -9,7 +9,7 @@ const TALLY_PARTY_DETAILS=['mailing_name'=>'MailingName','city'=>'City','state'=
     'postal_code'=>'PinCode','country'=>'CountryName','website'=>'Website','gst_registration_type'=>'GSTRegistrationType'];
 
 const TALLY_PARTY_EXTRA=['credit_period'=>'CreditPeriod','credit_limit'=>'CreditLimit','bill_wise'=>'IsBillWiseOn',
-    'opening_balance'=>'OpeningBalance','closing_balance'=>'ClosingBalance','ledger_currency'=>'CurrencyName'];
+    'opening_balance'=>'OpeningBalance','closing_balance'=>'ClosingBalance','ledger_currency'=>'CurrencyName','company_registration'=>'CIN'];
 const TALLY_STOCK_EXTRA=['gst_applicable'=>'GSTApplicable','gst_type_of_supply'=>'GSTTypeOfSupply',
     'gst_taxability'=>'GSTTaxability','closing_value'=>'ClosingValue','closing_rate'=>'ClosingRate'];
 
