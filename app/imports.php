@@ -374,12 +374,17 @@ function readBusinessExport(string $path,string $kind,string $source,string $cur
 
 function importBusinessRows(int $org,?int $actor,string $source,array $records,bool $allowEmpty=false,?string $receipt=null,int $company=0): int {
     if ((!$records && !$allowEmpty) || count($records)>IMPORT_LIMIT || !isset(BUSINESS_SOURCES[$source])) fail('No supported records found, or the export exceeds the row limit.');
-    $seen=[]; $catalog=[]; $bills=[];
+    $seen=[]; $catalog=[]; $bills=[]; $snapshot=null;
     foreach ($records as $index=>$row) {
         try {
             if (!is_array($row)) fail('Invalid record.');
             $kind=strtolower(importText($row['kind']??null,12,true));
             $external=importText($row['external_id']??null,160,true);
+            if ($kind==='sync_status') {
+                if ($source!=='tally' || $actor!==null || $external!=='tally-outstanding-v1' || $snapshot!==null || !is_int($row['outstanding_count']??null) || $row['outstanding_count']<0) fail('Invalid Tally snapshot marker.');
+                $snapshot=$row['outstanding_count'];
+                continue;
+            }
             if (!in_array($kind,[...array_keys(CATALOG_TYPES),'bill'],true) && !($kind==='company' && $source==='tally' && $actor===null)) fail('Unsupported record type.');
             $key=$kind.'|'.strtolower($external);
             $row['kind']=$kind; $row['external_id']=$external;
@@ -403,7 +408,12 @@ function importBusinessRows(int $org,?int $actor,string $source,array $records,b
             else $catalog[]=$row;
         } catch (InputError $error) { fail('Source record '.($index+1).'. '.$error->getMessage()); }
     }
-    return txn(function() use($org,$actor,$source,$catalog,$bills,$records,$receipt,$company) {
+    $reported=[];
+    if ($snapshot!==null) {
+        foreach ($bills as $row) if (($row['tally_outstanding_report']??false)===true && empty($row['balance_unavailable'])) $reported[strtolower($row['external_id'])]=true;
+        if (count($reported)!==$snapshot) fail('The Tally outstanding snapshot is incomplete.');
+    }
+    return txn(function() use($org,$actor,$source,$catalog,$bills,$records,$receipt,$company,$snapshot,$reported) {
         $workspace=one('SELECT id,expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
         allow((bool)$workspace);
         $profile=businessCompany($org,$company);
@@ -423,6 +433,20 @@ function importBusinessRows(int $org,?int $actor,string $source,array $records,b
         }
         foreach ($bills as $row) {
             if (importBillRecord($org,$source,$row,$actor,$company)) $changes['bill']=($changes['bill']??0)+1;
+        }
+        if ($snapshot!==null) {
+            // Only previously confirmed report records are candidates; keep their last known balance.
+            // Missing references could mean a payment, cancellation, date filter or report mismatch.
+            $previous=rows("SELECT id,external_id,attributes FROM business_jobs WHERE org=? AND company=? AND kind='bill' AND source='tally' AND balance>0
+                AND JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.tally_outstanding_report'))='true'
+                AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.tally_outstanding_unconfirmed')),'false')<>'true'",[$org,$company]);
+            foreach ($previous as $old) {
+                if (isset($reported[strtolower($old['external_id'])])) continue;
+                $attributes=json_decode($old['attributes'],true,512,JSON_THROW_ON_ERROR);
+                $attributes['tally_outstanding_unconfirmed']=true;
+                query('UPDATE business_jobs SET attributes=? WHERE id=?',[importAttributes($attributes),$old['id']]);
+                $changes['bill']=($changes['bill']??0)+1;
+            }
         }
         query('INSERT INTO business_imports(org,company,author,source,row_count,created) VALUES(?,?,?,?,?,UTC_TIMESTAMP())',[$org,$company,$actor,$source,count($records)]);
         if ($records) advanceBusinessWorkspace($org);

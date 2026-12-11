@@ -62,8 +62,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Tally) as server, TemporaryDirectory(
     path = Path(directory) / "tally-config.php"
     config = {"company": company, "url": f"http://127.0.0.1:{server.server_port}", "encoding": "utf-8", "voucher_days": 90}
     good = preview(path, config)
-    assert good.returncode == 0 and "4 records matched." in good.stdout, (good.stdout, good.stderr)
-    assert all(kind + ": 1" in good.stdout for kind in ("company", "customer", "product", "bill")), good.stdout
+    assert good.returncode == 0 and "5 records matched." in good.stdout, (good.stdout, good.stderr)
+    assert all(kind + ": 1" in good.stdout for kind in ("company", "customer", "product", "bill", "sync_status")), good.stdout
     assert all(field + ": 1/1 populated" in good.stdout
                for field in ("address", "tax_id", "registration", "postal_code", "state", "alias", "opening_value", "hsn", "billing_address", "credit_period", "gst_rate_history")), good.stdout
     assert "700001" not in good.stdout and "Stock alias" not in good.stdout

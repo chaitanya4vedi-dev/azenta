@@ -123,12 +123,13 @@ function businessCommandFinance(array $u,int $company,string $scope,array $param
     $buckets=rows("SELECT j.currency,CASE c.kind WHEN 'vendor' THEN 'Payable' WHEN 'customer' THEN 'Receivable' ELSE 'Unclassified' END AS direction,
         COUNT(*) AS invoices,SUM(j.balance) AS total,
         SUM(CASE WHEN j.due < DATE(UTC_TIMESTAMP()+INTERVAL 330 MINUTE) THEN j.balance ELSE 0 END) AS overdue,
-        SUM(CASE WHEN j.due IS NULL THEN j.balance ELSE 0 END) AS undated
+        SUM(CASE WHEN j.due IS NULL THEN j.balance ELSE 0 END) AS undated,
+        SUM(CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(j.attributes,'$.tally_outstanding_unconfirmed'))='true' THEN j.balance ELSE 0 END) AS review_amount
         FROM business_jobs j LEFT JOIN business_catalog c ON c.id=j.party AND c.org=j.org AND c.company=j.company
         WHERE j.org=? AND j.company=? AND j.kind='bill' AND j.balance>0 AND j.state<>'Balance unknown'$scope
         GROUP BY j.currency,direction ORDER BY direction,j.currency",[$u['org'],$company,...$params]);
     echo '<section class="panel command-finance"><div class="command-section-heading"><div><small>FINANCIAL WORKSPACE</small><h2>Outstanding at a glance</h2></div><a href="/?p=bills&amp;company='.$company.'">Open invoices</a></div>';
-    echo '<p class="command-muted">Outstanding balances in your permitted records, grouped by currency and party type.</p>';
+    echo '<p class="command-muted">Last reported outstanding balances in your permitted records, grouped by currency and party type. Amounts needing reconciliation are identified separately.</p>';
     if (!$buckets) emptyBox('No positive reported outstanding balances in this view.');
     else {
         echo '<div class="command-finance-grid">';
@@ -138,15 +139,23 @@ function businessCommandFinance(array $u,int $company,string $scope,array $param
             $currency=$bucket['currency'];
             echo '<article class="command-finance-card"><small>'.h($bucket['direction'].' · '.$currency).'</small><strong class="command-value">'.h($currency.' '.businessAmount($total)).'</strong><small>'.number_format((int)$bucket['invoices']).' invoices</small>';
             echo '<div class="command-aging"><span>Overdue</span><strong>'.h(businessAmount($late)).'</strong></div><progress max="100" value="'.$percent.'" aria-label="'.h($bucket['direction'].' overdue share in '.$currency).'">'.$percent.'%</progress>';
-            echo '<div class="command-aging"><span>'.$percent.'% overdue</span><span>Undated: '.h(businessAmount($undated)).'</span></div></article>';
+            echo '<div class="command-aging"><span>'.$percent.'% overdue</span><span>Undated: '.h(businessAmount($undated)).'</span></div>';
+            if ((int)$bucket['review_amount']>0) echo '<p class="command-review">Needs review: '.h($currency.' '.businessAmount((int)$bucket['review_amount'])).' included in the reported balance. <a href="/?p=bills&amp;company='.$company.'&amp;filter=reconcile">Review</a></p>';
+            echo '</article>';
         }
         echo '</div>';
     }
     if ($u['role']==='Admin') {
-        $last=one("SELECT created,row_count FROM business_imports WHERE org=? AND company=? AND source='tally' AND author IS NULL ORDER BY id DESC LIMIT 1",[$u['org'],$company]);
-        echo '<div class="command-sync"><div><strong>Tally sync history</strong><small>'.h($last?'Last accepted automatic import: '.indiaTime($last['created']).' IST · '.number_format((int)$last['row_count']).' records':'No automatic Tally import recorded for this company.').'</small></div><a href="/?p=imports&amp;company='.$company.'">Review connection</a></div>';
+        tallySyncCard((int)$u['org'],$company);
     }
     echo '</section>';
+}
+
+function tallySyncCard(int $org,int $company): void {
+    $status=tallySyncSummary($org,$company);
+    echo '<section class="command-sync sync-card"><div><small>ACCOUNTING CONNECTION</small><h3>'.h($status['label']).'</h3><p>'.h($status['detail']).'</p>';
+    echo '<p class="command-muted">Accepted batches in the last 24 hours: '.number_format($status['batches']).'. A successful batch with no changes does not send an accounting data-update notification.</p></div>';
+    echo '<a href="/?p=imports&amp;company='.$company.'">Import history</a></section>';
 }
 
 function businessList(array $u,string $kind): void {
@@ -161,7 +170,7 @@ function businessList(array $u,string $kind): void {
     businessRefreshMarker($page,0,businessWorkspaceRevision((int)$u['org']));
     $search=is_string($_GET['q']??null)?trim(substr($_GET['q'],0,100)):'';
     $defaultFilter=$bill?'outstanding':'all';
-    $options=$bill?['outstanding'=>'Outstanding','overdue'=>'Overdue','promised'=>'Promised','disputed'=>'Disputed','paid'=>'Paid','all'=>'All invoices']:['all'=>'All requests','open'=>'Open','quoted'=>'Quoted'];
+    $options=$bill?['outstanding'=>'Outstanding','overdue'=>'Overdue','promised'=>'Promised','disputed'=>'Disputed','reconcile'=>'Review Tally balance','paid'=>'Paid','all'=>'All invoices']:['all'=>'All requests','open'=>'Open','quoted'=>'Quoted'];
     $filter=is_string($_GET['filter']??null) && isset($options[$_GET['filter']])?$_GET['filter']:$defaultFilter;
     $assignmentOptions=$lead?[''=>'Everyone','mine'=>'Me','unassigned'=>'Unassigned']+array_column(rows('SELECT id,name FROM users WHERE org=? AND enabled=1 AND id<>? ORDER BY name,id',[$u['org'],$u['id']]),'name','id'):[];
     $assignment=is_string($_GET['assignment']??null) && isset($assignmentOptions[$_GET['assignment']])?$_GET['assignment']:'';
@@ -202,6 +211,7 @@ function businessList(array $u,string $kind): void {
         'overdue'=>' AND j.balance>0 AND j.due<DATE(UTC_TIMESTAMP() + INTERVAL 330 MINUTE)',
         'promised'=>" AND j.state='Promised'",
         'disputed'=>" AND j.state='Disputed'",
+        'reconcile'=>" AND j.source='tally' AND j.balance>0 AND JSON_UNQUOTE(JSON_EXTRACT(j.attributes,'$.tally_outstanding_unconfirmed'))='true'",
         'paid'=>" AND j.state='Paid'",
         'open'=>" AND j.state='Open'",
         'quoted'=>" AND j.state='Quoted'",
@@ -234,7 +244,8 @@ function businessList(array $u,string $kind): void {
     $cursor=max(0,(int)($_GET['before']??0));
     $cursorSql=$cursor?' AND j.id<?':'';
     $assigned=$lead?',(SELECT GROUP_CONCAT(m.name ORDER BY m.name SEPARATOR \' · \') FROM business_assignees a JOIN users m ON m.id=a.member WHERE a.job=j.id AND m.enabled=1) AS owners':'';
-    [$items,$listing]=queryPage("SELECT j.id,j.title,j.currency,j.balance,j.invoice_date,j.due,j.promised,j.state,j.source,c.name AS party,c.kind AS party_kind,p.name AS product$assigned",$base.$cursorSql,
+    $followup=$bill?",(SELECT JSON_OBJECT('outcome',JSON_UNQUOTE(JSON_EXTRACT(e.metadata,'$.outcome')),'next',JSON_UNQUOTE(JSON_EXTRACT(e.metadata,'$.next_contact_at')),'recorded',e.happened,'author',m.name) FROM business_events e LEFT JOIN users m ON m.id=e.author WHERE e.job=j.id AND e.event IN ('Collection follow-up','Payment promised','Contact remark recorded') ORDER BY e.id DESC LIMIT 1) AS followup,JSON_UNQUOTE(JSON_EXTRACT(j.attributes,'$.tally_outstanding_unconfirmed')) AS reconciliation":'';
+    [$items,$listing]=queryPage("SELECT j.id,j.title,j.currency,j.balance,j.invoice_date,j.due,j.promised,j.state,j.source,c.name AS party,c.kind AS party_kind,p.name AS product$assigned$followup",$base.$cursorSql,
         ' ORDER BY '.($byDate?"$dateField DESC, ":'').'j.id DESC',$cursor?[...$args,$cursor]:$args);
     if ($search!=='' || $filter!==$defaultFilter || $assignment!=='' || $cursor || $byDate) {
         $resetUrl='/?'.http_build_query(['p'=>$page,'company'=>$company]);
@@ -249,7 +260,7 @@ function businessList(array $u,string $kind): void {
         businessAssignmentFields($u,$company);
         endform('Assign selected invoices'); echo '</details>';
     }
-    echo '<div class="panel table-scroll business-records"><table class="business-table business-list-table" aria-label="'.($bill?'Invoices':'Pricing requests').'"><thead><tr><th scope="col">'.($bill?'Invoice':'Request').'</th><th scope="col">Party</th><th scope="col">'.($bill?'Outstanding':'Product').'</th>'.($bill?'<th scope="col">Invoice date</th><th scope="col">Due date</th>':'').($lead?'<th scope="col">Assigned to</th>':'').'<th scope="col">Status</th></tr></thead><tbody>';
+    echo '<div class="panel table-scroll business-records"><table class="business-table business-list-table" aria-label="'.($bill?'Invoices':'Pricing requests').'"><thead><tr><th scope="col">'.($bill?'Invoice':'Request').'</th><th scope="col">Party</th><th scope="col">'.($bill?'Outstanding':'Product').'</th>'.($bill?'<th scope="col">Invoice date</th><th scope="col">Due date</th><th scope="col">Latest follow-up</th>':'').($lead?'<th scope="col">Assigned to</th>':'').'<th scope="col">Status</th></tr></thead><tbody>';
     foreach ($items as $item) {
         $pageLink=$bill?'bill':'quote';
         $late=$bill && $item['balance'] && $item['due'] && $item['due']<indiaToday();
@@ -259,8 +270,19 @@ function businessList(array $u,string $kind): void {
         }
         echo '</td><td data-label="Party">'.h($item['party']??'—').($bill?'<small>'.($item['party_kind']==='vendor'?'Payable':'Receivable').'</small>':'').'</td><td data-label="'.($bill?'Outstanding':'Product').'">'.h($bill?($item['state']==='Balance unknown'?'Not reported':$item['currency'].' '.businessAmount((int)$item['balance'])):$item['product']).'</td>';
         if ($bill) echo '<td data-label="Invoice date">'.h(indiaDate($item['invoice_date'])).'</td><td data-label="Due date">'.h(indiaDate($item['due'])).($late?'<small class="business-warning">Overdue</small>':'').'</td>';
+        if ($bill) {
+            $follow=json_decode($item['followup']??'{}',true,512,JSON_THROW_ON_ERROR);
+            echo '<td data-label="Latest follow-up">';
+            if ($follow) {
+                echo '<strong>'.h($follow['outcome']??'Recorded').'</strong><small>'.h(($follow['author']??'Former member').' · '.indiaTime($follow['recorded']).' IST').'</small>';
+                if (!empty($follow['next']) && $follow['next']!=='null') echo '<small>Next: '.h(indiaTime($follow['next'])).' IST</small>';
+            } else echo '<small>Not recorded</small>';
+            echo '</td>';
+        }
         if ($lead) echo '<td data-label="Assigned to">'.h($item['owners']??'Unassigned').'</td>';
-        echo '<td data-label="Status"><span class="business-status">'.h($item['state']).'</span></td></tr>';
+        echo '<td data-label="Status"><span class="business-status">'.h($item['state']).'</span>';
+        if ($bill && $item['reconciliation']==='true') echo '<small class="business-warning">Review Tally balance</small>';
+        echo '</td></tr>';
     }
     echo '</tbody></table></div>';
     if ($assignable) echo '<p><a href="#bulk-collections">Assign selected invoices</a></p>';
@@ -311,10 +333,11 @@ function businessDetail(array $u,int $id,string $kind): void {
         $invoiceAttributes=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
         $known=$job['state']!=='Balance unknown';
         $originalKnown=empty($invoiceAttributes['tally_amount_estimated']);
+        $review=!empty($invoiceAttributes['tally_outstanding_unconfirmed']);
         echo '<section class="panel command-invoice" aria-label="Invoice overview"><div class="command-section-heading"><div><small>'.h(BUSINESS_SOURCES[$job['source']]).' · INVOICE SUMMARY</small><h2>Payment overview</h2></div><span class="command-state">'.h($job['state']).'</span></div><div class="command-invoice-grid">';
         foreach ([
             ['Original amount',$originalKnown?$job['currency'].' '.businessAmount((int)$job['amount']):'Not reported'],
-            ['Outstanding balance',$known?$job['currency'].' '.businessAmount((int)$job['balance']):'Not reported'],
+            [$review?'Last reported balance':'Outstanding balance',$known?$job['currency'].' '.businessAmount((int)$job['balance']):'Not reported'],
             ['Payment due',indiaDate($job['due'])]
         ] as [$label,$value]) echo '<div><small>'.h($label).'</small><strong>'.h($value).'</strong></div>';
         echo '</div>';
@@ -323,6 +346,13 @@ function businessDetail(array $u,int $id,string $kind): void {
             echo '<div class="command-aging"><span>Share of original amount outstanding</span><strong>'.$remaining.'%</strong></div><progress max="100" value="'.$remaining.'" aria-label="Outstanding share of original invoice">'.$remaining.'%</progress>';
         }
         if (!$known || !$originalKnown) echo '<p class="command-muted">The source has not reported every financial field. Missing amounts are not treated as zero.</p>';
+        if ($review) echo '<p class="command-review">Review Tally balance: this reference was missing from the latest accepted outstanding snapshot. The previous balance is retained; absence is not proof of payment.</p>';
+        $follow=latestCollectionUpdate($id);
+        echo '<div class="command-followup"><h3>Latest collection update</h3>';
+        if ($follow) {
+            echo '<dl class="command-facts"><div><dt>Outcome</dt><dd>'.h($follow['outcome']).'</dd></div><div><dt>Recorded by</dt><dd>'.h($follow['author']).'</dd></div><div><dt>Contact time</dt><dd>'.h(indiaTime($follow['contact_at'])).' IST</dd></div><div><dt>Next follow-up</dt><dd>'.h($follow['next_contact_at']?indiaTime($follow['next_contact_at']).' IST':'Not scheduled').'</dd></div></dl>';
+        } else echo '<p class="command-muted">No collection update recorded yet. Record the response after contacting the customer or vendor.</p>';
+        echo '</div>';
         if ($party) {
             $partyAttributes=json_decode($party['attributes'],true,512,JSON_THROW_ON_ERROR);
             $partyFacts=['Name'=>$party['name'],'GSTIN'=>$partyAttributes['gstin']??null,'Phone'=>$party['phone'],'Email'=>$party['email'],'Address'=>$party['details'],'State'=>$partyAttributes['state']??null];
@@ -397,10 +427,11 @@ function businessDetail(array $u,int $id,string $kind): void {
             echo '<details class="drawer" id="collection-remark"><summary>Add collection remark</summary>';
             form('business_followup',['job'=>$id,'kind'=>'bill','timezone'=>'Asia/Kolkata','commitment_revision'=>paymentCommitmentRevision($job),'request_id'=>bin2hex(random_bytes(16))]);
             selectBox('Contact method','method',choices(BUSINESS_REMARK_METHODS));
-            selectBox('Outcome','outcome',choices(['No answer','Reached','Payment promised','Disputed','Other']));
+            selectBox('Outcome','outcome',choices(COLLECTION_OUTCOMES));
             businessRemarkFields();
             input('Promised payment date and time (IST)','promised','datetime-local',false);
-            area('What did the company say?','details','',false); endform('Done · Save remark'); echo '</details>';
+            echo '<p class="command-muted">Payment reported records the statement from the customer only. The accounting balance changes only when the source confirms it.</p>';
+            area('Response, reason for delay, payment reference or next action','details','',false); endform('Done · Save remark'); echo '</details>';
         }
         if (businessLead($u) && $job['source']==='manual') {
             drawer('Update invoice balance'); form('business_status',['job'=>$id,'kind'=>'bill','previous_balance'=>$job['balance']]);
@@ -679,6 +710,17 @@ function businessCatalogPage(array $u,int $id=0): void {
             foreach ($facts as $label=>$value) echo '<div><dt>'.h($label).'</dt><dd>'.h($value).'</dd></div>';
             echo '</dl>';
         }
+        if ($record['kind']==='product' && !empty($attributes['gst_rate_history']) && is_array($attributes['gst_rate_history'])) {
+            echo '<h3>GST rate history from Tally</h3><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Effective from</th><th scope="col">Component</th><th scope="col">Reported rate</th></tr></thead><tbody>';
+            foreach ($attributes['gst_rate_history'] as $entry) {
+                if (!is_array($entry)) continue;
+                foreach (is_array($entry['rates']??null)?$entry['rates']:[] as $rate) {
+                    if (!is_array($rate)) continue;
+                    echo '<tr><td>'.h(is_scalar($entry['applicable_from']??null)?$entry['applicable_from']:'—').'</td><td>'.h(is_scalar($rate['component']??null)?$rate['component']:'—').'</td><td>'.h(is_scalar($rate['rate']??null)?$rate['rate']:'—').'</td></tr>';
+                }
+            }
+            echo '</tbody></table></div><p class="command-muted">Source rates only; the applicable tax depends on date, transaction and jurisdiction.</p>';
+        }
         if ($record['details']!=='') echo '<p class="catalog-notes">'.nl2br(h($record['details'])).'</p>';
         if (!$facts && $record['details']==='') echo '<p class="catalog-notes">This source record has no additional fields.</p>';
         echo '</section>';
@@ -772,6 +814,13 @@ function companySettingsPage(array $u): void {
     intro('Business workspace','Companies','Share workspace members across companies. Each company has its own accounts, invoices and quotation stationery.');
     businessNav($u,'companies',$company);
     if (!businessWritable($u)) return;
+    echo '<section class="panel company-command"><div class="command-section-heading"><div><small>QUOTATION IDENTITY</small><h2>'.h($profile['name']).'</h2></div><span class="command-state">'.(companyProfileReady($profile)?'Basic quotation profile ready':'Profile needs completion').'</span></div><dl class="command-facts">';
+    foreach (['Registered address'=>'address','GSTIN / Tax ID'=>'tax_id','CIN / Registration'=>'registration','Business email'=>'profile_email','Business phone'=>'profile_phone','Website'=>'website'] as $label=>$key) {
+        echo '<div><dt>'.h($label).'</dt><dd>'.h(trim((string)$profile[$key])!==''?$profile[$key]:'Not provided').'</dd></div>';
+    }
+    echo '<div><dt>Company logo</dt><dd>'.($profile['logo_mime']?'Saved for quotations':'Not uploaded').'</dd></div></dl>';
+    echo '<p class="command-muted">Check the legal address, GST registration and company registration before issuing a quotation. Existing saved company details and logo are retained during sync.</p><a href="/?p=quote_create&amp;company='.$company.'">Open quotation composer</a></section>';
+    tallySyncCard((int)$u['org'],$company);
     businessBrandForm($u,$company,'companies');
     drawer('Add another company'); form('business_company_create');
     input('Legal company name','company_name');
@@ -833,6 +882,7 @@ function businessImportsPage(array $u): void {
     echo '</section>';
     if (businessWritable($u) && ($preview=accountingPreview()) && (int)($preview['company']??0)===$company) renderAccountingPreview($preview);
     echo '<div data-refresh-section="workspace">';
+    tallySyncCard((int)$u['org'],$company);
     panel('Scheduled connections');
     $configPath=dirname(__DIR__).'/config.php';
     $config=is_readable($configPath)?require $configPath:[];

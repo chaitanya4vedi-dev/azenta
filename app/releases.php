@@ -84,6 +84,9 @@ function androidReleaseDispatch(): never {
     $version=announceAndroidRelease();
     remindUpcomingMeetings();
     remindWorkspaceLicenses();
+    foreach (['remindTallySync','remindCollectionFollowups'] as $reminder) {
+        try { $reminder(); } catch (Throwable $error) { error_log('Azenta scheduled '.$reminder.' failed ('.get_class($error).').'); }
+    }
     register_shutdown_function('dispatchAfterResponse',0);
     echo json_encode(['version'=>$version],JSON_THROW_ON_ERROR);
     exit;
