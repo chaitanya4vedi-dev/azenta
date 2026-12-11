@@ -59,7 +59,10 @@ function ownerOptions(array $u): array { return array_column(array_filter(people
 function androidDownload(bool $force=false): void {
     if (!$force && str_contains($_SERVER['HTTP_USER_AGENT']??'','AzentaBusiness/1')) return;
     $manifest=dirname(__DIR__).'/public/android/release.json';
-    if (!is_readable($manifest)) return;
+    if (!is_readable($manifest)) {
+        if ($force) echo '<p>Android downloads are temporarily unavailable. You can keep using Azenta in your browser.</p>';
+        return;
+    }
     $release=json_decode(file_get_contents($manifest),true);
     $version=$release['versionCode']??null;
     if (!is_int($version) || $version<1) return;
