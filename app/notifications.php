@@ -26,11 +26,14 @@ function notifyAccountingBatch(int $org,int $company,string $companyName,array $
 
 function tallySyncSummary(int $org,int $company): array {
     $last=one("SELECT created,row_count,TIMESTAMPDIFF(MINUTE,created,UTC_TIMESTAMP()) AS age_minutes FROM business_imports
-        WHERE org=? AND company=? AND source='tally' AND author IS NULL ORDER BY id DESC LIMIT 1",[$org,$company]);
+        WHERE org=? AND company=? AND source='tally' AND author IS NULL AND (tally_mode IS NULL OR tally_mode='outstanding') ORDER BY id DESC LIMIT 1",[$org,$company]);
     $count=(int)one("SELECT COUNT(*) AS total FROM business_imports WHERE org=? AND company=? AND source='tally' AND author IS NULL
-        AND created>=UTC_TIMESTAMP()-INTERVAL 1 DAY",[$org,$company])['total'];
-    $label=!$last?'No automatic batch recorded':((int)$last['age_minutes']>60?'No accepted batch in the past hour':'Recent Tally batch accepted');
-    return ['label'=>$label,'detail'=>$last?'Last accepted: '.indiaTime($last['created']).' IST · '.number_format((int)$last['row_count']).' rows processed.':'No accepted automatic Tally batch is available in the import history.','batches'=>$count];
+        AND (tally_mode IS NULL OR tally_mode='outstanding') AND created>=UTC_TIMESTAMP()-INTERVAL 1 DAY",[$org,$company])['total'];
+    $snapshot=one("SELECT created FROM business_imports WHERE org=? AND company=? AND source='tally'
+        AND tally_mode='outstanding' ORDER BY id DESC LIMIT 1",[$org,$company]);
+    $label=!$last?'No Tally connector batch recorded':((int)$last['age_minutes']>60?'No accepted batch in the past hour':'Recent Tally batch accepted');
+    return ['label'=>$label,'detail'=>$last?'Last accepted: '.indiaTime($last['created']).' IST · '.number_format((int)$last['row_count']).' rows processed.':'No accepted regular Tally batch is available in the import history.',
+        'batches'=>$count,'outstanding_at'=>$snapshot['created']??null];
 }
 
 function remindTallySync(): void {

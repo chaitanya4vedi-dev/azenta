@@ -37,13 +37,16 @@ jobs:
           extensions: pdo_mysql, zip, simplexml, dom, gd, iconv
       - name: Install quotation dependencies
         run: composer install --no-dev --prefer-dist --no-interaction
-      - name: Validate PHP and exercise workspace flows
+      - name: Validate PHP and migrate the test database
         run: |
           find app bin public -name '*.php' -exec php -l {} \;
           mkdir -p "$AZENTA_STORAGE"
           php bin/migrate.php
           php bin/migrate.php
-          python3 tests/tally_connector.py
+      - name: Test Tally field coverage and invoice backfill
+        run: python3 tests/tally_connector.py
+      - name: Test workspace flows and Tally ingress
+        run: |
           php -S 127.0.0.1:8890 -t public >/tmp/azenta-php.log 2>&1 &
           python3 tests/workspace.py
   android:

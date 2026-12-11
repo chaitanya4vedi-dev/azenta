@@ -358,7 +358,10 @@ team_lead.post(bill_path, "business_assign", kind="bill", job=bill, **{"assignee
 assert not re.search(r'p=bill&amp;id=\d+">Invoice INV-44', team_lead.request("/?p=bills&assignment=unassigned"))
 assert re.search(r'p=bill&amp;id=\d+">Invoice INV-44', team_lead.request("/?p=bills&assignment=" + str(member)))
 assert "My business work" in employee.request("/?p=business")
-assert 'data-contact-tap="call"' in employee.request(bill_path)
+assigned_bill = employee.request(bill_path)
+assert 'data-contact-tap="call"' in assigned_bill
+assert "https://wa.me/919000000123?text=" in assigned_bill and "mailto:billing@example.org?subject=" in assigned_bill
+assert "the outstanding balance for Invoice INV-44 is INR 32,000.00" in urllib.parse.unquote(assigned_bill)
 contact_attempt = dict(kind="bill", job=bill, channel="call", vendor="0", request_id=uuid4().hex)
 employee.post(bill_path, "business_contact_tap", expected=204, **contact_attempt)
 employee.post(bill_path, "business_contact_tap", expected=204, **contact_attempt)
@@ -526,6 +529,18 @@ recipient = customer.request(recipient_path)
 assert "Orbit Supply" in recipient and "24,178.20" in recipient and "Freight included" in recipient
 assert "Draft email" not in recipient and "North Vendor" not in recipient and "Pricing request" not in recipient
 assert "mailto:billing@example.org?subject=" in issued and "https://wa.me/919000000123?text=" in issued
+shipment = {"quotation":document_id,"shipment_revision":"0","details":"Carrier test TRACK-1","request_id":uuid4().hex}
+employee.post(document_path, "quote_record_shipment", expected=422, stage="deliver", **shipment)
+outside.post("/", "quote_record_shipment", expected=422, stage="dispatch", **shipment)
+shipped = employee.post(document_path, "quote_record_shipment", stage="dispatch", **shipment)
+assert "Products dispatched" in shipped and "Carrier test TRACK-1" in shipped
+assert "Carrier test TRACK-1" not in customer.request(recipient_path)
+shipped = employee.post(document_path, "quote_record_shipment", stage="dispatch", **shipment)
+assert shipped.count("Carrier test TRACK-1") == 1
+shipment_revision = re.search(r'name="shipment_revision" value="(\d+)"', shipped)[1]
+delivered = employee.post(document_path, "quote_record_shipment", quotation=document_id, stage="deliver",
+                          shipment_revision=shipment_revision, request_id=uuid4().hex, details="Received by customer")
+assert "Products delivered" in delivered and "Received by customer" in delivered
 assert f'data-contact-quotation="{document_id}"' in issued
 employee.post(document_path, "business_contact_tap", expected=204, kind="quote", job=quote_id, vendor=0,
               quotation=document_id, channel="whatsapp", request_id=uuid4().hex)
@@ -677,7 +692,7 @@ tally_payload = json.dumps([{"kind":"bill","external_id":"INV-44","name":"Workst
                              "currency":"INR","amount":"80000","balance":"74000",
                              "party_id":"C-1","due":"2026-12-31"},
                             {"kind":"company","external_id":"fixture-company-profile","name":"Agile Innotech Fixture",
-                             "registration":"U12345KA2020PTC123456","tax_id":"19AAAAA0000A1Z5","address":"Must not overwrite"},
+                             "registration":"U12345KA2020PTC123456","tax_id":"19AAAAA0000A1Z5","address":"Tally source address","pan":"AAAAA0000A"},
                             {"kind":"product","external_id":"stable-stock-id","name":"Workstation fixture stock",
                              "sku":"SYNC-1","closing_balance":"3 PCS"}]).encode()
 def post_tally(company_number, expected, stamp_offset=0, payload=None):
@@ -693,7 +708,9 @@ def post_tally(company_number, expected, stamp_offset=0, payload=None):
 assert post_tally(company, 200) == {"records":3}
 profile_after_sync = admin.request("/?p=companies&company=" + company)
 assert "U12345KA2020PTC123456" in profile_after_sync
-assert "29AAACA0000A1Z5" in profile_after_sync and "Must not overwrite" not in profile_after_sync
+quotation_profile, tally_profile = profile_after_sync.split("Company details from Tally", 1)
+assert "29AAACA0000A1Z5" in quotation_profile and "Tally source address" not in quotation_profile
+assert all(text in tally_profile for text in ("Tally source address", "AAAAA0000A", "19AAAAA0000A1Z5"))
 batch, earlier_batch, *_ = category_alerts(admin, "accounting")
 assert batch["kind"] == "Accounting data updated"
 assert "1 product, 1 invoice" in batch["detail"] and earlier_batch["id"] == previous_batch
@@ -715,7 +732,18 @@ review = admin.request("/?p=bills&company=" + company + "&filter=reconcile")
 assert "Workstation fixture invoice" in review and "74,000.00" in review
 assert post_tally(company, 200, 1, payload=json.dumps([report,marker]).encode()) == {"records":2}
 assert "Workstation fixture invoice" not in admin.request("/?p=bills&company=" + company + "&filter=reconcile")
-assert "Accepted batches in the last 24 hours" in admin.request("/?p=imports&company=" + company)
+history_marker = {"kind":"sync_status","external_id":"tally-history-v1"}
+history_bill = {key: value for key, value in json.loads(tally_payload)[0].items() if key not in ("balance", "due")}
+history_bill |= {"balance_unavailable":True,"details":"Backfilled voucher detail"}
+def sync_summary():
+    page = admin.request("/?p=imports&company=" + company)
+    return re.search(r"Accepted batches in the last 24 hours: ([\d,]+)", page).group(1)
+regular_count = sync_summary()
+assert post_tally(company, 200, payload=json.dumps([history_bill,history_marker]).encode()) == {"records":2}
+assert sync_summary() == regular_count
+assert "74,000.00" in admin.request("/?p=bills&company=" + company)
+assert "Workstation fixture invoice" not in admin.request("/?p=bills&company=" + company + "&filter=reconcile")
+assert post_tally(company, 422, payload=json.dumps([report,history_marker]).encode())["error"]
 admin.post("/?p=companies&company=" + company, "business_tally_revoke", company_id=company)
 assert post_tally(company, 401)["error"]
 print("Passed: one-time Tally key, company-specific sync and key revocation.")

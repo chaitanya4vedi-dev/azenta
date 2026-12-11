@@ -608,7 +608,7 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
   @page { size: A4 portrait; margin: 14mm 15mm; }
   body { background: #fff; }
   .quote-document { margin: 0; width: 100%; max-width: none; }
-  .quote-actions, #share-quotation, #quotation-delivery { display: none; }
+  .quote-actions, #share-quotation, #quotation-delivery, #product-shipment { display: none; }
   .qdl-paper { padding: 0; border: 0; border-radius: 0; box-shadow: none; font-size: 10pt; }
   .qdl-header, .qdl-parties, .qdl-finance, .qdl-attestation, .qdl-lines tr { break-inside: avoid; }
   .qdl-lines thead { display: table-header-group; }
