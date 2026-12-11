@@ -90,7 +90,7 @@ function quoteLine(string $name,string $specs,int $unit,int $quantity,string $hs
 
 function quotationCustomerDefaults(array $customer): array {
     $attributes=json_decode($customer['attributes'],true,512,JSON_THROW_ON_ERROR);
-    $address=$customer['source']==='tally'?(string)$customer['details']:'';
+    $address=$customer['source']==='tally'?(is_string($attributes['billing_address']??null)?$attributes['billing_address']:(string)$customer['details']):'';
     $tax=is_string($attributes['gstin']??null)?strtoupper(trim($attributes['gstin'])):'';
     if (strlen($address)>3000) $address='';
     if (!preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]{3}$/D',$tax)) $tax='';

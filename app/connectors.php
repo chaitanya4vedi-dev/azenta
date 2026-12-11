@@ -198,9 +198,9 @@ function tallyBusinessRows(array $config): Generator {
     $currency=businessCurrency($config['currency']??'INR');
     $variables='<STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>'.$company.'</SVCURRENTCOMPANY></STATICVARIABLES>';
     $groups=tallyHierarchy(tallyCollection($config,'Groups','Group',['Name','Parent'],$variables),'GROUP');
-    $ledgers=tallyCollection($config,'Ledgers','Ledger',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN',...array_values(TALLY_PARTY_DETAILS)],$variables);
+    $ledgers=tallyEnrichedCollection($config,'Ledgers','Ledger',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN',...array_values(TALLY_PARTY_DETAILS)],array_values(TALLY_PARTY_EXTRA),$variables);
     yield from tallyExportRows($ledgers,'combined',$currency,groups:$groups);
-    $stock=tallyCollection($config,'Stock Items','Stock Item',['Name','GUID','Parent','Category','PartNo','Description','BaseUnits','AdditionalUnits','GSTHSNCode','HSNDetails','GSTDetails','OpeningBalance','ClosingBalance',...array_values(TALLY_STOCK_DETAILS)],$variables);
+    $stock=tallyEnrichedCollection($config,'Stock Items','Stock Item',['Name','GUID','Parent','Category','PartNo','Description','BaseUnits','AdditionalUnits','GSTHSNCode','HSNDetails','GSTDetails','OpeningBalance','ClosingBalance',...array_values(TALLY_STOCK_DETAILS)],array_values(TALLY_STOCK_EXTRA),$variables);
     yield from tallyExportRows($stock,'product',$currency);
     $window=tallyVoucherWindow($config);
     if ($window) {
@@ -215,6 +215,14 @@ function tallyBusinessRows(array $config): Generator {
     foreach (['Bills Receivable'=>'customer','Bills Payable'=>'vendor'] as $report=>$type) {
         $request='<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>'.$report.'</REPORTNAME>'.$variables.'</REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>';
         yield from tallyExportRows(tallyResponse($config,$report,$request),'bill',$currency,$type);
+    }
+}
+
+function tallyEnrichedCollection(array $config,string $report,string $type,array $fields,array $extra,string $variables): SimpleXMLElement {
+    try {
+        return tallyCollection($config,$report,$type,array_merge($fields,$extra),$variables);
+    } catch (RuntimeException $error) {
+        return tallyCollection($config,$report,$type,$fields,$variables);
     }
 }
 

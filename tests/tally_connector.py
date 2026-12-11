@@ -16,9 +16,9 @@ exports = {
     "AzentaGroupImport": '<GROUP NAME="Dealer Accounts"><PARENT>Regional Debtors</PARENT></GROUP>'
     '<GROUP NAME="Regional Debtors"><PARENT>Sundry Debtors</PARENT></GROUP>',
     "AzentaLedgerImport": '<LEDGER NAME="Test Dealer"><GUID>party-1</GUID><PARENT>Dealer Accounts</PARENT>'
-    '<PINCODE>700001</PINCODE><LEDSTATENAME>West Bengal</LEDSTATENAME></LEDGER>',
+    '<PINCODE>700001</PINCODE><LEDSTATENAME>West Bengal</LEDSTATENAME><CREDITPERIOD>30 Days</CREDITPERIOD><ADDRESS.LIST><ADDRESS>Customer fixture</ADDRESS></ADDRESS.LIST></LEDGER>',
     "AzentaStockItemImport": '<STOCKITEM NAME="Test Stock"><GUID>stock-1</GUID><PARTNO>TEST-1</PARTNO>'
-    '<ALIAS>Stock alias</ALIAS><OPENINGVALUE>1000</OPENINGVALUE><GSTHSNCODE>Not Found</GSTHSNCODE>'
+    '<ALIAS>Stock alias</ALIAS><OPENINGVALUE>1000</OPENINGVALUE><GSTHSNCODE>Not Found</GSTHSNCODE><GSTDETAILS.LIST><APPLICABLEFROM>20200101</APPLICABLEFROM><RATEDETAILS.LIST><GSTRATEDUTYHEAD>IGST</GSTRATEDUTYHEAD><GSTRATE>18</GSTRATE></RATEDETAILS.LIST></GSTDETAILS.LIST>'
     '<HSNDETAILS.LIST><APPLICABLEFROM>20200101</APPLICABLEFROM><HSNCODE>8471</HSNCODE></HSNDETAILS.LIST>'
     '<HSNDETAILS.LIST><APPLICABLEFROM>20990101</APPLICABLEFROM><HSNCODE>1234</HSNCODE></HSNDETAILS.LIST></STOCKITEM>',
     "AzentaVoucherTypeImport": '<VOUCHERTYPE NAME="GST Sales"><PARENT>Sales</PARENT></VOUCHERTYPE>',
@@ -65,7 +65,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Tally) as server, TemporaryDirectory(
     assert good.returncode == 0 and "4 records matched." in good.stdout, (good.stdout, good.stderr)
     assert all(kind + ": 1" in good.stdout for kind in ("company", "customer", "product", "bill")), good.stdout
     assert all(field + ": 1/1 populated" in good.stdout
-               for field in ("address", "tax_id", "registration", "postal_code", "state", "alias", "opening_value", "hsn")), good.stdout
+               for field in ("address", "tax_id", "registration", "postal_code", "state", "alias", "opening_value", "hsn", "billing_address", "credit_period", "gst_rate_history")), good.stdout
     assert "700001" not in good.stdout and "Stock alias" not in good.stdout
     assert requests == list(exports), requests
     requests.clear()

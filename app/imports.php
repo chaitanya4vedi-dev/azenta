@@ -8,6 +8,11 @@ const TALLY_STOCK_DETAILS=['alias'=>'Alias','standard_selling_rate'=>'StandardPr
 const TALLY_PARTY_DETAILS=['mailing_name'=>'MailingName','city'=>'City','state'=>'LedStateName',
     'postal_code'=>'PinCode','country'=>'CountryName','website'=>'Website','gst_registration_type'=>'GSTRegistrationType'];
 
+const TALLY_PARTY_EXTRA=['credit_period'=>'CreditPeriod','credit_limit'=>'CreditLimit','bill_wise'=>'IsBillWiseOn',
+    'opening_balance'=>'OpeningBalance','closing_balance'=>'ClosingBalance','ledger_currency'=>'CurrencyName'];
+const TALLY_STOCK_EXTRA=['gst_applicable'=>'GSTApplicable','gst_type_of_supply'=>'GSTTypeOfSupply',
+    'gst_taxability'=>'GSTTaxability','closing_value'=>'ClosingValue','closing_rate'=>'ClosingRate'];
+
 function tallyDetailFields(SimpleXMLElement $node,array $mapping): array {
     $details=[];
     foreach ($mapping as $key=>$method) {
@@ -217,12 +222,13 @@ function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?st
             default=>in_array($kind,['customer','vendor','contact'],true)?$kind:null,
         };
         if (!$type || ($kind!=='combined' && $kind!==$type)) continue;
+        $primaryAddress=implode("\n",array_map('strval',$node->xpath('./ADDRESS.LIST/ADDRESS | ./ADDRESS[not(*)]')?:[]));
         $addresses=array_map('strval',$node->xpath('.//ADDRESS'));
         $records[]=['kind'=>$type,'external_id'=>(string)$node->GUID?:$name,'name'=>$name,
             'phone'=>(string)$node->LEDGERMOBILE?:((string)$node->LEDGERPHONE?: (string)$node->PHONE),
             'email'=>(string)$node->EMAIL,'details'=>implode("\n",$addresses),'parent'=>$parent,'gstin'=>(string)$node->PARTYGSTIN,
             'mobile'=>(string)$node->LEDGERMOBILE,'landline'=>(string)$node->LEDGERPHONE,'contact_person'=>(string)$node->LEDGERCONTACT]
-            +tallyDetailFields($node,TALLY_PARTY_DETAILS);
+            +($primaryAddress!==''?['billing_address'=>$primaryAddress]:[])+tallyDetailFields($node,TALLY_PARTY_DETAILS+TALLY_PARTY_EXTRA);
     }
     if (in_array($kind,['combined','product'],true)) {
         foreach ($xml->xpath('//STOCKITEM') as $node) {
@@ -234,7 +240,20 @@ function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?st
                 'unit'=>(string)$node->BASEUNITS,'additional_units'=>(string)$node->ADDITIONALUNITS,
                 'hsn'=>tallyStockHsn($node),'opening_balance'=>(string)$node->OPENINGBALANCE,
                 'closing_balance'=>(string)$node->CLOSINGBALANCE];
-            if ($name!=='') $records[]=['kind'=>'product']+$product+tallyDetailFields($node,TALLY_STOCK_DETAILS);
+            $taxDetails=[];
+            foreach ($node->xpath('./GSTDETAILS.LIST')?:[] as $tax) {
+                $rates=[];
+                foreach ($tax->xpath('.//RATEDETAILS.LIST')?:[] as $rate) {
+                    $head=tallyTag($rate,['GSTRATEDUTYHEAD']);
+                    $value=tallyTag($rate,['GSTRATE']);
+                    if ($head!=='' && $value!=='') $rates[]=['component'=>$head,'rate'=>$value];
+                }
+                $entry=tallyDetailFields($tax,['applicable_from'=>'ApplicableFrom','taxability'=>'Taxability','hsn'=>'HSNCode']);
+                if ($rates) $entry['rates']=$rates;
+                if ($entry) $taxDetails[]=$entry;
+            }
+            if ($name!=='') $records[]=['kind'=>'product']+$product+tallyDetailFields($node,TALLY_STOCK_DETAILS+TALLY_STOCK_EXTRA)
+                +($taxDetails?['gst_rate_history'=>$taxDetails]:[]);
         }
     }
     if (in_array($kind,['combined','bill'],true)) {
@@ -490,7 +509,7 @@ function importCatalogRecord(int $org,string $source,array $row,int $company): b
     }
     if ($current && $source==='tally') {
         $attributes=json_decode($current['attributes'],true,512,JSON_THROW_ON_ERROR);
-        $supplemental=$row['kind']==='product'?TALLY_STOCK_DETAILS:TALLY_PARTY_DETAILS;
+        $supplemental=$row['kind']==='product'?(TALLY_STOCK_DETAILS+TALLY_STOCK_EXTRA+['gst_rate_history'=>true]):(TALLY_PARTY_DETAILS+TALLY_PARTY_EXTRA+['billing_address'=>true]);
         $row+=array_intersect_key($attributes,$supplemental);
     }
     $effective=array_replace($row,json_decode($current['overrides']??'{}',true,512,JSON_THROW_ON_ERROR));
