@@ -124,7 +124,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     env:
-      AZENTA_ANDROID_DOWNLOAD_HOLD: 'true'
+      AZENTA_ANDROID_DOWNLOAD_HOLD: 'false'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -151,7 +151,7 @@ jobs:
           DEPLOY_KEY: ${{ secrets.AZENTA_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.AZENTA_KNOWN_HOSTS }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON }}
-          ANDROID_DELIVERY: ${{ vars.AZENTA_ANDROID_DELIVERY }}
+          ANDROID_DELIVERY: review
           LIVEKIT_URL: ${{ secrets.AZENTA_LIVEKIT_URL }}
           LIVEKIT_KEY: ${{ secrets.AZENTA_LIVEKIT_KEY }}
           LIVEKIT_SECRET: ${{ secrets.AZENTA_LIVEKIT_SECRET }}
@@ -197,6 +197,8 @@ jobs:
             exit 0
           fi
           expected_version=$(jq -er '.versionCode' public/android/release.json)
+          expected_sha=$(jq -er '.sha256' public/android/release.json)
+          curl --fail --silent --show-error --retry 3 -H 'Cache-Control: no-cache' 'https://azenta.ashki.in/android/release.json' | jq -e --argjson v "$expected_version" --arg sha "$expected_sha" --arg delivery "$ANDROID_DELIVERY" '.versionCode == $v and .sha256 == $sha and .delivery == $delivery' >/dev/null
           announced=false
           for attempt in {1..8}; do
             if response=$(curl --silent --show-error --fail --max-time 10 \
