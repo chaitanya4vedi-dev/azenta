@@ -164,8 +164,8 @@ class ConferenceActivity : Activity() {
         root.addView(status)
         lobby = text("Your microphone and camera are off. You can turn either on after joining. Keep this screen open during the call.", 15).apply {
             background = GradientDrawable().apply {
-                setColor(0xff19433f.toInt())
-                cornerRadius = dp(13).toFloat()
+                setColor(this@ConferenceActivity.getColor(R.color.azenta_call_panel))
+                cornerRadius = dp(18).toFloat()
             }
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
@@ -183,7 +183,7 @@ class ConferenceActivity : Activity() {
         media.addView(microphone, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
         media.addView(camera, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(media)
-        audioOutput = control("Audio output", 0xff19433f.toInt()) { chooseAudioOutput() }
+        audioOutput = control("Audio output", getColor(R.color.azenta_call_panel)) { chooseAudioOutput() }
         root.addView(audioOutput)
         joinButton = control("Join call") { join() }
         root.addView(joinButton)
@@ -207,7 +207,7 @@ class ConferenceActivity : Activity() {
         if (color != null) {
             background = GradientDrawable().apply {
                 setColor(color)
-                cornerRadius = dp(9).toFloat()
+                cornerRadius = dp(13).toFloat()
             }
         }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
@@ -334,8 +334,8 @@ class ConferenceActivity : Activity() {
         val tile = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                setColor(0xff19433f.toInt())
-                cornerRadius = dp(12).toFloat()
+                setColor(this@ConferenceActivity.getColor(R.color.azenta_call_panel))
+                cornerRadius = dp(18).toFloat()
             }
             clipToOutline = true
         }
