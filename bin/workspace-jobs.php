@@ -20,6 +20,7 @@ if (!in_array('--release-only',$argv,true)) {
             one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$candidate['org']]);
             $job=one('SELECT * FROM business_jobs WHERE id=? FOR UPDATE',[$candidate['id']]);
             if (!$job || !$job['balance']) return;
+        if (!empty(json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR)['tally_outstanding_unconfirmed'])) return;
             $targets=['Promise due'=>$job['promised'],'Invoice overdue'=>$job['due']?$job['due'].' 23:59:59':null];
             foreach ($targets as $event=>$target) {
                 if (!$target || ($event==='Invoice overdue'?$job['due']>=indiaToday():$target>gmdate('Y-m-d H:i:s'))) continue;

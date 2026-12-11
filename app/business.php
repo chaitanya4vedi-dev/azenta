@@ -210,6 +210,7 @@ function remindCollectionFollowups(): void {
         SELECT e2.id FROM business_events e2 WHERE e2.job=j.id AND e2.event IN ('Collection follow-up','Payment promised','Contact remark recorded') ORDER BY e2.id DESC LIMIT 1)
         WHERE j.kind='bill' AND j.balance>0 AND j.state NOT IN ('Paid','Balance unknown')
         AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(j.attributes,'$.tally_outstanding_unconfirmed')),'false')<>'true'
+        AND JSON_TYPE(JSON_EXTRACT(e.metadata,'$.next_contact_at'))='STRING'
         AND JSON_UNQUOTE(JSON_EXTRACT(e.metadata,'$.next_contact_at'))<=UTC_TIMESTAMP()
         AND NOT EXISTS(SELECT 1 FROM business_reminders r WHERE r.job=j.id AND r.reminder='Follow-up due'
             AND r.target=JSON_UNQUOTE(JSON_EXTRACT(e.metadata,'$.next_contact_at')))

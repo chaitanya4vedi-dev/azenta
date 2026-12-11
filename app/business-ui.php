@@ -123,12 +123,13 @@ function businessCommandFinance(array $u,int $company,string $scope,array $param
     $buckets=rows("SELECT j.currency,CASE c.kind WHEN 'vendor' THEN 'Payable' WHEN 'customer' THEN 'Receivable' ELSE 'Unclassified' END AS direction,
         COUNT(*) AS invoices,SUM(j.balance) AS total,
         SUM(CASE WHEN j.due < DATE(UTC_TIMESTAMP()+INTERVAL 330 MINUTE) THEN j.balance ELSE 0 END) AS overdue,
-        SUM(CASE WHEN j.due IS NULL THEN j.balance ELSE 0 END) AS undated
+        SUM(CASE WHEN j.due IS NULL THEN j.balance ELSE 0 END) AS undated,
+        SUM(CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(j.attributes,'$.tally_outstanding_unconfirmed'))='true' THEN j.balance ELSE 0 END) AS review_amount
         FROM business_jobs j LEFT JOIN business_catalog c ON c.id=j.party AND c.org=j.org AND c.company=j.company
         WHERE j.org=? AND j.company=? AND j.kind='bill' AND j.balance>0 AND j.state<>'Balance unknown'$scope
         GROUP BY j.currency,direction ORDER BY direction,j.currency",[$u['org'],$company,...$params]);
     echo '<section class="panel command-finance"><div class="command-section-heading"><div><small>FINANCIAL WORKSPACE</small><h2>Outstanding at a glance</h2></div><a href="/?p=bills&amp;company='.$company.'">Open invoices</a></div>';
-    echo '<p class="command-muted">Outstanding balances in your permitted records, grouped by currency and party type.</p>';
+    echo '<p class="command-muted">Last reported outstanding balances in your permitted records, grouped by currency and party type. Amounts needing reconciliation are identified separately.</p>';
     if (!$buckets) emptyBox('No positive reported outstanding balances in this view.');
     else {
         echo '<div class="command-finance-grid">';
@@ -138,7 +139,9 @@ function businessCommandFinance(array $u,int $company,string $scope,array $param
             $currency=$bucket['currency'];
             echo '<article class="command-finance-card"><small>'.h($bucket['direction'].' · '.$currency).'</small><strong class="command-value">'.h($currency.' '.businessAmount($total)).'</strong><small>'.number_format((int)$bucket['invoices']).' invoices</small>';
             echo '<div class="command-aging"><span>Overdue</span><strong>'.h(businessAmount($late)).'</strong></div><progress max="100" value="'.$percent.'" aria-label="'.h($bucket['direction'].' overdue share in '.$currency).'">'.$percent.'%</progress>';
-            echo '<div class="command-aging"><span>'.$percent.'% overdue</span><span>Undated: '.h(businessAmount($undated)).'</span></div></article>';
+            echo '<div class="command-aging"><span>'.$percent.'% overdue</span><span>Undated: '.h(businessAmount($undated)).'</span></div>';
+            if ((int)$bucket['review_amount']>0) echo '<p class="command-review">Needs review: '.h($currency.' '.businessAmount((int)$bucket['review_amount'])).' included in the reported balance. <a href="/?p=bills&amp;company='.$company.'&amp;filter=reconcile">Review</a></p>';
+            echo '</article>';
         }
         echo '</div>';
     }
@@ -427,7 +430,7 @@ function businessDetail(array $u,int $id,string $kind): void {
             selectBox('Outcome','outcome',choices(COLLECTION_OUTCOMES));
             businessRemarkFields();
             input('Promised payment date and time (IST)','promised','datetime-local',false);
-            echo '<p class="command-muted">Payment reported records the customer's statement only. The accounting balance changes only when the source confirms it.</p>';
+            echo '<p class="command-muted">Payment reported records the statement from the customer only. The accounting balance changes only when the source confirms it.</p>';
             area('Response, reason for delay, payment reference or next action','details','',false); endform('Done · Save remark'); echo '</details>';
         }
         if (businessLead($u) && $job['source']==='manual') {
@@ -711,7 +714,7 @@ function businessCatalogPage(array $u,int $id=0): void {
             echo '<h3>GST rate history from Tally</h3><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Effective from</th><th scope="col">Component</th><th scope="col">Reported rate</th></tr></thead><tbody>';
             foreach ($attributes['gst_rate_history'] as $entry) {
                 if (!is_array($entry)) continue;
-                foreach (($entry['rates']??[]) as $rate) {
+                foreach (is_array($entry['rates']??null)?$entry['rates']:[] as $rate) {
                     if (!is_array($rate)) continue;
                     echo '<tr><td>'.h(is_scalar($entry['applicable_from']??null)?$entry['applicable_from']:'—').'</td><td>'.h(is_scalar($rate['component']??null)?$rate['component']:'—').'</td><td>'.h(is_scalar($rate['rate']??null)?$rate['rate']:'—').'</td></tr>';
                 }
