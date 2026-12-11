@@ -28,15 +28,18 @@ function businessCatalogSearch(array $u,?int $company,array $kinds,string $query
     $terms=businessSearchTerms($query);
     $marks=implode(',',array_fill(0,count($kinds),'?'));
     $sku="COALESCE(JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.sku')),'')";
+    $codes="JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.gstin')) AS gstin,
+        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.company_registration')) AS registration,
+        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.hsn')) AS hsn";
     $matches=businessSearchMatches($terms,['name','external_id','details','attributes','phone','email']);
     $limit=max(1,min($limit,100));
     $scope=$company===null?'':' AND company=?';
     $args=$company===null?[$u['org']]:[$u['org'],$company];
-    return rows("SELECT id,company,name,kind,source,external_id,$sku AS sku FROM business_catalog
+    return rows("SELECT id,company,name,kind,source,external_id,$sku AS sku,$codes FROM business_catalog
         WHERE org=?$scope AND kind IN ($marks)$matches
-        ORDER BY CASE WHEN $sku<>'' AND $sku=? THEN 0 WHEN external_id=? THEN 0 WHEN name=? THEN 1
+        ORDER BY CASE WHEN $sku<>'' AND $sku=? THEN 0 WHEN external_id=? THEN 0 WHEN gstin=? OR registration=? OR hsn=? THEN 0 WHEN name=? THEN 1
             WHEN LOCATE(?,name)=1 THEN 2 ELSE 3 END,name,id LIMIT $limit",
-        [...$args,...$kinds,...$terms,$query,$query,$query,$query]);
+        [...$args,...$kinds,...$terms,$query,$query,$query,$query,$query,$query,$query]);
 }
 
 function businessSearchResults(array $u,?int $company,string $query): array {
@@ -57,14 +60,21 @@ function businessSearchResults(array $u,?int $company,string $query): array {
     if (businessCanBrowseCatalog($u)) {
         foreach (businessCatalogSearch($u,$company,array_keys(CATALOG_TYPES),$query,24) as $row) {
             $add($row['name'],CATALOG_TYPES[$row['kind']],implode(' · ',array_filter([
-                $row['sku'],BUSINESS_SOURCES[$row['source']],$profiles[$row['company']]??''])),
-                '/?p=catalog_item&id='.(int)$row['id'],[$row['sku'],$row['external_id']]);
+                $row['sku'],$row['hsn']?'HSN '.$row['hsn']:'',$row['gstin'],$row['registration'],BUSINESS_SOURCES[$row['source']],$profiles[$row['company']]??''])),
+                '/?p=catalog_item&id='.(int)$row['id'],[$row['sku'],$row['external_id'],$row['hsn'],$row['gstin'],$row['registration']]);
         }
     }
     [$scope,$args]=businessScope($u);
     $companyFilter=$company===null?'':' AND j.company=?';
     $companyArgs=$company===null?[]:[$company];
-    $matches=businessSearchMatches($terms,['j.title','j.external_id','j.details','party.name','product.name']);
+    $fields=['j.title','j.external_id','j.details','party.name','product.name','j.invoice_date','j.due',
+        "JSON_EXTRACT(party.attributes,'$.gstin','$.company_registration')",
+        "JSON_EXTRACT(product.attributes,'$.sku','$.hsn')"];
+    foreach (['voucher_number','party_gstin','source_reference','dispatch_document','transport_document','vehicle_number',
+        'destination','carrier','lines[*].name','lines[*].hsn','lines[*].order_number','lines[*].batch_number'] as $path) {
+        $fields[]="JSON_EXTRACT(j.attributes,'$.$path')";
+    }
+    $matches=businessSearchMatches($terms,$fields);
     foreach (rows("SELECT j.id,j.company,j.kind,j.title,j.external_id,j.state,party.name AS party FROM business_jobs j
         LEFT JOIN business_catalog party ON party.id=j.party LEFT JOIN business_catalog product ON product.id=j.product
         WHERE j.org=?$companyFilter$scope$matches
@@ -75,10 +85,13 @@ function businessSearchResults(array $u,?int $company,string $query): array {
             $row['party'],$row['state'],$profiles[$row['company']]??''])),
             '/?p='.$page.'&id='.(int)$row['id'],[$row['external_id']]);
     }
+    $identities=array_column(rows('SELECT company,tax_id,registration FROM business_companies WHERE org=?',[$u['org']]),null,'company');
     foreach($profiles as $id=>$name) {
-        if (!businessSearchAllWords($terms,$name)) continue;
+        if ($company!==null && (int)$id!==$company) continue;
+        $codes=[$identities[$id]['tax_id']??'',$identities[$id]['registration']??''];
+        if (!businessSearchAllWords($terms,implode(' ',[$name,...$codes]))) continue;
         $path=$u['role']==='Admin'?'companies':'bills';
-        $add($name,'Company','Workspace company','/?p='.$path.'&company='.(int)$id);
+        $add($name,'Company',implode(' · ',array_filter(['Workspace company',...$codes])),'/?p='.$path.'&company='.(int)$id,$codes);
     }
     $members=people($u);
     foreach($members as $person) {
@@ -178,7 +191,7 @@ function businessSearchPage(array $u): void {
     intro('Workspace','Search workspace','Find work, messages, meetings, teammates and business records.');
     echo '<form class="panel workspace-search-form" method="get" role="search" aria-label="Search workspace"><input type="hidden" name="p" value="business_search">';
     pageSizeField();
-    echo '<div class="workspace-search-entry"><label>Search terms<input type="search" name="q" value="'.h($query).'" placeholder="Name, SKU or reference" enterkeyhint="search" required></label><button type="submit">Search</button></div>';
+    echo '<div class="workspace-search-entry"><label>Search terms<input type="search" name="q" value="'.h($query).'" placeholder="GSTIN, CIN, HSN, SKU or invoice number" enterkeyhint="search" required></label><button type="submit">Search</button></div>';
     selectBox('Company scope','company',['all'=>'All companies']+array_column(permittedCompanyProfiles($u),'name','company'),$company??'all');
     echo '</form>';
     if (!businessSearchTerms($query)) return;

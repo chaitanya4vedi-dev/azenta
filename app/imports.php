@@ -334,6 +334,17 @@ function tallyVoucherRows(SimpleXMLElement $xml,string $currency,array $types=[]
             $item=['name'=>(string)$line->STOCKITEMNAME,'quantity'=>(string)$line->BILLEDQTY,'rate'=>(string)$line->RATE,'amount'=>(string)$line->AMOUNT];
             $hsn=tallyTag($line,['GSTHSNCODE','HSNCODE','HSN']);
             if ($hsn!=='') $item['hsn']=$hsn;
+            $item+=tallyDetailFields($line,['actual_quantity'=>'ActualQty','discount'=>'Discount','order_number'=>'OrderNo','description'=>'BasicUserDescription']);
+            $batches=[];
+            $orders=[];
+            foreach ($line->xpath('./BATCHALLOCATIONS.LIST') as $allocation) {
+                $batch=tallyTag($allocation,['BATCHNAME']);
+                $order=tallyTag($allocation,['ORDERNO']);
+                if ($batch!=='') $batches[]=$batch;
+                if ($order!=='') $orders[]=$order;
+            }
+            if ($batches) $item['batch_number']=implode(', ',array_unique($batches));
+            if ($orders) $item['order_number']=implode(', ',array_unique(array_filter([$item['order_number']??'',...$orders])));
             $lines[]=$item;
         }
         $entries=$voucher->xpath('./ALLLEDGERENTRIES.LIST | ./LEDGERENTRIES.LIST');
@@ -356,7 +367,9 @@ function tallyVoucherRows(SimpleXMLElement $xml,string $currency,array $types=[]
                     'details'=>(string)$voucher->NARRATION,'invoice_date'=>$date,'voucher_number'=>$number,
                     'voucher_guid'=>(string)$voucher->GUID,'voucher_type'=>$voucherType,'lines'=>$lines,'balance_unavailable'=>true]
                     +($ledgerLines?['ledger_entries'=>$ledgerLines]:[])
-                    +tallyDetailFields($voucher,['party_gstin'=>'PartyGSTIN','place_of_supply'=>'PlaceOfSupply','source_reference'=>'Reference','source_reference_date'=>'ReferenceDate'])
+                    +tallyDetailFields($voucher,['party_gstin'=>'PartyGSTIN','place_of_supply'=>'PlaceOfSupply','source_reference'=>'Reference','source_reference_date'=>'ReferenceDate',
+                        'carrier'=>'BasicShippedBy','destination'=>'BasicFinalDestination','dispatch_document'=>'BasicShipDocumentNo',
+                        'transport_document'=>'BillOfLadingNo','vehicle_number'=>'VehicleNumber','consignee'=>'ConsigneeMailingName'])
                     +(strcasecmp($sourceType,$voucherType)!==0?['voucher_type_name'=>$sourceType]:[]);
             }
         }

@@ -394,12 +394,30 @@ function businessDetail(array $u,int $id,string $kind): void {
     if ($bill) {
         $source=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
         if ($job['invoice_date']) unset($source['invoice_date']);
+        $invoiceFacts=['voucher_number'=>'Voucher number','source_reference'=>'Buyer reference','party_gstin'=>'Party GSTIN',
+            'place_of_supply'=>'Place of supply','consignee'=>'Consignee','destination'=>'Destination','carrier'=>'Carrier',
+            'dispatch_document'=>'Dispatch document','transport_document'=>'Transport document','vehicle_number'=>'Vehicle number'];
+        $facts=[];
+        foreach ($invoiceFacts as $key=>$label) {
+            if (is_scalar($source[$key]??null) && trim((string)$source[$key])!=='') $facts[$label]=$source[$key];
+        }
+        if ($facts) {
+            echo '<dl class="accounting-facts catalog-facts">';
+            foreach ($facts as $label=>$value) echo '<div><dt>'.h($label).'</dt><dd>'.h($value).'</dd></div>';
+            echo '</dl>';
+        }
         if (isset($source['lines']) && is_array($source['lines']) && $source['lines']) {
-            echo '<details open class="command-lines"><summary>Invoice line items</summary><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Item</th><th scope="col">HSN/SAC</th><th scope="col">Quantity</th><th scope="col">Rate</th><th scope="col">Amount</th></tr></thead><tbody>';
+            $columns=['name'=>'Item','hsn'=>'HSN/SAC','quantity'=>'Quantity','rate'=>'Rate','amount'=>'Amount'];
+            foreach (['actual_quantity'=>'Actual quantity','discount'=>'Discount','order_number'=>'Order number','batch_number'=>'Batch','description'=>'Description'] as $key=>$label) {
+                if (array_column($source['lines'],$key)) $columns[$key]=$label;
+            }
+            echo '<details open class="command-lines"><summary>Invoice line items</summary><div class="table-scroll"><table class="business-table"><thead><tr>';
+            foreach ($columns as $label) echo '<th scope="col">'.h($label).'</th>';
+            echo '</tr></thead><tbody>';
             foreach ($source['lines'] as $line) {
                 if (!is_array($line)) continue;
                 echo '<tr>';
-                foreach (['name','hsn','quantity','rate','amount'] as $key) echo '<td>'.h(is_scalar($line[$key]??null)?$line[$key]:'—').'</td>';
+                foreach (array_keys($columns) as $key) echo '<td>'.h(is_scalar($line[$key]??null)?$line[$key]:'—').'</td>';
                 echo '</tr>';
             }
             echo '</tbody></table></div></details>';

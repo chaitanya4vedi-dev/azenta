@@ -486,7 +486,7 @@ public final class WorkspaceActivity extends Activity {
         dialogHeading(panel, "Search workspace", dialog);
         LinearLayout scope = col();
         panel.addView(scope, lp(-1, -2));
-        EditText query = formField(panel, "Search", "Name, SKU, task or message", "", InputType.TYPE_CLASS_TEXT, 100);
+        EditText query = formField(panel, "Search", "GSTIN, CIN, SKU, invoice or task", "", InputType.TYPE_CLASS_TEXT, 100);
         query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         TextView state = txt("Search work, chat and business records.", 13, MUTED, false);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
