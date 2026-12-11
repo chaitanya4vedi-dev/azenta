@@ -113,6 +113,8 @@ Use Java 17, Android SDK 35 and Gradle 8.9. `gradle -p android assembleDebug` bu
 
 The workflow increments the version code and verifies the signed APK before publishing it under `/android/`. The production variable `AZENTA_ANDROID_DELIVERY=direct` offers installation in the Android app. The app downloads the new package, checks its digest, package name, version and signing certificates, then opens Android's installer for approval. Android's device protections still evaluate the install. Release counters must exceed every previously distributed version code.
 
+Production Android updates are offered inside the installed Azenta app. The app checks the signed package and hands it to the normal Android installer for confirmation; a separate browser download is for new installations. If Android blocks an install, do not override the warning.
+
 After deployment, GitHub calls Azenta's authenticated release endpoint to announce each published version once. The same endpoint retries pending pushes on the GitHub Actions schedule. Configure the random 32-byte hex key as the production secret `AZENTA_RELEASE_DISPATCH_KEY`; MilesWeb receives only its hash. Android release notifications use their own category and respect the workspace and device notification settings.
 
 Use [Google's app verification appeal](https://support.google.com/googleplay/android-developer/answer/2992033) for a suspected false positive. Identify the affected package (`in.ashki.azenta`), exact version and APK hash, and include the affected device's warning. The Actions release also contains the signer fingerprint and APK permission list.

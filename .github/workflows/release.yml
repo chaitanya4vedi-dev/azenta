@@ -151,7 +151,7 @@ jobs:
           DEPLOY_KEY: ${{ secrets.AZENTA_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.AZENTA_KNOWN_HOSTS }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON }}
-          ANDROID_DELIVERY: review
+          ANDROID_DELIVERY: direct
           LIVEKIT_URL: ${{ secrets.AZENTA_LIVEKIT_URL }}
           LIVEKIT_KEY: ${{ secrets.AZENTA_LIVEKIT_KEY }}
           LIVEKIT_SECRET: ${{ secrets.AZENTA_LIVEKIT_SECRET }}
@@ -198,7 +198,19 @@ jobs:
           fi
           expected_version=$(jq -er '.versionCode' public/android/release.json)
           expected_sha=$(jq -er '.sha256' public/android/release.json)
-          curl --fail --silent --show-error --retry 3 -H 'Cache-Control: no-cache' 'https://azenta.ashki.in/android/release.json' | jq -e --argjson v "$expected_version" --arg sha "$expected_sha" --arg delivery "$ANDROID_DELIVERY" '.versionCode == $v and .sha256 == $sha and .delivery == $delivery' >/dev/null
+          manifest_ready=false
+          for attempt in {1..15}; do
+            if curl --fail --silent --show-error --max-time 8 -H 'Cache-Control: no-cache' 'https://azenta.ashki.in/android/release.json' | jq -e --argjson v "$expected_version" --arg sha "$expected_sha" --arg delivery "$ANDROID_DELIVERY" '.versionCode == $v and .sha256 == $sha and .delivery == $delivery' >/dev/null; then
+              manifest_ready=true
+              break
+            fi
+            echo "The public updater has not picked up version $expected_version yet (attempt $attempt of 15)."
+            if [ "$attempt" -lt 15 ]; then sleep 8; fi
+          done
+          if [ "$manifest_ready" != true ]; then
+            echo "The public updater did not confirm version $expected_version; release dispatch not called." >&2
+            exit 1
+          fi
           announced=false
           for attempt in {1..8}; do
             if response=$(curl --silent --show-error --fail --max-time 10 \
@@ -206,6 +218,7 @@ jobs:
               --data 'dispatch=1' 'https://azenta.ashki.in/?p=release_dispatch') \
               && jq -e --argjson expected "$expected_version" '.version == $expected' <<< "$response" >/dev/null; then
               announced=true
+              echo "Azenta's release endpoint confirmed version $expected_version."
               break
             fi
             echo "Release dispatch did not confirm version $expected_version (attempt $attempt of 8)."
