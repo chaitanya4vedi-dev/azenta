@@ -5,19 +5,19 @@
             <item android:state_enabled="false">
                 <shape>
                     <solid android:color="#425D63" />
-                    <corners android:radius="9dp" />
+                    <corners android:radius="13dp" />
                 </shape>
             </item>
             <item android:state_selected="true">
                 <shape>
                     <solid android:color="#104B46" />
-                    <corners android:radius="9dp" />
+                    <corners android:radius="13dp" />
                 </shape>
             </item>
             <item>
                 <shape>
                     <solid android:color="@color/azenta_action" />
-                    <corners android:radius="9dp" />
+                    <corners android:radius="13dp" />
                 </shape>
             </item>
         </selector>

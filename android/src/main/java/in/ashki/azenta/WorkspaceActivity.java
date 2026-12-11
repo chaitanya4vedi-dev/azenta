@@ -32,8 +32,9 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 public final class WorkspaceActivity extends Activity {
-    private static final int INK=0xff152d33, MUTED=0xff425d63, GREEN=0xff09685d, FOREST=0xff102e34,
-        CANVAS=0xffedf4f2, WHITE=0xffffffff, LINE=0xffceddd9, PALE=0xffe3f0ec, GOLD=0xffa87525;
+    private static final int INK=0xff152d33, MUTED=0xff415b5e, GREEN=0xff16675a, FOREST=0xff102d33,
+        CANVAS=0xfff1f6f3, WHITE=0xffffffff, LINE=0xffd5e2db, PALE=0xffe1f1e7, GOLD=0xffa87525;
+    private static final int HIGHLIGHT=0xffd9f39b;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final ExecutorService lookup=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -200,7 +201,7 @@ public final class WorkspaceActivity extends Activity {
         bottom = row();
         bottom.setGravity(Gravity.CENTER);
         bottom.setPadding(dp(4), dp(4), dp(4), dp(4));
-        GradientDrawable dock = bg(WHITE, 17);
+        GradientDrawable dock = bg(WHITE, 22);
         dock.setStroke(dp(1), LINE);
         bottom.setBackground(dock);
         bottomRegion.addView(bottom, new FrameLayout.LayoutParams(-1, -2));
@@ -224,13 +225,13 @@ public final class WorkspaceActivity extends Activity {
     }
 
     private GradientDrawable outline(int fill) {
-        GradientDrawable shape = bg(fill, 10);
+        GradientDrawable shape = bg(fill, 16);
         shape.setStroke(dp(1), LINE);
         return shape;
     }
     private android.graphics.drawable.RippleDrawable pressable(int fill, int ripple) {
         return new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(ripple), bg(fill, 6), bg(WHITE, 6));
+                android.content.res.ColorStateList.valueOf(ripple), outline(fill), bg(WHITE, 16));
     }
     private TextView txt(String value,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);applyTypography(t, bold ? 700 : 500);t.setLineSpacing(dp(2),1f);return t;}
     private void applyTypography(TextView view, int weight) {
@@ -318,7 +319,7 @@ public final class WorkspaceActivity extends Activity {
             tab.setContentDescription(labels[i]);
             tab.setBackgroundResource(R.drawable.navigation_tab);
             int tone = selected ? GREEN : MUTED;
-            tab.addView(new WorkspaceIcon(this, destination, tone), lp(21, 21));
+            tab.addView(new WorkspaceIcon(this, destination, tone), lp(22, 22));
             TextView caption = txt(labels[i], 11, selected ? FOREST : MUTED, selected);
             caption.setGravity(Gravity.CENTER);
             caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -839,7 +840,7 @@ public final class WorkspaceActivity extends Activity {
         pendingMessages.clear();
         if(currentData==null){currentData=new JSONObject();try{currentData.put("csrf","");}catch(JSONException ignored){}}drawBottom();toolbarTitle.setText("Azenta workspace");body.removeAllViews();
         LinearLayout hero = card();
-        hero.setBackground(bg(FOREST, 12));
+        hero.setBackground(workspaceHero());
         hero.setPadding(dp(22), dp(24), dp(22), dp(26));
         TextView welcome = txt("Azenta workspace", 13, 0xffb9d8cc, true);
         hero.addView(welcome);
@@ -906,15 +907,18 @@ public final class WorkspaceActivity extends Activity {
         JSONObject person = data.optJSONObject("user");
         JSONObject metrics = data.optJSONObject("metrics");
         LinearLayout hero = card();
-        hero.setBackground(bg(FOREST, 12));
-        hero.setPadding(dp(21), dp(21), dp(21), dp(22));
-        hero.addView(txt(data.optString("date", "Today"), 12, 0xffc7dcd3, true));
+        hero.setBackground(workspaceHero());
+        hero.setPadding(dp(22), dp(21), dp(22), dp(22));
+        hero.addView(txt(data.optString("date", "Today"), 13, 0xffd7eae4, true));
         TextView greeting = txt("Hello, " + first(person.optString("name")) + ".", 31, WHITE, true);
         greeting.setPadding(0, dp(5), 0, dp(12));
         ViewCompat.setAccessibilityHeading(greeting, true);
         hero.addView(greeting);
         int openCount = metrics == null ? 0 : metrics.optInt("openTasks");
-        hero.addView(txt(openCount + (openCount == 1 ? " open task" : " open tasks"), 14, WHITE, false));
+        TextView workload = txt(openCount + (openCount == 1 ? " open task" : " open tasks"), 13, FOREST, true);
+        workload.setBackground(bg(HIGHLIGHT, 14));
+        workload.setPadding(dp(11), dp(5), dp(11), dp(5));
+        hero.addView(workload, lp(-2, -2));
 
         LinearLayout totals = row();
         totals.setGravity(Gravity.TOP);
@@ -924,6 +928,19 @@ public final class WorkspaceActivity extends Activity {
         LinearLayout.LayoutParams totalsLayout = lp(-1, -2);
         totalsLayout.bottomMargin = dp(16);
         body.addView(totals, totalsLayout);
+        LinearLayout shortcuts = card();
+        TextView shortcutsHeading = txt("Business records", 18, INK, true);
+        ViewCompat.setAccessibilityHeading(shortcutsHeading, true);
+        shortcuts.addView(shortcutsHeading);
+        workspaceShortcut(shortcuts, "Outstanding bills", "Invoices, payment status and collection follow-ups", "inbox", "/?p=bills");
+        workspaceShortcut(shortcuts, "Pricing and quotations", "Supplier offers, dispatch and delivery", "print", "/?p=quotes");
+        if (person.optBoolean("catalogAccess")) {
+            workspaceShortcut(shortcuts, "Catalog", "Product stock, taxes, customers and vendors", "search", "/?p=catalog");
+        }
+        if ("Admin".equals(person.optString("role"))) {
+            workspaceShortcut(shortcuts, "Accounting imports", "Tally sync status and import history", "refresh", "/?p=imports");
+            workspaceShortcut(shortcuts, "Companies", "Company details and Tally connections", "home", "/?p=companies");
+        }
         addSectionHeading("My open tasks", "View all", () -> {
             taskFilter = "Open";
             open("tasks");
@@ -951,9 +968,36 @@ public final class WorkspaceActivity extends Activity {
         else for (int i = 0; i < Math.min(3, alerts.length()); i++) alertRow(body, alerts.optJSONObject(i));
     }
 
+    private GradientDrawable workspaceHero() {
+        GradientDrawable surface = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR, new int[]{FOREST, 0xff22584d});
+        surface.setCornerRadius(dp(22));
+        return surface;
+    }
+
+    private void workspaceShortcut(LinearLayout parent, String name, String detail, String icon, String path) {
+        LinearLayout link = row();
+        link.setMinimumHeight(dp(58));
+        link.setPadding(dp(6), dp(5), dp(6), dp(5));
+        link.setBackground(pressable(WHITE, 0x220e695a));
+        link.setFocusable(true);
+        FrameLayout badge = new FrameLayout(this);
+        badge.setBackground(bg(PALE, 12));
+        badge.addView(new WorkspaceIcon(this, icon, GREEN), new FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER));
+        link.addView(badge, lp(38, 38));
+        LinearLayout labels = col();
+        labels.setPaddingRelative(dp(12), 0, dp(10), 0);
+        labels.addView(txt(name, 15, INK, true));
+        labels.addView(txt(detail, 12, MUTED, false));
+        link.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        link.addView(new WorkspaceIcon(this, "next", GREEN), lp(18, 18));
+        parent.addView(link, lp(-1, -2));
+        link.setOnClickListener(view -> openBusiness(path));
+    }
+
     private void addMetric(LinearLayout parent, String name, JSONObject data, String key, int color) {
         LinearLayout tile = col();
-        tile.setBackground(bg(color, 10));
+        tile.setBackground(outline(color));
         tile.setPadding(dp(10), dp(10), dp(8), dp(12));
         tile.addView(txt(String.valueOf(data == null ? 0 : data.optInt(key)), 25, INK, true));
         tile.addView(txt(name, 11, MUTED, true));
@@ -968,6 +1012,7 @@ public final class WorkspaceActivity extends Activity {
         ViewCompat.setAccessibilityHeading(heading, true);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         Button button = action(link, callback);
+        styleFilter(button, false);
         header.addView(button, lp(-2, -2));
         LinearLayout.LayoutParams params = lp(-1, -2);
         params.bottomMargin = dp(8);
@@ -1358,15 +1403,19 @@ public final class WorkspaceActivity extends Activity {
         LinearLayout tile = row();
         tile.setMinimumHeight(dp(64));
         tile.setPadding(dp(14), dp(10), dp(12), dp(10));
-        tile.setBackgroundResource(R.drawable.action_button);
-        tile.setSelected(unread);
+        tile.setBackground(pressable(unread ? PALE : WHITE, 0x220e695a));
+        View indicator = new View(this);
+        indicator.setBackground(bg(unread ? GREEN : LINE, 3));
+        LinearLayout.LayoutParams indicatorLayout = lp(4, 30);
+        indicatorLayout.setMarginEnd(dp(11));
+        tile.addView(indicator, indicatorLayout);
         LinearLayout label = col();
-        label.addView(txt(alert.optString("kind"), 15, WHITE, true));
+        label.addView(txt(alert.optString("kind"), 15, INK, true));
         String detail = alert.optString("detail");
-        if (!detail.isEmpty()) label.addView(txt(detail, 13, WHITE, false));
-        label.addView(txt(displayIndiaTime(alert.optString("created")) + (unread ? " · Unread" : ""), 12, WHITE, false));
+        if (!detail.isEmpty()) label.addView(txt(detail, 13, INK, false));
+        label.addView(txt(displayIndiaTime(alert.optString("created")) + (unread ? " · Unread" : ""), 12, MUTED, false));
         tile.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-        tile.addView(new WorkspaceIcon(this, "next", WHITE), lp(20, 20));
+        tile.addView(new WorkspaceIcon(this, "next", GREEN), lp(20, 20));
         LinearLayout.LayoutParams layout = lp(-1, -2);
         layout.bottomMargin = dp(8);
         parent.addView(tile, layout);
@@ -1566,7 +1615,7 @@ public final class WorkspaceActivity extends Activity {
             boolean mine = message.optLong("author") == user().optLong("id");
             LinearLayout bubble = col();
             bubble.setPadding(dp(13), dp(10), dp(13), dp(10));
-            bubble.setBackground(mine ? bg(PALE, 0) : outline(WHITE));
+            bubble.setBackground(outline(mine ? PALE : WHITE));
             bubble.addView(txt(mine ? "You" : message.optString("author_name"), 12, GREEN, true));
             TextView content = txt(message.optString("body"), 15, INK, false);
             content.setTextIsSelectable(true);
@@ -2237,6 +2286,10 @@ public final class WorkspaceActivity extends Activity {
     private void showUpdate(JSONObject release, boolean manual) {
         if (isFinishing() || isDestroyed() || updateDownloading || (updateDialog != null && updateDialog.isShowing())) return;
         String delivery = release.optString("delivery");
+        if ("paused".equals(delivery)) {
+            if (manual) toast("Android updates are temporarily paused.");
+            return;
+        }
         if (!"direct".equals(delivery) && !"review".equals(delivery)) {
             if (manual) toast("No Android download is currently published.");
             return;

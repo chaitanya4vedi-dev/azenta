@@ -1,7 +1,8 @@
 <resources>
-    <color name="azenta_header">#102E34</color>
-    <color name="azenta_canvas">#EDF4F2</color>
-    <color name="azenta_action">#09685D</color>
+    <color name="azenta_header">#102D33</color>
+    <color name="azenta_canvas">#F1F6F3</color>
+    <color name="azenta_action">#16675A</color>
+    <color name="azenta_call_panel">#20474B</color>
     <color name="azenta_brand_ink">#0D3338</color>
     <color name="azenta_brand_fold">#C8F65F</color>
 </resources>
