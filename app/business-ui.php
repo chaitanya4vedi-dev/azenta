@@ -375,7 +375,9 @@ function businessDetail(array $u,int $id,string $kind): void {
     }
     if ($bill) {
         $local=$job['promised']?(new DateTimeImmutable($job['promised']))->setTimezone(new DateTimeZone('Asia/Kolkata'))->format('Y-m-d H:i').' IST':'—';
-        echo '<dt>Outstanding</dt><dd>'.h($job['state']==='Balance unknown'?'Not reported':$job['currency'].' '.businessAmount((int)$job['balance']).' of '.businessAmount((int)$job['amount'])).'</dd><dt>Invoice date</dt><dd>'.h($job['invoice_date']?indiaDate($job['invoice_date']):'Not provided').'</dd><dt>Due date</dt><dd>'.h(indiaDate($job['due'])).'</dd><dt>Payment promise</dt><dd>'.h($local).'</dd>';
+        $balanceText=$known?$job['currency'].' '.businessAmount((int)$job['balance']):'Not reported';
+        if ($known && $originalKnown) $balanceText.=' of '.businessAmount((int)$job['amount']);
+        echo '<dt>'.($review?'Last reported outstanding':'Outstanding').'</dt><dd>'.h($balanceText).'</dd><dt>Invoice date</dt><dd>'.h($job['invoice_date']?indiaDate($job['invoice_date']):'Not provided').'</dd><dt>Due date</dt><dd>'.h(indiaDate($job['due'])).'</dd><dt>Payment promise</dt><dd>'.h($local).'</dd>';
     } else {
         $product=businessCatalogItem((int)$u['org'],(int)$job['product'],['product'],$company);
         echo '<dt>Product</dt><dd>'.h($product['name']).'</dd>';
@@ -399,24 +401,20 @@ function businessDetail(array $u,int $id,string $kind): void {
     if ($bill) {
         $source=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
         if ($job['invoice_date']) unset($source['invoice_date']);
-        $invoiceFacts=['voucher_number'=>'Voucher number','source_reference'=>'Buyer reference','party_gstin'=>'Party GSTIN',
-            'place_of_supply'=>'Place of supply','consignee'=>'Consignee','destination'=>'Destination','carrier'=>'Carrier',
-            'dispatch_document'=>'Dispatch document','transport_document'=>'Transport document','vehicle_number'=>'Vehicle number',
-            'party_mailing_name'=>'Buyer name','party_state'=>'Party state','party_country'=>'Party country',
-            'party_gst_registration_type'=>'GST registration type','voucher_address'=>'Voucher address','buyer_address'=>'Buyer address',
-            'dispatch_date'=>'Dispatch date','purchase_order'=>'Purchase order','payment_terms'=>'Payment terms',
-            'bill_credit_period'=>'Bill credit period','e_invoice_irn'=>'Invoice reference number',
-            'e_invoice_ack_number'=>'e-Invoice acknowledgement','e_invoice_ack_date'=>'e-Invoice acknowledgement date',
-            'e_way_bill_number'=>'e-Way Bill number','e_way_bill_date'=>'e-Way Bill date'];
-        $facts=[];
-        foreach ($invoiceFacts as $key=>$label) {
-            if (is_scalar($source[$key]??null) && trim((string)$source[$key])!=='') $facts[$label]=$source[$key];
-        }
-        if ($facts) {
-            echo '<dl class="accounting-facts catalog-facts">';
-            foreach ($facts as $label=>$value) echo '<div><dt>'.h($label).'</dt><dd>'.h($value).'</dd></div>';
-            echo '</dl>';
-        }
+        $invoiceGroups=[
+            'Voucher and buyer'=>['voucher_number'=>'Voucher number','voucher_type'=>'Voucher direction',
+                'voucher_type_name'=>'Source voucher type','source_reference'=>'Buyer reference','source_reference_date'=>'Buyer reference date',
+                'purchase_order'=>'Purchase order','party_mailing_name'=>'Buyer name','party_state'=>'Party state',
+                'party_country'=>'Party country','buyer_address'=>'Buyer address','voucher_address'=>'Voucher address'],
+            'Tax and compliance'=>['party_gstin'=>'Party GSTIN','place_of_supply'=>'Place of supply',
+                'party_gst_registration_type'=>'GST registration type','e_invoice_irn'=>'Invoice reference number',
+                'e_invoice_ack_number'=>'e-Invoice acknowledgement','e_invoice_ack_date'=>'e-Invoice acknowledgement date'],
+            'Payment terms'=>['payment_terms'=>'Terms from source','bill_credit_period'=>'Bill credit period'],
+            'Dispatch and transport'=>['consignee'=>'Consignee','destination'=>'Destination','carrier'=>'Carrier',
+                'dispatch_document'=>'Dispatch document','transport_document'=>'Transport document','vehicle_number'=>'Vehicle number',
+                'dispatch_date'=>'Dispatch date','e_way_bill_number'=>'e-Way Bill number','e_way_bill_date'=>'e-Way Bill date'],
+        ];
+        foreach ($invoiceGroups as $heading=>$fields) renderReportedFacts($heading,$fields,$source);
         if (isset($source['lines']) && is_array($source['lines']) && $source['lines']) {
             $columns=['name'=>'Item','hsn'=>'HSN/SAC','quantity'=>'Quantity','rate'=>'Rate','amount'=>'Amount'];
             foreach (['actual_quantity'=>'Actual quantity','discount'=>'Discount','order_number'=>'Order number','batch_number'=>'Batch','description'=>'Description'] as $key=>$label) {
@@ -425,13 +423,17 @@ function businessDetail(array $u,int $id,string $kind): void {
             foreach (['gst_classification'=>'GST classification','gst_rate'=>'Reported GST rate'] as $key=>$label) {
                 if (array_column($source['lines'],$key)) $columns[$key]=$label;
             }
-            echo '<details open class="command-lines"><summary>Invoice line items</summary><div class="table-scroll"><table class="business-table"><thead><tr>';
+            echo '<details open class="command-lines"><summary>Invoice line items</summary><div class="table-scroll"><table class="business-table record-lines" role="table"><thead><tr>';
             foreach ($columns as $label) echo '<th scope="col">'.h($label).'</th>';
             echo '</tr></thead><tbody>';
             foreach ($source['lines'] as $line) {
                 if (!is_array($line)) continue;
                 echo '<tr>';
-                foreach (array_keys($columns) as $key) echo '<td>'.h(is_scalar($line[$key]??null)?$line[$key]:'—').'</td>';
+                foreach ($columns as $key=>$label) {
+                    $value=$line[$key]??null;
+                    $reported=is_scalar($value) && catalogReportedValue((string)$value);
+                    echo '<td data-label="'.h($label).'"'.(!$reported?' class="record-line-missing"':'').'>'.($key!=='name'?'<span class="record-line-label" aria-hidden="true">'.h($label).'</span>':'').'<span>'.h($reported?$value:'—').'</span></td>';
+                }
                 echo '</tr>';
             }
             echo '</tbody></table></div></details>';
@@ -732,20 +734,29 @@ function businessCatalogPage(array $u,int $id=0): void {
         echo '<section class="panel catalog-detail" data-refresh-section="catalog-detail"><header><h2>'.($record['kind']==='product'?'Product details':'Contact details').'</h2><span class="catalog-source">'.h(BUSINESS_SOURCES[$record['source']]).'</span></header>';
         $attributes=json_decode($record['attributes'],true,512,JSON_THROW_ON_ERROR);
         $fields=catalogExtraFields($record['kind']);
-        $facts=[];
-        foreach ($fields as $key=>$label) {
-            $value=$attributes[$key]??'';
-            if (is_scalar($value) && catalogReportedValue((string)$value)) $facts[$label]=$value;
+        $product=$record['kind']==='product';
+        if (!$product) {
+            $fields=['phone'=>'Phone','email'=>'Email']+$fields;
+            $attributes=['phone'=>$record['phone'],'email'=>$record['email']]+$attributes;
         }
-        if ($record['kind']!=='product') {
-            if ($record['phone']!=='') $facts['Phone']=$record['phone'];
-            if ($record['email']!=='') $facts['Email']=$record['email'];
+        $groups=$product?[
+            'Product identifiers'=>['sku','alias','category','group','unit','additional_units'],
+            'Stock and valuation'=>['opening_balance','closing_balance','opening_rate','closing_rate','opening_value','closing_value','costing_method','valuation_method'],
+            'Standard pricing'=>['standard_selling_rate','standard_cost_rate'],
+            'GST and classification'=>['hsn','gst_applicable','gst_type_of_supply','gst_taxability','gst_supply_classification'],
+        ]:[
+            'Contact and address'=>['contact_person','contact_designation','mailing_name','phone','email','mobile','landline','fax','website','city','state','postal_code','country'],
+            'Tax and registration'=>['gstin','pan','gst_registration_type','company_registration'],
+            'Ledger and credit'=>['parent','credit_period','credit_limit','bill_wise','opening_balance','closing_balance','ledger_currency'],
+        ];
+        $hasFacts=false;
+        $remaining=$fields;
+        foreach ($groups as $heading=>$keys) {
+            $group=array_intersect_key($fields,array_flip($keys));
+            if (renderReportedFacts($heading,$group,$attributes)) $hasFacts=true;
+            $remaining=array_diff_key($remaining,$group);
         }
-        if ($facts) {
-            echo '<dl class="accounting-facts catalog-facts">';
-            foreach ($facts as $label=>$value) echo '<div><dt>'.h($label).'</dt><dd>'.h($value).'</dd></div>';
-            echo '</dl>';
-        }
+        if (renderReportedFacts('Other reported fields',$remaining,$attributes)) $hasFacts=true;
         if ($record['kind']==='product' && !empty($attributes['gst_rate_history']) && is_array($attributes['gst_rate_history'])) {
             echo '<h3>GST rate history from Tally</h3><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Effective from</th><th scope="col">Component</th><th scope="col">Reported rate</th></tr></thead><tbody>';
             foreach ($attributes['gst_rate_history'] as $entry) {
@@ -758,7 +769,7 @@ function businessCatalogPage(array $u,int $id=0): void {
             echo '</tbody></table></div><p class="command-muted">Source rates only; the applicable tax depends on date, transaction and jurisdiction.</p>';
         }
         if ($record['details']!=='') echo '<p class="catalog-notes">'.nl2br(h($record['details'])).'</p>';
-        if (!$facts && $record['details']==='') echo '<p class="catalog-notes">This source record has no additional fields.</p>';
+        if (!$hasFacts && empty($attributes['gst_rate_history']) && $record['details']==='') echo '<p class="catalog-notes">This source record has no additional fields.</p>';
         echo '</section>';
         if (businessWritable($u) && businessLead($u)) {
             drawer($record['kind']==='product'?'Edit product details':'Edit contact details');
@@ -814,6 +825,20 @@ function businessCatalogPage(array $u,int $id=0): void {
     echo '</tbody></table></div>';
     if ($listing['pages']>1) webPagination($listing,label:'Catalog',query:$query,unit:'records');
     echo '</div>';
+}
+
+function renderReportedFacts(string $heading,array $fields,array $values): bool {
+    $facts=[];
+    foreach ($fields as $key=>$label) {
+        $value=$values[$key]??null;
+        if (is_bool($value)) $value=$value?'Yes':'No';
+        if (is_scalar($value) && catalogReportedValue((string)$value)) $facts[$label]=$value;
+    }
+    if (!$facts) return false;
+    echo '<section class="record-fact-group"><h3>'.h($heading).'</h3><dl class="accounting-facts catalog-facts">';
+    foreach ($facts as $label=>$value) echo '<div><dt>'.h($label).'</dt><dd>'.nl2br(h($value)).'</dd></div>';
+    echo '</dl></section>';
+    return true;
 }
 
 function catalogReportedValue(?string $value): bool {
@@ -941,7 +966,15 @@ function businessImportsPage(array $u): void {
     echo '</section>'; panel('Import history');
     [$history,$historyPage]=queryPage('SELECT i.*,u.name',' FROM business_imports i LEFT JOIN users u ON u.id=i.author WHERE i.org=? AND i.company=?',' ORDER BY i.id DESC',[$u['org'],$company]);
     if (!$history) emptyBox('No imports yet.');
-    foreach ($history as $item) echo '<article><strong>'.h(BUSINESS_SOURCES[$item['source']]).' · '.(int)$item['row_count'].' records</strong><small>'.h(($item['name']??'Scheduled sync').' · '.indiaTime($item['created']).' IST').'</small></article>';
+    foreach ($history as $item) {
+        $mode=match($item['tally_mode']??null) {
+            'history'=>'Historical invoice backfill',
+            'outstanding'=>'Confirmed outstanding snapshot',
+            default=>$item['name']!==null?'Manual import':'Scheduled sync',
+        };
+        echo '<article class="accounting-receipt"><strong>'.h(BUSINESS_SOURCES[$item['source']]).' · '.(int)$item['row_count'].' records</strong>';
+        echo '<small>'.h($mode.($item['name']!==null?' · '.$item['name']:'').' · '.indiaTime($item['created']).' IST').'</small></article>';
+    }
     webPagination($historyPage,label:'Import history'); echo '</section></div>';
 }
 

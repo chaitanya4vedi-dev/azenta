@@ -929,10 +929,17 @@ public final class WorkspaceActivity extends Activity {
         totalsLayout.bottomMargin = dp(16);
         body.addView(totals, totalsLayout);
         LinearLayout shortcuts = card();
-        workspaceShortcut(shortcuts, "Outstanding bills", "Invoices and collection follow-ups", "inbox", "/?p=bills");
-        workspaceShortcut(shortcuts, "Pricing and quotations", "Supplier offers and delivery", "print", "/?p=quotes");
+        TextView shortcutsHeading = txt("Business records", 18, INK, true);
+        ViewCompat.setAccessibilityHeading(shortcutsHeading, true);
+        shortcuts.addView(shortcutsHeading);
+        workspaceShortcut(shortcuts, "Outstanding bills", "Invoices, payment status and collection follow-ups", "inbox", "/?p=bills");
+        workspaceShortcut(shortcuts, "Pricing and quotations", "Supplier offers, dispatch and delivery", "print", "/?p=quotes");
+        if (person.optBoolean("catalogAccess")) {
+            workspaceShortcut(shortcuts, "Catalog", "Product stock, taxes, customers and vendors", "search", "/?p=catalog");
+        }
         if ("Admin".equals(person.optString("role"))) {
             workspaceShortcut(shortcuts, "Accounting imports", "Tally sync status and import history", "refresh", "/?p=imports");
+            workspaceShortcut(shortcuts, "Companies", "Company details and Tally connections", "home", "/?p=companies");
         }
         addSectionHeading("My open tasks", "View all", () -> {
             taskFilter = "Open";
@@ -2279,6 +2286,10 @@ public final class WorkspaceActivity extends Activity {
     private void showUpdate(JSONObject release, boolean manual) {
         if (isFinishing() || isDestroyed() || updateDownloading || (updateDialog != null && updateDialog.isShowing())) return;
         String delivery = release.optString("delivery");
+        if ("paused".equals(delivery)) {
+            if (manual) toast("Android updates are temporarily paused.");
+            return;
+        }
         if (!"direct".equals(delivery) && !"review".equals(delivery)) {
             if (manual) toast("No Android download is currently published.");
             return;

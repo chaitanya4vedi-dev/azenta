@@ -713,3 +713,24 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
  .qdl-totals tr:last-child { background:#123e39; color:white; }
  .qdl-totals tr:last-child :is(th,td) { color:inherit; }
 }
+
+/* Dense source records: keep table comparison on wide screens without horizontal scanning on phones. */
+@media screen {
+  .record-fact-group { margin:1.15rem 0; }
+  .record-fact-group h3 { color:var(--command-navy);margin:0 0 .45rem; }
+  .record-fact-group .accounting-facts { margin:0; }
+  .record-fact-group .accounting-facts>div { min-width:0;overflow-wrap:anywhere; }
+  .record-line-label { display:none; }
+  .accounting-receipt small { overflow-wrap:anywhere; }
+}
+@media screen and (max-width:700px) {
+  .record-lines { width:100%;min-width:0;display:block; }
+  .record-lines thead { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%); }
+  .record-lines tbody { display:grid;gap:.65rem; }
+  .record-lines tr { display:block;background:#f7fbfa;border:1px solid var(--command-rule);border-radius:.75rem;padding:.55rem .7rem; }
+  .record-lines td { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:.5rem;min-width:0;padding:.25rem 0;border:0;white-space:normal;overflow-wrap:anywhere; }
+  .record-lines td:first-child { display:block;font-weight:800;padding-bottom:.45rem; }
+  .record-lines .record-line-missing { display:none; }
+  .record-lines .record-line-label { display:block;color:var(--command-muted);font-size:.85rem; }
+  .record-lines td:not(:first-child)>span:last-child { text-align:end; }
+}

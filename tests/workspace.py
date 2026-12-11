@@ -427,9 +427,16 @@ assert all(value in updated_item for value in ("Azenta-SKU-42", "Laptops", "3 PC
 admin.commit_accounting(admin.accounting_upload("tally", "auto", "tally-unicode.xml", unicode_stock), "combined")
 assert all(value in admin.request(product_path) for value in ("Azenta-SKU-42", "Laptops", "3 PCS"))
 assert json.loads(admin.request("/?p=business_lookup&mode=picker&kinds=product&q=Azenta-SKU-42"))["items"][0]["id"] == sku_lookup[0]["id"]
+android_records = {"User-Agent": "Android AzentaBusiness/1"}
+product_mobile = admin.request(product_path, headers=android_records)
+assert all(value in product_mobile for value in ("Product identifiers", "Stock and valuation", "Azenta-SKU-42", "3 PCS"))
 voucher = b"""<ENVELOPE><VOUCHER VCHTYPE="Sales"><DATE>20261205</DATE><VOUCHERNUMBER>XML invoice</VOUCHERNUMBER>
 <PARTYLEDGERNAME>Tally XML customer</PARTYLEDGERNAME><NARRATION>Workstation sale</NARRATION>
-<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Tally XML item</STOCKITEMNAME><BILLEDQTY>1 No</BILLEDQTY><AMOUNT>5000</AMOUNT></ALLINVENTORYENTRIES.LIST>
+<REFERENCE>BUYER-518</REFERENCE><REFERENCEDATE>20261204</REFERENCEDATE><BASICSHIPPEDBY>Fixture carrier</BASICSHIPPEDBY>
+<IRN>FIXTURE-IRN</IRN><EWAYBILLNUMBER>123456789123</EWAYBILLNUMBER>
+<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Tally XML item</STOCKITEMNAME><BILLEDQTY>1 No</BILLEDQTY><AMOUNT>5000</AMOUNT>
+<ACTUALQTY>1 No</ACTUALQTY><GSTCLASSIFICATION>Fixture GST</GSTCLASSIFICATION>
+<BATCHALLOCATIONS.LIST><BATCHNAME>FIXTURE-BATCH</BATCHNAME></BATCHALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>
 <ALLLEDGERENTRIES.LIST><LEDGERNAME>Tally XML customer</LEDGERNAME><AMOUNT>-5000</AMOUNT>
 <BILLALLOCATIONS.LIST><NAME>XML invoice</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>-5000</AMOUNT></BILLALLOCATIONS.LIST>
 </ALLLEDGERENTRIES.LIST></VOUCHER></ENVELOPE>"""
@@ -439,6 +446,11 @@ assert len(re.findall(r'p=bill&amp;id=\d+">XML invoice', bills_with_voucher)) ==
 xml_bill = re.search(r'p=bill&amp;id=(\d+)">XML invoice', bills_with_voucher)[1]
 invoice_detail = admin.request("/?p=bill&id=" + xml_bill)
 assert "1,250.00 of 5,000.00" in invoice_detail and "<dt>Invoice date</dt><dd>5 Dec 2026</dd>" in invoice_detail
+invoice_mobile = admin.request("/?p=bill&id=" + xml_bill, headers=android_records)
+assert all(value in invoice_mobile for value in ("Voucher and buyer", "Tax and compliance",
+    "Dispatch and transport", "Buyer reference date", "BUYER-518", "Fixture carrier",
+    "FIXTURE-IRN", "123456789123", 'data-label="Actual quantity"',
+    'data-label="GST classification"', "Fixture GST", "FIXTURE-BATCH"))
 later_voucher = voucher.replace(b"XML invoice", b"Later voucher").replace(b"20261205", b"20261207")
 admin.commit_accounting(admin.accounting_upload("tally", "auto", "next-invoice.xml", later_voucher), "combined")
 all_invoices = admin.request("/?p=bills&filter=all")
@@ -741,6 +753,8 @@ def sync_summary():
 regular_count = sync_summary()
 assert post_tally(company, 200, payload=json.dumps([history_bill,history_marker]).encode()) == {"records":2}
 assert sync_summary() == regular_count
+receipts_mobile = admin.request("/?p=imports&company=" + company, headers=android_records)
+assert "Historical invoice backfill" in receipts_mobile and "Confirmed outstanding snapshot" in receipts_mobile
 assert "74,000.00" in admin.request("/?p=bills&company=" + company)
 assert "Workstation fixture invoice" not in admin.request("/?p=bills&company=" + company + "&filter=reconcile")
 assert post_tally(company, 422, payload=json.dumps([report,history_marker]).encode())["error"]
