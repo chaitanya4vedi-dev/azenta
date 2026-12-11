@@ -680,8 +680,8 @@ tally_payload = json.dumps([{"kind":"bill","external_id":"INV-44","name":"Workst
                              "registration":"U12345KA2020PTC123456","tax_id":"19AAAAA0000A1Z5","address":"Must not overwrite"},
                             {"kind":"product","external_id":"stable-stock-id","name":"Workstation fixture stock",
                              "sku":"SYNC-1","closing_balance":"3 PCS"}]).encode()
-def post_tally(company_number, expected, stamp_offset=0):
-    request = urllib.request.Request(BASE + "/?p=tally_sync", tally_payload, headers={
+def post_tally(company_number, expected, stamp_offset=0, payload=None):
+    request = urllib.request.Request(BASE + "/?p=tally_sync", tally_payload if payload is None else payload, headers={
         "Content-Type":"application/json","X-Azenta-Workspace":org,"X-Azenta-Company":str(company_number),
         "X-Azenta-Timestamp":str(int(time.time()) + stamp_offset),"X-Azenta-Connector-Key":company_key})
     try:
@@ -706,6 +706,16 @@ assert category_alerts(admin, "accounting")[0]["id"] == batch["id"]
 assert post_tally(0, 401)["error"]
 assert "74,000.00" in admin.request("/?p=bills&company=" + company)
 assert "Workstation fixture invoice" not in admin.request("/?p=bills")
+report = json.loads(tally_payload)[0] | {"tally_outstanding_report":True,"tally_outstanding_unconfirmed":False}
+marker = {"kind":"sync_status","external_id":"tally-outstanding-v1","outstanding_count":1}
+assert post_tally(company, 200, payload=json.dumps([report,marker]).encode()) == {"records":2}
+empty_marker = marker | {"outstanding_count":0}
+assert post_tally(company, 200, payload=json.dumps([empty_marker]).encode()) == {"records":1}
+review = admin.request("/?p=bills&company=" + company + "&filter=reconcile")
+assert "Workstation fixture invoice" in review and "74,000.00" in review
+assert post_tally(company, 200, 1, payload=json.dumps([report,marker]).encode()) == {"records":2}
+assert "Workstation fixture invoice" not in admin.request("/?p=bills&company=" + company + "&filter=reconcile")
+assert "Accepted batches in the last 24 hours" in admin.request("/?p=imports&company=" + company)
 admin.post("/?p=companies&company=" + company, "business_tally_revoke", company_id=company)
 assert post_tally(company, 401)["error"]
 print("Passed: one-time Tally key, company-specific sync and key revocation.")
@@ -766,6 +776,7 @@ employee.post(xml_path, "business_followup", **collection)
 workspace_admin.post(xml_path, "business_followup", **(collection | {"details": "Customer shared the remittance advice.", "request_id": uuid4().hex}))
 audit = team_lead.request(xml_path)
 assert audit.count("Customer will confirm the bank reference.") == 1
+assert "Latest collection update" in audit and "Next follow-up" in audit
 assert "Customer shared the remittance advice." in audit and "18 Dec 2026, 3:00 PM IST" in audit
 assert any(item["kind"] == "Collection follow-up" and item["destination"] == xml_path
            for item in category_alerts(employee, "collections"))

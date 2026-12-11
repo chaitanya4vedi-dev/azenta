@@ -24,6 +24,34 @@ function notifyAccountingBatch(int $org,int $company,string $companyName,array $
     addAlerts(array_diff(workspaceAlertRecipients($org),$visible),'accounting','Accounting data updated','/?p=activity','An accounting batch finished in your workspace.');
 }
 
+function tallySyncSummary(int $org,int $company): array {
+    $last=one("SELECT created,row_count,TIMESTAMPDIFF(MINUTE,created,UTC_TIMESTAMP()) AS age_minutes FROM business_imports
+        WHERE org=? AND company=? AND source='tally' AND author IS NULL ORDER BY id DESC LIMIT 1",[$org,$company]);
+    $count=(int)one("SELECT COUNT(*) AS total FROM business_imports WHERE org=? AND company=? AND source='tally' AND author IS NULL
+        AND created>=UTC_TIMESTAMP()-INTERVAL 1 DAY",[$org,$company])['total'];
+    $label=!$last?'No automatic batch recorded':((int)$last['age_minutes']>60?'No accepted batch in the past hour':'Recent Tally batch accepted');
+    return ['label'=>$label,'detail'=>$last?'Last accepted: '.indiaTime($last['created']).' IST · '.number_format((int)$last['row_count']).' rows processed.':'No accepted automatic Tally batch is available in the import history.','batches'=>$count];
+}
+
+function remindTallySync(): void {
+    // One status notification per company/admin per 24 hours, only for managed workstation connections.
+    $companies=rows("SELECT c.org,c.company,c.name FROM business_companies c JOIN organizations o ON o.id=c.org
+        WHERE c.tally_key_hash IS NOT NULL AND o.expires>=DATE(UTC_TIMESTAMP()+INTERVAL 330 MINUTE)");
+    foreach ($companies as $company) txn(function() use($company) {
+        $org=(int)$company['org']; $id=(int)$company['company'];
+        one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$org]);
+        $active=one('SELECT tally_key_hash FROM business_companies WHERE org=? AND company=?',[$org,$id]);
+        if (empty($active['tally_key_hash'])) return;
+        $destination='/?p=imports&company='.$id;
+        $admins=array_column(rows("SELECT u.id FROM users u WHERE u.org=? AND u.enabled=1 AND u.role='Admin' AND (u.staff_company IS NULL OR u.staff_company=?)
+            AND NOT EXISTS(SELECT 1 FROM alerts a WHERE a.user_id=u.id AND a.category='accounting' AND a.kind='Tally sync status'
+                AND a.destination=? AND a.created>=UTC_TIMESTAMP()-INTERVAL 1 DAY)",[$org,$id,$destination]),'id');
+        if (!$admins) return;
+        $status=tallySyncSummary($org,$id);
+        addAlerts($admins,'accounting','Tally sync status',$destination,$company['name'].' · '.$status['label'].' · '.$status['batches'].' batches in 24h.');
+    });
+}
+
 function licenseDaysRemaining(string $expires): int {
     return (int)(new DateTimeImmutable(indiaToday()))->diff(new DateTimeImmutable($expires))->format('%r%a');
 }
@@ -98,7 +126,7 @@ function notificationPage(array $u): void {
         $retry=count(array_filter($devices,fn($device)=>$device['last_push_code']!==null && (int)$device['last_push_code']!==200));
         if ($retry) echo '<p class="business-warning">Push delivery is awaiting retry for '.($retry===1?'1 device':$retry.' devices').'.</p>';
         echo '<div class="delivery-actions">';
-        foreach (['updates'=>'Send Android release test','chat'=>'Send chat channel test','meetings'=>'Send meeting channel test'] as $category=>$label) {
+        foreach (['updates'=>'Send Android release test','chat'=>'Send chat channel test','meetings'=>'Send meeting channel test','accounting'=>'Send Tally accounting channel test'] as $category=>$label) {
             if (!(bool)($settings[$category]??true)) {
                 echo '<p>Enable '.h(ALERT_CATEGORIES[$category]).' notifications and save your settings to test this channel.</p>';
                 continue;
@@ -136,7 +164,7 @@ function sendTestNotification(array $u): never {
     throttle('notification-test-'.$u['id']);
     if (!pushCredential()) fail('The server push relay is unavailable. Contact your Azenta administrator.');
     $user=(int)$u['id'];
-    $category=isset($_POST['category'])?choice('category',['chat','updates','meetings']):'chat';
+    $category=isset($_POST['category'])?choice('category',['chat','updates','meetings','accounting']):'chat';
     txn(function() use($user,$category) {
         one('SELECT id FROM users WHERE id=? FOR UPDATE',[$user]);
         $last=one("SELECT id FROM alerts WHERE user_id=? AND kind='Push delivery test' AND category=? AND created>=UTC_TIMESTAMP()-INTERVAL 1 MINUTE LIMIT 1",[$user,$category]);
@@ -147,6 +175,7 @@ function sendTestNotification(array $u): never {
         $detail=match($category) {
             'updates'=>'This is a test of the Android releases channel.',
             'meetings'=>'This is a test of the meeting notification channel.',
+            'accounting'=>'This is a test of the accounting notification channel, not a Tally data import.',
             default=>'This is a test of the chat notification channel.',
         };
         addAlerts([$user],$category,'Push delivery test','/?p=notifications',$detail);

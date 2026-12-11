@@ -212,10 +212,21 @@ function tallyBusinessRows(array $config): Generator {
             .'<BODY><DESC>'.$parameters.'</DESC></BODY></ENVELOPE>';
         yield from tallyVoucherRows(tallyResponse($config,'Day Book',$request),$currency,$voucherTypes);
     }
+    $outstandingCount=0; $complete=true;
     foreach (['Bills Receivable'=>'customer','Bills Payable'=>'vendor'] as $report=>$type) {
         $request='<ENVELOPE><HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER><BODY><EXPORTDATA><REQUESTDESC><REPORTNAME>'.$report.'</REPORTNAME>'.$variables.'</REQUESTDESC></EXPORTDATA></BODY></ENVELOPE>';
-        yield from tallyExportRows(tallyResponse($config,$report,$request),'bill',$currency,$type);
+        foreach (tallyExportRows(tallyResponse($config,$report,$request),'bill',$currency,$type) as $record) {
+            if (!empty($record['balance_unavailable']) || ($record['party_kind']??null)!==$type) $complete=false;
+            else {
+                $record['tally_outstanding_report']=true;
+                $record['tally_outstanding_unconfirmed']=false;
+                $outstandingCount++;
+            }
+            yield $record;
+        }
     }
+    // The receiver must never infer payment solely from absence in an outstanding report.
+    if ($complete) yield ['kind'=>'sync_status','external_id'=>'tally-outstanding-v1','outstanding_count'=>$outstandingCount];
 }
 
 function tallyEnrichedCollection(array $config,string $report,string $type,array $fields,array $extra,string $variables): SimpleXMLElement {

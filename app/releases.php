@@ -84,6 +84,8 @@ function androidReleaseDispatch(): never {
     $version=announceAndroidRelease();
     remindUpcomingMeetings();
     remindWorkspaceLicenses();
+    remindTallySync();
+    remindCollectionFollowups();
     register_shutdown_function('dispatchAfterResponse',0);
     echo json_encode(['version'=>$version],JSON_THROW_ON_ERROR);
     exit;

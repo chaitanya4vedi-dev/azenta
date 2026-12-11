@@ -678,3 +678,19 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
   .command-section-heading>a { min-height:36px; }
 }
 @media(prefers-reduced-motion:reduce) { .shell aside nav a { transition:none; } }
+
+
+/* Collection response and source-confidence presentation. */
+@media screen {
+  .sync-card { margin:1rem 0;padding:1rem 1.1rem;border:1px solid #d1e1e3;background:#f3f9f9;border-radius:1rem; }
+  .sync-card h3 { margin:.3rem 0 .4rem;color:#153d47;font-size:1.05rem; }
+  .sync-card p { margin:.25rem 0; }
+  .sync-card small { color:#18685e;font-size:.73rem;font-weight:800;letter-spacing:.08em; }
+  .company-command { background:linear-gradient(145deg,#fff,#f3f8f9); }
+  .company-command .command-facts dd { font-variant-numeric:tabular-nums; }
+  .command-followup { margin:.95rem 0;padding:.9rem;border:1px solid #d3e3e3;border-radius:.85rem;background:#f5f9f9; }
+  .command-followup h3 { margin:0 0 .45rem; }
+  .command-review { color:#78391d;background:#fff4e6;border:1px solid #e7c79e;border-radius:.65rem;padding:.75rem; }
+  .business-list-table td[data-label="Latest follow-up"] { min-width:9rem; }
+}
+@media screen and (max-width:600px) { .business-list-table td[data-label="Latest follow-up"] { min-width:0; } }

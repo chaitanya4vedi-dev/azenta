@@ -5,6 +5,8 @@ foreach (['core','notifications','business','companies','push','releases','repor
 if (!in_array('--release-only',$argv,true)) {
     remindUpcomingMeetings();
     remindWorkspaceLicenses();
+    remindTallySync();
+    remindCollectionFollowups();
     query('DELETE FROM accounting_ingress WHERE received<UTC_TIMESTAMP()-INTERVAL 1 DAY');
     foreach (glob(folder().'/import-*')?:[] as $path) {
         if (preg_match('/^import-[a-f0-9]{48}$/D',basename($path)) && filemtime($path)<time()-7200) @unlink($path);

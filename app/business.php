@@ -7,6 +7,7 @@ const BUSINESS_CURRENCIES=['INR','USD','EUR','GBP','AED','SGD','CAD','AUD'];
 const BUSINESS_CONTACT_CHANNELS=['call'=>'Call','whatsapp'=>'WhatsApp'];
 const BUSINESS_CONTACT_OUTCOMES=['Reached','No answer','Left voicemail','Message sent','Reply received','Other'];
 const BUSINESS_REMARK_METHODS=['Phone','WhatsApp','Email','Message','Meeting','Other'];
+const COLLECTION_OUTCOMES=['No answer','Reached','Payment promised','Disputed','Payment reported','Invoice copy requested','Awaiting approval','Callback requested','Other'];
 
 function businessLead(array $u): bool {
     return $u['role']!=='Employee';
@@ -192,6 +193,40 @@ function businessRemarkMetadata(string $method,string $outcome): array {
     $next=$next===''?null:localInputTime($next,'Asia/Kolkata');
     if ($next && $next<$when) fail('The next follow-up must be after the recorded contact.');
     return ['method'=>$method,'outcome'=>$outcome,'contact_at'=>$when,'contact_person'=>field('contact_person',120,true),'next_contact_at'=>$next];
+}
+
+function latestCollectionUpdate(int $job): ?array {
+    $event=one("SELECT e.id,e.happened,e.metadata,u.name AS author_name FROM business_events e LEFT JOIN users u ON u.id=e.author
+        WHERE e.job=? AND e.event IN ('Collection follow-up','Payment promised','Contact remark recorded') ORDER BY e.id DESC LIMIT 1",[$job]);
+    if (!$event) return null;
+    $metadata=json_decode($event['metadata']??'{}',true,512,JSON_THROW_ON_ERROR);
+    return ['id'=>(int)$event['id'],'recorded'=>$event['happened'],'author'=>$event['author_name']??'Former member',
+        'outcome'=>$metadata['outcome']??'Follow-up recorded','method'=>$metadata['method']??'',
+        'contact_at'=>$metadata['contact_at']??$event['happened'],'next_contact_at'=>$metadata['next_contact_at']??null];
+}
+
+function remindCollectionFollowups(): void {
+    $candidates=rows("SELECT j.id,j.org FROM business_jobs j JOIN business_events e ON e.id=(
+        SELECT e2.id FROM business_events e2 WHERE e2.job=j.id AND e2.event IN ('Collection follow-up','Payment promised','Contact remark recorded') ORDER BY e2.id DESC LIMIT 1)
+        WHERE j.kind='bill' AND j.balance>0 AND j.state NOT IN ('Paid','Balance unknown')
+        AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(j.attributes,'$.tally_outstanding_unconfirmed')),'false')<>'true'
+        AND JSON_UNQUOTE(JSON_EXTRACT(e.metadata,'$.next_contact_at'))<=UTC_TIMESTAMP()
+        AND NOT EXISTS(SELECT 1 FROM business_reminders r WHERE r.job=j.id AND r.reminder='Follow-up due'
+            AND r.target=JSON_UNQUOTE(JSON_EXTRACT(e.metadata,'$.next_contact_at')))
+        ORDER BY j.id LIMIT 100");
+    foreach ($candidates as $candidate) txn(function() use($candidate) {
+        one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$candidate['org']]);
+        $job=one('SELECT * FROM business_jobs WHERE id=? FOR UPDATE',[$candidate['id']]);
+        if (!$job || !$job['balance'] || in_array($job['state'],['Paid','Balance unknown'],true)) return;
+        $attributes=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
+        if (!empty($attributes['tally_outstanding_unconfirmed'])) return;
+        $latest=latestCollectionUpdate((int)$job['id']);
+        $target=$latest['next_contact_at']??null;
+        if (!is_string($target) || $target>gmdate('Y-m-d H:i:s')) return;
+        if (query("INSERT IGNORE INTO business_reminders(job,reminder,target) VALUES(?,'Follow-up due',?)",[$job['id'],$target])->rowCount()) {
+            businessEvent($job,null,'Follow-up due','Scheduled contact is due.');
+        }
+    });
 }
 
 function businessRemarkRequest(): ?string {
@@ -400,7 +435,7 @@ function businessAction(array $u,string $op): never {
             if (businessRemarkSaved($id,$actor,$request)) return $id;
             if (in_array($job['state'],['Paid','Balance unknown'],true)) fail('A known outstanding balance is required to log collections.');
             $method=choice('method',BUSINESS_REMARK_METHODS);
-            $outcome=choice('outcome',['No answer','Reached','Payment promised','Disputed','Other']);
+            $outcome=choice('outcome',COLLECTION_OUTCOMES);
             $metadata=businessRemarkMetadata($method,$outcome);
             $notes=field('details',4000,$outcome==='No answer');
             $promise=businessPromise();
