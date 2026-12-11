@@ -333,7 +333,9 @@ function businessDetail(array $u,int $id,string $kind): void {
     if ($bill) {
         $invoiceAttributes=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
         $known=$job['state']!=='Balance unknown';
-        $originalKnown=empty($invoiceAttributes['tally_amount_estimated']);
+        // An older backfill could leave an estimate flag on a row already enriched by a full voucher.
+        $hasVoucherAmount=$job['source']==='tally' && !empty($invoiceAttributes['voucher_number']) && !empty($invoiceAttributes['voucher_type']);
+        $originalKnown=$hasVoucherAmount || empty($invoiceAttributes['tally_amount_estimated']);
         $review=!empty($invoiceAttributes['tally_outstanding_unconfirmed']);
         echo '<section class="panel command-invoice" aria-label="Invoice overview"><div class="command-section-heading"><div><small>'.h(BUSINESS_SOURCES[$job['source']]).' · INVOICE SUMMARY</small><h2>Payment overview</h2></div><span class="command-state">'.h($job['state']).'</span></div><div class="command-invoice-grid">';
         foreach ([

@@ -676,6 +676,11 @@ function importBillRecord(int $org,string $source,array $row,?int $actor,int $co
         $attributes=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
         unset($row['balance_unavailable']);
         $attributes=array_replace($attributes,array_diff_key($row,array_flip(IMPORT_COLUMNS)));
+        // Full vouchers supply their original amount; they do not supply a new outstanding balance.
+        if ($source==='tally' && !empty($row['voucher_number']) && !empty($row['voucher_type'])
+            && isset($row['amount']) && $row['amount']!=='' && empty($row['tally_amount_estimated'])) {
+            unset($attributes['tally_amount_estimated']);
+        }
         $fields=['amount'=>$amount,'details'=>$details?:$job['details'],'attributes'=>importAttributes($attributes),'invoice_date'=>$invoiceDate];
         if (importSameFields($job,$fields)) return $rekeyed;
         query('UPDATE business_jobs SET amount=?,details=?,attributes=?,invoice_date=? WHERE id=?',[...array_values($fields),$job['id']]);

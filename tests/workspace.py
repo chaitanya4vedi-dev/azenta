@@ -412,7 +412,12 @@ assert "3 source records processed" in admin.commit_accounting(preview, "combine
 imports_page = admin.request("/?p=imports")
 assert 'data-refresh-section="accounting-summary"' in imports_page and 'id="accounting-upload"' in imports_page
 assert "Company records" in imports_page and "Connect TallyPrime" in imports_page
-assert "XML invoice" in admin.request("/?p=bills")
+outstanding_xml = admin.request("/?p=bills")
+assert "XML invoice" in outstanding_xml
+estimated_bill = re.search(r'p=bill&amp;id=(\d+)">XML invoice', outstanding_xml)[1]
+estimated_detail = admin.request("/?p=bill&id=" + estimated_bill)
+assert "<small>Original amount</small><strong>Not reported</strong>" in estimated_detail
+assert "1,250.00 of 1,250.00" not in estimated_detail
 assert "Tally XML item" in admin.request("/?p=catalog")
 sku_lookup = json.loads(admin.request("/?p=business_lookup&mode=picker&kinds=product&q=sku-407-q"))["items"]
 assert sku_lookup and sku_lookup[0]["sku"] == "SKU-407-Q"
