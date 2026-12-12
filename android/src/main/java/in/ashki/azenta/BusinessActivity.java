@@ -217,7 +217,17 @@ public final class BusinessActivity extends Activity {
                 if (upload != null) upload.onReceiveValue(null);
                 upload = callback;
                 try {
-                    startActivityForResult(params.createIntent(), PICK_FILE);
+                    boolean accountingExport = false;
+                    for (String type : params.getAcceptTypes()) {
+                        if (type != null && (type.contains("application/xml") || type.contains("text/xml") || type.contains(".xml"))) {
+                            accountingExport = true;
+                            break;
+                        }
+                    }
+                    Intent picker = accountingExport
+                            ? new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                            : params.createIntent();
+                    startActivityForResult(picker, PICK_FILE);
                     return true;
                 } catch (ActivityNotFoundException ignored) {
                     upload = null;

@@ -546,6 +546,13 @@ function recordTallyReceiptDates(int $org,int $company,array $catalog,array $bil
     }
 }
 
+function tallyCompanyLogo(string $bytes): ?string {
+    if ($bytes==='' || strlen($bytes)>1024*1024) return null;
+    $image=@getimagesizefromstring($bytes);
+    if (!$image || $image[0]<1 || $image[1]<1 || $image[0]>2400 || $image[1]>2400) return null;
+    return in_array($image['mime'],['image/png','image/jpeg'],true)?$image['mime']:null;
+}
+
 function importTallyCompanyProfile(int $org,int $company,array $profile,array $row): bool {
     $name=$row['name']??'';
     $mailing=$row['mailing_name']??'';
@@ -569,7 +576,14 @@ function importTallyCompanyProfile(int $org,int $company,array $profile,array $r
         query("INSERT INTO business_companies(org,company,name,address,tally_details) VALUES(?,?,?,'',?)
             ON DUPLICATE KEY UPDATE tally_details=VALUES(tally_details)",[$org,$company,$profile['name'],json_encode($facts,JSON_THROW_ON_ERROR)]);
     }
-    if (strcasecmp($profile['name'],trim($name))!==0 || (trim($mailing)!=='' && strcasecmp(trim($mailing),trim($name))!==0)) return $factsChanged;
+    if (strcasecmp($profile['name'],trim($name))!==0) return $factsChanged;
+    $logoEncoded=$row['logo_base64']??null;
+    $logo=is_string($logoEncoded) && strlen($logoEncoded)<=1398104?base64_decode($logoEncoded,true):false;
+    $logoMime=is_string($logo)?tallyCompanyLogo($logo):null;
+    if ($logoMime && empty($profile['logo_mime'])) {
+        $factsChanged=(bool)query('UPDATE business_companies SET logo=?,logo_mime=? WHERE org=? AND company=? AND logo IS NULL',
+            [$logo,$logoMime,$org,$company])->rowCount() || $factsChanged;
+    }
     $limits=['address'=>3000,'tax_id'=>80,'registration'=>80,'profile_email'=>254,'profile_phone'=>60,'website'=>250];
     $values=[];
     foreach ($limits as $key=>$max) {
@@ -579,6 +593,7 @@ function importTallyCompanyProfile(int $org,int $company,array $profile,array $r
         $value=trim($value);
         if ($value==='' || strlen($value)>$max || !preg_match('//u',$value) || str_contains($value,"\0")) continue;
         if ($key==='tax_id' && !preg_match('/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]{3}$/D',$value)) continue;
+        if ($key==='tax_id' && count($facts['gst_registrations']??[])>1) continue;
         if ($key==='registration' && !preg_match('/^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$/D',$value)) continue;
         if ($key==='profile_email' && !filter_var($value,FILTER_VALIDATE_EMAIL)) continue;
         if ($key==='website' && (!filter_var($value,FILTER_VALIDATE_URL) || !in_array(strtolower((string)parse_url($value,PHP_URL_SCHEME)),['http','https'],true))) continue;

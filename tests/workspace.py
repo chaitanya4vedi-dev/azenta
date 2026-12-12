@@ -729,6 +729,8 @@ tally_payload = json.dumps([{"kind":"bill","external_id":"INV-44","name":"Workst
                              "currency":"INR","amount":"80000","balance":"74000",
                              "party_id":"C-1","due":"2026-12-31","voucher_guid":"fixture-guid-01"},
                             {"kind":"company","external_id":"fixture-company-profile","name":"Agile Innotech Fixture",
+                             "mailing_name":"Agile Regional Office",
+                             "logo_base64":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=",
                              "registration":"U12345KA2020PTC123456","tax_id":"19AAAAA0000A1Z5","address":"Tally source address","pan":"AAAAA0000A"},
                             {"kind":"product","external_id":"stable-stock-id","name":"Workstation fixture stock",
                              "sku":"SYNC-1","closing_balance":"3 PCS"}]).encode()
@@ -747,7 +749,9 @@ profile_after_sync = admin.request("/?p=companies&company=" + company)
 assert "U12345KA2020PTC123456" in profile_after_sync
 quotation_profile, tally_profile = profile_after_sync.split("Company details from Tally", 1)
 assert "29AAACA0000A1Z5" in quotation_profile and "Tally source address" not in quotation_profile
-assert all(text in tally_profile for text in ("Tally source address", "AAAAA0000A", "19AAAAA0000A1Z5"))
+assert "Saved for quotations" in quotation_profile
+assert all(text in tally_profile for text in ("Tally source address", "AAAAA0000A", "19AAAAA0000A1Z5", "Agile Regional Office"))
+assert "Suggested next actions" in admin.request("/?p=business&company=" + company)
 batch, earlier_batch, *_ = category_alerts(admin, "accounting")
 assert batch["kind"] == "Accounting data updated"
 assert "1 product, 1 invoice" in batch["detail"] and earlier_batch["id"] == previous_batch
