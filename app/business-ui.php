@@ -469,18 +469,28 @@ function businessDetail(array $u,int $id,string $kind): void {
     echo '</section></div>';
     if ($bill) {
         panel('Invoice documents');
-        $files=rows('SELECT f.id,f.filename,f.created,f.author,s.token_hash,s.expires FROM invoice_files f
+        $files=rows('SELECT f.id,f.filename,f.created,f.author,f.generated_snapshot,s.token_hash,s.expires FROM invoice_files f
             LEFT JOIN invoice_file_shares s ON s.file=f.id WHERE f.job=? ORDER BY f.id DESC',[$id]);
         foreach ($files as $file) {
             $fileId=(int)$file['id'];
-            echo '<a class="goalrow" href="/?p=invoice_file&amp;id='.$fileId.'&amp;name='.rawurlencode($file['filename']).'"><strong>'.h($file['filename']).'</strong><small>'.h(($file['author']===null?'Tally export · ':'Attached · ').indiaTime($file['created']).' IST').'</small></a>';
+            $documentSource=$file['generated_snapshot']!==null?'Generated from Tally data':($file['author']===null?'Original Tally export':'Attached PDF');
+            echo '<a class="goalrow" href="/?p=invoice_file&amp;id='.$fileId.'&amp;name='.rawurlencode($file['filename']).'"><strong>'.h($file['filename']).'</strong><small>'.h($documentSource.' · '.indiaTime($file['created']).' IST').'</small></a>';
             if (!$canContact) continue;
             $active=$file['expires'] && $file['expires']>gmdate('Y-m-d H:i:s');
             $token=$_SESSION['invoice_shares'][$fileId]??'';
             if ($active && $token!=='' && hash_equals($file['token_hash'],hash('sha256',$token))) {
                 $url='https://azenta.ashki.in/?p=invoice_shared_pdf&key='.$token;
                 copyableValue('Invoice PDF link',$url,'Copy invoice link');
-                $body=rawurlencode('Invoice '.$job['title']."\n".$url);
+                $message=['Hello,','Here is the PDF for invoice '.$job['title'].'.'];
+                if ($job['invoice_date']) $message[]='Invoice date: '.indiaDate($job['invoice_date']);
+                if (!$source || empty($source['tally_amount_estimated'])) {
+                    $message[]='Invoice amount: '.$job['currency'].' '.businessAmount((int)$job['amount']);
+                }
+                if ($job['due'] && !empty($job['balance']) && empty($source['tally_outstanding_unconfirmed'])) {
+                    $message[]='Due date: '.indiaDate($job['due']);
+                    $message[]='Outstanding: '.$job['currency'].' '.businessAmount((int)$job['balance']);
+                }
+                $body=rawurlencode(implode("\n",$message)."\n\n".$url);
                 $routes=$party?businessContactRoutes($party):[];
                 echo '<div class="business-work-links">';
                 if (isset($routes['Email'])) echo '<a href="'.h($routes['Email'].'?subject='.rawurlencode('Invoice '.$job['title']).'&body='.$body).'">Draft invoice email</a>';
@@ -493,11 +503,19 @@ function businessDetail(array $u,int $id,string $kind): void {
             endform($active?'Replace customer link':'Create 24-hour customer link');
             if ($active) { form('business_invoice_revoke',$fields); endform('Revoke customer link'); }
         }
-        if (!$files) echo '<p class="empty">No invoice PDF has been attached.</p>';
+        if (!$files) echo '<p class="empty">No invoice PDF is available yet.</p>';
+        if ($canContact && tallyInvoiceCopyReady($job,$source)) {
+            form('business_invoice_generate',['job'=>$id]);
+            endform('Generate PDF from Tally data');
+        } elseif (!$files && $job['source']==='tally') {
+            echo '<p class="command-muted">Once the full voucher syncs, you can generate a copy here.</p>';
+        }
         if (businessWritable($u) && businessLead($u)) {
+            if ($files) drawer('Attach another invoice PDF');
             form('business_invoice_file',['job'=>$id],true);
             echo '<label>Invoice PDF<input type="file" required name="invoice_file" accept="application/pdf,.pdf"></label>';
             endform('Attach invoice PDF');
+            if ($files) echo '</details>';
         }
         echo '</section>';
     }
@@ -871,6 +889,8 @@ function businessCatalogPage(array $u,int $id=0): void {
     [$items,$listing]=queryPage("SELECT id,name,kind,source,phone,email,JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.sku')) AS sku,
         JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.category')) AS category,
         JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.unit')) AS unit,
+        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.hsn')) AS hsn,
+        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.gstin')) AS gstin,
         JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.closing_balance')) AS stock"," FROM business_catalog WHERE org=? AND company=?$where",' ORDER BY id DESC',$args);
     echo '<div data-refresh-section="workspace">';
     $query=['p'=>'catalog','company'=>$company,'q'=>$search,'filter'=>$filter]+($cursor?['before'=>$cursor]:[]);
@@ -885,8 +905,11 @@ function businessCatalogPage(array $u,int $id=0): void {
     echo '<div class="panel table-scroll catalog-records"><table class="business-table catalog-table"><thead><tr><th scope="col">Name</th><th scope="col">Type and source</th><th scope="col">Product or contact details</th></tr></thead><tbody>';
     foreach ($items as $row) {
         $primary=$row['kind']==='product'?(($row['sku']??'')!==''?'SKU '.$row['sku']:''):$row['phone'];
-        $secondary=$row['kind']==='product'?implode(' · ',array_filter([$row['category'],$row['unit'],catalogReportedValue($row['stock'])?'Stock '.$row['stock']:null],'catalogReportedValue')):$row['email'];
-        if ($primary==='' && !$secondary) $primary='Open record';
+        $secondary=$row['kind']==='product'
+            ?implode(' · ',array_filter([$row['category'],$row['unit'],catalogReportedValue($row['hsn'])?'HSN '.$row['hsn']:null,
+                catalogReportedValue($row['stock'])?'Stock '.$row['stock']:null],'catalogReportedValue'))
+            :implode(' · ',array_filter([$row['email'],catalogReportedValue($row['gstin'])?'GSTIN '.$row['gstin']:null],'catalogReportedValue'));
+        if ($primary==='' && !$secondary) $primary='Details on record';
         echo '<tr><td><a href="/?p=catalog_item&amp;id='.(int)$row['id'].'">'.h($row['name']).'</a></td><td><span class="catalog-type">'.h(CATALOG_TYPES[$row['kind']].' · '.BUSINESS_SOURCES[$row['source']]).'</span></td><td>'.h($primary).($secondary?'<small>'.h($secondary).'</small>':'').'</td></tr>';
     }
     echo '</tbody></table></div>';
