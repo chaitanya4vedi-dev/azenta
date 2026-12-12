@@ -468,14 +468,15 @@ function businessDetail(array $u,int $id,string $kind): void {
     }
     echo '</section></div>';
     if ($bill) {
-        panel('Invoice documents');
+        echo '<section class="panel invoice-documents" id="invoice-documents"><h2>Invoice documents</h2>';
         $files=rows('SELECT f.id,f.filename,f.created,f.author,f.generated_snapshot,s.token_hash,s.expires FROM invoice_files f
             LEFT JOIN invoice_file_shares s ON s.file=f.id WHERE f.job=? ORDER BY f.id DESC',[$id]);
         foreach ($files as $file) {
             $fileId=(int)$file['id'];
+            echo '<div class="invoice-document" id="invoice-document-'.$fileId.'">';
             $documentSource=$file['generated_snapshot']!==null?'Generated from Tally data':($file['author']===null?'Original Tally export':'Attached PDF');
             echo '<a class="goalrow" href="/?p=invoice_file&amp;id='.$fileId.'&amp;name='.rawurlencode($file['filename']).'"><strong>'.h($file['filename']).'</strong><small>'.h($documentSource.' · '.indiaTime($file['created']).' IST').'</small></a>';
-            if (!$canContact) continue;
+            if (!$canContact) { echo '</div>'; continue; }
             $active=$file['expires'] && $file['expires']>gmdate('Y-m-d H:i:s');
             $token=$_SESSION['invoice_shares'][$fileId]??'';
             if ($active && $token!=='' && hash_equals($file['token_hash'],hash('sha256',$token))) {
@@ -502,6 +503,7 @@ function businessDetail(array $u,int $id,string $kind): void {
             form('business_invoice_share',$fields);
             endform($active?'Replace customer link':'Create 24-hour customer link');
             if ($active) { form('business_invoice_revoke',$fields); endform('Revoke customer link'); }
+            echo '</div>';
         }
         if (!$files) echo '<p class="empty">No invoice PDF is available yet.</p>';
         if ($canContact && tallyInvoiceCopyReady($job,$source)) {
@@ -511,7 +513,7 @@ function businessDetail(array $u,int $id,string $kind): void {
             echo '<p class="command-muted">Once the full voucher syncs, you can generate a copy here.</p>';
         }
         if (businessWritable($u) && businessLead($u)) {
-            if ($files) drawer('Attach another invoice PDF');
+            if ($files) echo '<details class="drawer invoice-upload"><summary>Attach another invoice PDF</summary>';
             form('business_invoice_file',['job'=>$id],true);
             echo '<label>Invoice PDF<input type="file" required name="invoice_file" accept="application/pdf,.pdf"></label>';
             endform('Attach invoice PDF');

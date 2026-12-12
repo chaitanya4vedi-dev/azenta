@@ -48,6 +48,17 @@
 .business-work-links a:hover,.quote-share-links a:hover,.quote-actions a:hover { background:#e7f1ed; }
 .business-work-links .business-link-primary,.quote-share-links .business-link-primary { background:var(--green); color:white; border-color:var(--green); }
 .business-work-links .business-link-primary:hover,.quote-share-links .business-link-primary:hover { background:var(--forest); }
+.invoice-documents,.invoice-document { scroll-margin-top:1rem; }
+.invoice-document { display:grid; gap:.5rem; margin-bottom:1rem; }
+.invoice-documents form + form,.invoice-documents .invoice-upload { margin-top:.75rem; }
+.invoice-documents .invoice-upload { margin-bottom:0; }
+.invoice-documents button,.invoice-documents .invoice-upload summary,.invoice-documents input[type=file] { min-height:52px; touch-action:manipulation; }
+.invoice-documents .invoice-upload summary { border:1px solid var(--line); background:var(--ground); }
+.invoice-documents .invoice-upload[open] summary { border-bottom-color:transparent; }
+@media screen and (max-width:700px) {
+  .invoice-documents form button,.invoice-documents .copy-value button { width:100%; }
+  .invoice-documents .goalrow { flex-direction:column; gap:.25rem; }
+}
 .workflow-actions { margin-block: .8rem 1rem; }
 #bulk-collections { margin-block: 1rem; }
 .bill-selection { min-height:44px; }

@@ -105,12 +105,12 @@ function generateTallyInvoiceCopy(array $u): never {
     $snapshot=hash('sha256',"v1\n".$paper);
     if (one('SELECT id FROM invoice_files WHERE job=? AND generated_snapshot=?',[$id,$snapshot])) {
         notice('The current invoice copy is already available.');
-        jump('bill',$id);
+        jump('bill',$id,'invoice-documents');
     }
     $reference=(string)$source['voucher_number'];
     $safeReference=substr(trim(preg_replace('/[^A-Za-z0-9._-]+/','-',$reference),'.-_'),0,100)?:'voucher-'.$id;
     $pdf=renderBusinessPdf(static function() use($paper): void { echo $paper; },'Invoice copy '.$reference,$reference,TALLY_INVOICE_COPY_CSS);
     storeInvoicePdf((int)$u['org'],fn()=>businessJob($u,$id,'bill',true),(int)$u['id'],'Azenta-Invoice-Copy-'.$safeReference.'.pdf',$pdf,$snapshot);
     notice('Invoice PDF generated. Open it or create a customer link.');
-    jump('bill',$id);
+    jump('bill',$id,'invoice-documents');
 }
