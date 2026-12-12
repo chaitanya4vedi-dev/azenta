@@ -30,7 +30,7 @@ try {
     if ($p==='tally_invoice_pdf') tallyInvoicePdfIngress();
     if ($p==='release_dispatch') androidReleaseDispatch();
     if ($_SERVER['REQUEST_METHOD']==='POST') action();
-    if ($p==='android_download') { header('Cache-Control: no-store'); http_response_code(404); exit; }
+    if ($p==='android_download') androidDownloadResponse();
     if ($p==='join') {
         header('Referrer-Policy: no-referrer');
         header('X-Robots-Tag: noindex, nofollow, noarchive');
