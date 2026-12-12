@@ -449,7 +449,7 @@ function businessDetail(array $u,int $id,string $kind): void {
                 foreach ($columns as $key=>$label) {
                     $value=$line[$key]??null;
                     $reported=is_scalar($value) && catalogReportedValue((string)$value);
-                    echo '<td data-label="'.h($label).'"'.(!$reported?' class="record-line-missing"':'').'>'.($key!=='name'?'<span class="record-line-label" aria-hidden="true">'.h($label).'</span>':'').'<span>'.h($reported?$value:'—').'</span></td>';
+                    echo '<td data-label="'.h($label).'"'.(!$reported?' class="record-line-missing"':'').'>'.($key!=='name'?'<span class="record-line-label" aria-hidden="true">'.h($label).'</span>':'').'<span>'.h($reported?tallyInvoiceDisplayValue($key,(string)$value,$job['currency']):'—').'</span></td>';
                 }
                 echo '</tr>';
             }
@@ -459,7 +459,7 @@ function businessDetail(array $u,int $id,string $kind): void {
             echo '<details class="command-lines" open><summary>Other invoice ledger entries (source amounts)</summary><p class="command-muted">Accounting entries as supplied by Tally; these are not a calculated tax breakdown.</p><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Ledger</th><th scope="col">Amount</th></tr></thead><tbody>';
             foreach ($source['ledger_entries'] as $entry) {
                 if (!is_array($entry)) continue;
-                echo '<tr><td>'.h(is_scalar($entry['name']??null)?$entry['name']:'—').'</td><td>'.h(is_scalar($entry['amount']??null)?$entry['amount']:'—').'</td></tr>';
+                echo '<tr><td>'.h(is_scalar($entry['name']??null)?$entry['name']:'—').'</td><td>'.h(is_scalar($entry['amount']??null)?tallyInvoiceDisplayValue('amount',(string)$entry['amount'],$job['currency']):'—').'</td></tr>';
             }
             echo '</tbody></table></div></details>';
         }

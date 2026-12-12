@@ -773,7 +773,8 @@ history_marker = {"kind":"sync_status","external_id":"tally-history-v1"}
 history_bill = {key: value for key, value in json.loads(tally_payload)[0].items() if key not in ("balance", "due")}
 history_bill |= {"balance_unavailable":True,"details":"Backfilled voucher detail","invoice_date":"2026-12-01",
                  "voucher_type":"sales","voucher_number":"INV-44",
-                 "lines":[{"name":"Tally invoice fixture line","quantity":"2 EA","hsn":"8471","rate":"40000","amount":"80000"}]}
+                 "lines":[{"name":"Tally invoice fixture line","quantity":"2 EA","hsn":"8471","rate":"40000/EA",
+                           "amount":"80000","discount":"0","gst_rate":"18"}]}
 def sync_summary():
     page = admin.request("/?p=imports&company=" + company)
     return re.search(r"Accepted batches in the last 24 hours: ([\d,]+)", page).group(1)
@@ -807,6 +808,7 @@ fixture_job = fixture_path.split("id=")[1]
 generated_page = admin.post(fixture_path, "business_invoice_generate", job=fixture_job)
 generated_id = re.search(r'p=invoice_file&amp;id=(\d+)&amp;name=Azenta-Invoice-Copy-INV-44.pdf', generated_page)[1]
 assert "Generated from Tally data" in generated_page and "Original Tally export" in generated_page
+assert all(value in generated_page for value in ["₹40,000.00/EA", "₹80,000.00", "18%", "0%"])
 retry_page = admin.post(fixture_path, "business_invoice_generate", job=fixture_job)
 assert retry_page.count("Azenta-Invoice-Copy-INV-44.pdf") == generated_page.count("Azenta-Invoice-Copy-INV-44.pdf")
 with admin.http.open(BASE + "/?p=invoice_file&id=" + generated_id, timeout=10) as response:
