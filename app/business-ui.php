@@ -1057,7 +1057,7 @@ function businessImportsPage(array $u): void {
     echo '<details class="accounting-export-guide"><summary>Export from Odoo or Zoho Books</summary><p>Export contacts and products from their respective lists. Export customer invoices and vendor bills with the record ID, party, currency, invoice total, outstanding balance, and due date.</p></details>';
     if (businessWritable($u)) {
         form('business_import',['company_id'=>$company],true);
-        echo '<label class="accounting-file">Accounting export <small>Excel, CSV, TSV, or Tally XML · Up to 8 MB</small><input type="file" name="import" required accept=".csv,.tsv,.xlsx,.xml,text/plain,text/csv,text/xml"></label>';
+        echo '<label class="accounting-file">Accounting export <small>Excel, CSV, TSV, or Tally XML · Up to 8 MB</small><input type="file" name="import" required accept=".csv,.tsv,.xlsx,.xml,text/plain,text/csv,text/tab-separated-values,text/xml,application/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>';
         selectBox('Source system','source',BUSINESS_SOURCES);
         selectBox('Report in this file','kind',['auto'=>'Detect from the file','combined'=>'Combined export (kind column)']+CATALOG_TYPES+['bill'=>'Invoices and outstanding bills']);
         selectBox('Bill direction','bill_direction',['auto'=>'Auto or use mapped party type','customer'=>'Receivables from customers','vendor'=>'Payables to vendors']);
