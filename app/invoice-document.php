@@ -130,11 +130,13 @@ function saveTallyInvoiceCopy(array $job,array $source,?int $author,callable $fi
     return true;
 }
 
-function backfillTallyInvoiceCopies(): void {
+function backfillTallyInvoiceCopies(?int $org=null,int $company=0): void {
     $lock=fopen(folder().'/invoice-pdf-worker.lock','c');
     if (!$lock) throw new RuntimeException('Invoice PDF worker lock is unavailable.');
     try {
         if (!flock($lock,LOCK_EX|LOCK_NB)) return;
+        $scope=$org===null?'':' AND j.org=? AND j.company=?';
+        $params=$org===null?[indiaToday()]:[indiaToday(),$org,$company];
         $jobs=rows("SELECT j.* FROM business_jobs j JOIN organizations o ON o.id=j.org
             WHERE o.expires>=? AND j.kind='bill' AND j.source='tally' AND j.invoice_date IS NOT NULL
               AND (j.invoice_pdf_retry_at IS NULL OR j.invoice_pdf_retry_at<=UTC_TIMESTAMP())
@@ -143,8 +145,8 @@ function backfillTallyInvoiceCopies(): void {
               AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(j.attributes,'$.tally_amount_estimated')),'false') IN ('false','0','')
               AND (COALESCE(JSON_LENGTH(JSON_EXTRACT(j.attributes,'$.lines')),0)>0
                    OR COALESCE(JSON_LENGTH(JSON_EXTRACT(j.attributes,'$.ledger_entries')),0)>0)
-              AND NOT EXISTS(SELECT 1 FROM invoice_files f WHERE f.job=j.id)
-            ORDER BY j.invoice_date DESC,j.id DESC LIMIT 12",[indiaToday()]);
+              AND NOT EXISTS(SELECT 1 FROM invoice_files f WHERE f.job=j.id)$scope
+            ORDER BY j.invoice_date DESC,j.id DESC LIMIT 12",$params);
         foreach ($jobs as $job) {
             try {
                 $source=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);

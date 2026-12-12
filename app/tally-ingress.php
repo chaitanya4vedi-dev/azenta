@@ -89,6 +89,14 @@ function tallyIngress(): never {
     if (!$workspace || $workspace['expires']<indiaToday()) fail('The workspace is read-only.');
     $count=importBusinessRows($org,null,'tally',$records,true,$signature,$company);
     register_shutdown_function('dispatchAfterResponse',$org);
+    // The push callback flushes the response before the scoped PDF batch runs.
+    if ($managedKey!=='' && (function_exists('fastcgi_finish_request') || function_exists('litespeed_finish_request'))
+        && in_array('sync_status',array_column($records,'kind'),true)) {
+        register_shutdown_function(static function() use($org,$company): void {
+            try { backfillTallyInvoiceCopies($org,$company); }
+            catch (Throwable $error) { error_log('Azenta Tally invoice PDF batch failed ('.get_class($error).').'); }
+        });
+    }
     echo json_encode(['records'=>$count],JSON_THROW_ON_ERROR);
     exit;
 }
