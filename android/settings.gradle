@@ -5,7 +5,6 @@ dependencyResolutionManagement {
         if (System.getenv('GITHUB_ACTIONS')) {
             maven {
                 url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
-                content { includeModule('org.jetbrains.kotlinx', 'kotlinx-coroutines-play-services') }
             }
         }
         mavenCentral()
