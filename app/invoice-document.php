@@ -1,6 +1,18 @@
 <?php
 declare(strict_types=1);
 
+const TALLY_INVOICE_COPY_CSS='
+    .invoice-caption{padding:8pt 0;color:#405866}
+    .invoice-lines{border-collapse:collapse;width:100%;table-layout:fixed;margin:5pt 0 10pt}
+    .invoice-lines thead{display:table-header-group}
+    .invoice-lines th,.invoice-lines td{padding:5pt;border-bottom:1px solid #cfddde;text-align:right;vertical-align:top}
+    .invoice-lines th{background:#e8f2f0;color:#183e49}
+    .invoice-lines th:first-child,.invoice-lines td:first-child{text-align:left}
+    .invoice-lines th:first-child{width:35%}
+    .invoice-total{padding:8pt;background:#e8f2f0;text-align:right;font-size:12pt}
+    h2{font-size:12pt}
+';
+
 function tallyInvoiceCopyReady(array $job,array $source): bool {
     return $job['source']==='tally' && !empty($job['invoice_date'])
         && in_array($source['voucher_type']??null,['sales','purchase'],true)
@@ -26,7 +38,7 @@ function invoiceCopyTable(string $heading,array $columns,array $rows): void {
         return false;
     },ARRAY_FILTER_USE_KEY);
     if (!$columns) return;
-    echo '<h2>'.h($heading).'</h2><table class="qdl-lines"><thead><tr>';
+    echo '<h2>'.h($heading).'</h2><table class="invoice-lines"><thead><tr>';
     foreach ($columns as $label) echo '<th>'.h($label).'</th>';
     echo '</tr></thead><tbody>';
     foreach ($rows as $row) {
@@ -97,8 +109,7 @@ function generateTallyInvoiceCopy(array $u): never {
     }
     $reference=(string)$source['voucher_number'];
     $safeReference=substr(trim(preg_replace('/[^A-Za-z0-9._-]+/','-',$reference),'.-_'),0,100)?:'voucher-'.$id;
-    $pdf=renderBusinessPdf(static function() use($paper): void { echo $paper; },'Invoice copy '.$reference,$reference,
-        '.invoice-caption{padding:8pt 0;color:#405866} .qdl-lines{margin:5pt 0 10pt} h2{font-size:12pt} .invoice-total{padding:8pt;background:#e8f2f0;text-align:right;font-size:12pt}');
+    $pdf=renderBusinessPdf(static function() use($paper): void { echo $paper; },'Invoice copy '.$reference,$reference,TALLY_INVOICE_COPY_CSS);
     storeInvoicePdf((int)$u['org'],fn()=>businessJob($u,$id,'bill',true),(int)$u['id'],'Azenta-Invoice-Copy-'.$safeReference.'.pdf',$pdf,$snapshot);
     notice('Invoice PDF generated. Open it or create a customer link.');
     jump('bill',$id);
