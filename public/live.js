@@ -523,7 +523,7 @@ document.addEventListener('click', async event => {
             select.replaceChildren(placeholder);
             if (original.some(([, value]) => value === '0')) select.add(new Option('None', '0'));
             for (const item of items) {
-              select.add(new Option([item.name, item.sku, item.source].filter(Boolean).join(' · '), item.id));
+              select.add(new Option([item.name, item.sku, item.sourceLabel || item.source].filter(Boolean).join(' · '), item.id));
             }
             if (current?.value && ![...select.options].some(option => option.value === current.value)) {
               select.add(new Option(current.text, current.value));
@@ -543,6 +543,21 @@ document.addEventListener('click', async event => {
       (node.matches('[data-catalog-picker]') || node.querySelector('[data-catalog-picker]'))))) setup();
   }).observe(document.body, {childList: true, subtree: true});
 })();
+document.documentElement.classList.add('assignee-search-ready');
+document.addEventListener('input', event => {
+  const label = event.target.closest?.('[data-assignee-search]');
+  if (!label) return;
+  const fieldset = label.closest('fieldset');
+  const query = event.target.value.trim().toLocaleLowerCase();
+  let matches = 0;
+  for (const member of fieldset.querySelectorAll('[data-assignee]')) {
+    const matched = member.textContent.toLocaleLowerCase().includes(query);
+    if (matched) matches++;
+    member.hidden = !matched && !member.querySelector('input').checked;
+  }
+  fieldset.querySelector('[data-assignee-status]').textContent = query && !matches ? 'No teammates match.' : '';
+});
+
 function openBusinessSection() {
   const anchor = document.getElementById(window.location.hash.slice(1));
   if (!anchor?.matches('details.drawer')) return;

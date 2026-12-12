@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 
-const BUSINESS_SOURCES=['tally'=>'Tally','odoo'=>'Odoo','zoho'=>'Zoho Books','manual'=>'Manual'];
+const CONTACT_IMPORT_SOURCES=['spreadsheet'=>'Spreadsheet','phonebook'=>'Phone contacts','google'=>'Google Contacts'];
+const BUSINESS_SOURCES=['tally'=>'Tally','odoo'=>'Odoo','zoho'=>'Zoho Books','manual'=>'Manual']+CONTACT_IMPORT_SOURCES;
 const CATALOG_TYPES=['customer'=>'Customer','vendor'=>'Vendor','product'=>'Product','contact'=>'Contact'];
 const BUSINESS_CURRENCIES=['INR','USD','EUR','GBP','AED','SGD','CAD','AUD'];
 const BUSINESS_CONTACT_CHANNELS=['call'=>'Call','whatsapp'=>'WhatsApp'];
@@ -232,7 +233,7 @@ function catalogExtraFields(string $kind): array {
     return $kind==='product'
         ? ['sku'=>'SKU','alias'=>'Alternate name','category'=>'Category','group'=>'Product group','unit'=>'Unit',
             'additional_units'=>'Additional units','hsn'=>'HSN','closing_balance'=>'Stock balance','opening_balance'=>'Opening stock','standard_selling_rate'=>'Standard selling rate','standard_cost_rate'=>'Standard cost rate','opening_rate'=>'Opening rate','opening_value'=>'Opening value','closing_value'=>'Closing value','closing_rate'=>'Closing rate','gst_applicable'=>'GST applicable','gst_type_of_supply'=>'GST supply type','gst_taxability'=>'GST taxability','gst_supply_classification'=>'GST classification','costing_method'=>'Costing method','valuation_method'=>'Valuation method']
-        : ['contact_person'=>'Contact person','contact_designation'=>'Designation','mailing_name'=>'Mailing name','gstin'=>'GSTIN','pan'=>'PAN','parent'=>'Ledger group',
+        : ['contact_company'=>'Company','contact_person'=>'Contact person','contact_designation'=>'Designation','mailing_name'=>'Mailing name','gstin'=>'GSTIN','pan'=>'PAN','parent'=>'Ledger group',
             'city'=>'City','state'=>'State','postal_code'=>'Postal code','country'=>'Country','website'=>'Website',
             'gst_registration_type'=>'GST registration type','mobile'=>'Mobile','landline'=>'Landline','fax'=>'Fax','credit_period'=>'Credit period','credit_limit'=>'Credit limit','bill_wise'=>'Bill-wise accounting','opening_balance'=>'Opening balance','closing_balance'=>'Closing balance','ledger_currency'=>'Ledger currency','company_registration'=>'Company registration (CIN)'];
 }
@@ -305,6 +306,15 @@ function latestCollectionUpdate(int $job): ?array {
     return ['id'=>(int)$event['id'],'recorded'=>$event['happened'],'author'=>$event['author_name']??'Former member',
         'outcome'=>$metadata['outcome']??'Follow-up recorded','method'=>$metadata['method']??'',
         'contact_at'=>$metadata['contact_at']??$event['happened'],'next_contact_at'=>$metadata['next_contact_at']??null];
+}
+
+function collectionFollowupDueCondition(): string {
+    return " AND j.balance>0 AND j.state NOT IN ('Paid','Balance unknown')
+        AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(j.attributes,'$.tally_outstanding_unconfirmed')),'false')<>'true'
+        AND (SELECT IF(JSON_TYPE(JSON_EXTRACT(e.metadata,'$.next_contact_at'))='STRING',
+            JSON_UNQUOTE(JSON_EXTRACT(e.metadata,'$.next_contact_at')),NULL)
+            FROM business_events e WHERE e.job=j.id AND e.event IN ('Collection follow-up','Payment promised','Contact remark recorded')
+            ORDER BY e.id DESC LIMIT 1)<=UTC_TIMESTAMP()";
 }
 
 function remindCollectionFollowups(): void {
@@ -568,11 +578,11 @@ function businessAction(array $u,string $op): never {
             allow(businessCanIssue($u,$job));
             businessExpected('selected_offer',(string)($job['selected_offer']??0));
             businessExpected('offer_revision',(string)businessOfferRevision($id));
-            $offer=one('SELECT o.id,o.unit_amount,c.name FROM business_offers o JOIN business_catalog c ON c.id=o.vendor WHERE o.job=? AND o.id=? AND o.valid_until>=?',[$id,number('offer'),indiaToday()]);
+            $offer=one('SELECT o.id,o.unit_amount+o.unit_extra_cost AS total_unit_cost,c.name FROM business_offers o JOIN business_catalog c ON c.id=o.vendor WHERE o.job=? AND o.id=? AND o.valid_until>=?',[$id,number('offer'),indiaToday()]);
             if (!$offer) fail('Choose an offer that is still valid.');
             if ((int)$job['selected_offer']!==(int)$offer['id']) {
                 query('UPDATE business_jobs SET selected_offer=? WHERE id=?',[$offer['id'],$id]);
-                businessEvent($job,$actor,'Supplier offer selected',$offer['name'].' · '.$job['currency'].' '.businessAmount((int)$offer['unit_amount']).' per unit',metadata:['remark'=>field('details',2000,true)]);
+                businessEvent($job,$actor,'Supplier offer selected',$offer['name'].' · '.$job['currency'].' '.businessAmount((int)$offer['total_unit_cost']).' total cost per unit',metadata:['remark'=>field('details',2000,true)]);
             }
         } elseif ($op==='business_issue' && $kind==='quote') {
             allow(businessCanIssue($u,$job));

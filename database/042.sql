@@ -1,0 +1,1 @@
+ALTER TABLE business_offers ADD COLUMN unit_extra_cost BIGINT UNSIGNED NOT NULL DEFAULT 0;

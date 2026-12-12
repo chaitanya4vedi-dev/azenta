@@ -68,14 +68,15 @@ function saveBusinessOffer(array $job,int $actor): void {
     if ($normalized==='') fail('Enter a meaningful configuration or part number.');
     $hash=hash('sha256',$normalized);
     $unit=businessMoney(field('unit_amount'));
+    $extra=businessMoney(field('unit_extra_cost',20,true)?:'0',true);
     $valid=day('valid_until');
     $metadata=businessRemarkMetadata(isset($_POST['method'])?choice('method',BUSINESS_REMARK_METHODS):'Phone','Offer received');
     $notes=field('details',4000,true);
-    $different=$valid>=indiaToday() && one('SELECT id FROM business_offers WHERE job=? AND vendor=? AND spec_hash=? AND unit_amount<>? AND valid_until>=DATE(UTC_TIMESTAMP() + INTERVAL 330 MINUTE) LIMIT 1',[$jobId,$vendor['id'],$hash,$unit]);
-    query('INSERT INTO business_offers(job,vendor,author,unit_amount,specs,spec_hash,valid_until,lead_time,note,created) VALUES(?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
-        [$jobId,$vendor['id'],$actor,$unit,$specs,$hash,$valid,field('lead',180,true),$notes]);
+    $different=$valid>=indiaToday() && one('SELECT id FROM business_offers WHERE job=? AND vendor=? AND spec_hash=? AND (unit_amount<>? OR unit_extra_cost<>?) AND valid_until>=? LIMIT 1',[$jobId,$vendor['id'],$hash,$unit,$extra,indiaToday()]);
+    query('INSERT INTO business_offers(job,vendor,author,unit_amount,unit_extra_cost,specs,spec_hash,valid_until,lead_time,note,created) VALUES(?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+        [$jobId,$vendor['id'],$actor,$unit,$extra,$specs,$hash,$valid,field('lead',180,true),$notes]);
     businessEvent($job,$actor,$different?'Vendor price discrepancy':'Vendor offer recorded',
-        $vendor['name'].' · '.$job['currency'].' '.businessAmount($unit).' per unit',
+        $vendor['name'].' · '.$job['currency'].' '.businessAmount($unit+$extra).' total cost per unit',
         metadata:$metadata+['company_contact'=>$vendor['name'],'remark'=>$notes,'request'=>$request]);
     if ($different) addAlerts(platformRecipients(),'operations','Vendor price discrepancy','/?p=operations','Same vendor and configuration reported different active prices.');
     if ($different) query("INSERT INTO operational_incidents(fingerprint,component,first_seen,last_seen,last_notified) VALUES(?,'Vendor price discrepancy',UTC_TIMESTAMP(),UTC_TIMESTAMP(),UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE last_seen=VALUES(last_seen),occurrences=occurrences+1,resolved=NULL",
@@ -161,7 +162,7 @@ function issueBusinessQuote(array $u,array $job): int {
     if (!$offer && $custom==='') fail('Choose a vendor offer or enter a selling price.');
     $tax=businessMoney(field('tax_rate',7,true)?:'0',true);
     if ($tax>10000) fail('Tax must be between 0 and 100%.');
-    $cost=(int)($offer['unit_amount']??0);
+    $cost=(int)($offer['unit_amount']??0)+(int)($offer['unit_extra_cost']??0);
     $unit=$custom!==''?businessMoney($custom):intdiv($cost*(10000+$markup)+5000,10000);
     $specs=field('customer_specs',1500,true)?:($offer['specs']??$product['details']);
     $lines=[quoteLine($product['name'],$specs,$unit,number('quantity'),field('hsn',8,true),field('unit_label',24,true))];
