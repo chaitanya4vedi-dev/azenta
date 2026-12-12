@@ -821,7 +821,7 @@ assert post_tally(company, 200, payload=json.dumps([missing_pdf,history_marker])
 for _ in range(2):
     subprocess.run(["php", "bin/workspace-jobs.php", "--invoice-pdf-only"], check=True)
 auto_path = unescape(re.search(r'href="(/\?p=bill&amp;id=\d+)"[^>]*>\s*Scheduled voucher PDF',
-                               admin.request("/?p=bills&company=" + company))[1])
+                               admin.request("/?p=bills&filter=all&company=" + company))[1])
 auto_page = admin.request(auto_path)
 assert auto_page.count('name=Azenta-Invoice-Copy-AUTO-PDF-01.pdf') == 1 and "Generated from Tally data" in auto_page
 admin.post("/?p=companies&company=" + company, "business_tally_revoke", company_id=company)
