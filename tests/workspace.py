@@ -987,6 +987,8 @@ assert employee.request(download).encode() == invoice_pdf
 outside.request(download, expected=404)
 assert "invoice.pdf" in employee.request(bill_path, headers=android)
 share_page = employee.post(bill_path, "business_invoice_share", invoice_file_id=invoice_file)
+assert "24-hour customer link created." in share_page
+assert f'id="invoice-document-{invoice_file}"' in share_page
 key = re.search(r'p=invoice_shared_pdf(?:&amp;|&)key=([a-f0-9]{64})', share_page)[1]
 customer_path = "/?p=invoice_shared_pdf&key=" + key
 assert Browser().request(customer_path).encode()==invoice_pdf

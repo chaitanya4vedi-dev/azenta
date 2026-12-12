@@ -76,7 +76,10 @@ function workspaceRole(array $account,?int $owner): string {
     return ($account['designation']??'')==='Director'?'Director':$account['role'];
 }
 function signedIn(int $id): void { session_regenerate_id(true); $_SESSION=['uid'=>$id,'version'=>one('SELECT pass FROM users WHERE id=?',[$id])['pass'],'csrf'=>bin2hex(random_bytes(32))]; }
-function jump(string $page='home',int $id=0): never { header('Location: /?p='.rawurlencode($page).($id?'&id='.$id:''),true,303); exit; }
+function jump(string $page='home',int $id=0,string $section=''): never {
+    header('Location: /?p='.rawurlencode($page).($id?'&id='.$id:'').($section!==''?'#'.rawurlencode($section):''),true,303);
+    exit;
+}
 function notice(string $text): void { $_SESSION['notice']=$text; }
 function allow(bool $ok): void { if (!$ok) fail('You do not have access to this action.'); }
 function txn(callable $fn): mixed { db()->beginTransaction(); try { $v=$fn(); db()->commit(); return $v; } catch(Throwable $e){ db()->rollBack(); throw $e; } }

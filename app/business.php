@@ -77,7 +77,7 @@ function attachInvoiceFile(array $u): never {
     storeInvoicePdf((int)$u['org'],fn()=>businessJob($u,$jobId,'bill',true),(int)$u['id'],$file['filename'],$pdf);
     register_shutdown_function('dispatchAfterResponse',(int)$u['org']);
     notice('Invoice PDF available to the collections team.');
-    jump('bill',$jobId);
+    jump('bill',$jobId,'invoice-documents');
 }
 
 function storeInvoicePdf(int $org,callable $findJob,?int $author,string $filename,string $pdf,?string $snapshot=null): int {
@@ -132,8 +132,9 @@ function invoiceShareAction(array $u,bool $revoke): never {
     });
     if ($token===null) unset($_SESSION['invoice_shares'][$id]);
     else $_SESSION['invoice_shares'][$id]=$token;
+    notice($revoke?'Customer link revoked.':'24-hour customer link created.');
     register_shutdown_function('dispatchAfterResponse',(int)$u['org']);
-    jump('bill',$jobId);
+    jump('bill',$jobId,'invoice-document-'.$id);
 }
 
 function sharedInvoiceFile(): never {
