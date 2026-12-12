@@ -15,7 +15,7 @@ function permittedCompanyProfiles(array $u): array {
 }
 
 function businessCompany(int $org,int $company,bool $withLogo=false): array {
-    $columns=$withLogo?'*':'company,name,address,tax_id,font,logo_mime,tally_key_hash,profile_email,profile_phone,website,registration,signatory,stamp_mime,tally_details';
+    $columns=$withLogo?'*':'company,name,address,tax_id,font,logo_mime,tally_key_hash,profile_email,profile_phone,website,registration,signatory,stamp_mime,tally_details,tally_received_at';
     $row=one("SELECT $columns FROM business_companies WHERE org=? AND company=?",[$org,$company]);
     if ($row) return $row;
     $workspace=$company===0?one('SELECT name FROM organizations WHERE id=?',[$org]):null;

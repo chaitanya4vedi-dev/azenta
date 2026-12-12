@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS invoice_file_shares (
+ file BIGINT PRIMARY KEY,
+ token_hash CHAR(64) NOT NULL UNIQUE,
+ expires DATETIME NOT NULL,
+ FOREIGN KEY(file) REFERENCES invoice_files(id) ON DELETE CASCADE
+);

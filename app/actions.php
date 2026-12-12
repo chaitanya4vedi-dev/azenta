@@ -128,6 +128,8 @@ function action(): never {
         jump('operations');
     }
     if ($u['expires']<indiaToday()) fail('Your workspace is read-only. Contact the license administrator for renewal.');
+    if ($op==='business_invoice_file') attachInvoiceFile($u);
+    if ($op==='business_invoice_share'||$op==='business_invoice_revoke') invoiceShareAction($u,$op==='business_invoice_revoke');
     if (str_starts_with($op,'business_')) businessAction($u,$op);
     if ($op==='conference_token') issueConferenceToken($u,number('meeting'));
     if ($op==='rsvp') rsvp($u);
@@ -139,25 +141,7 @@ function action(): never {
         query('INSERT INTO objectives(org,title,owner,due,target,unit) VALUES(?,?,?,?,?,?)',[$u['org'],field('title'),$owner,day('due'),number('target'),field('unit',50)]);
         jump('objective',(int)db()->lastInsertId());
     }
-    if ($op==='message') {
-        $recipient=number('recipient',0); validatePeer($u,$recipient);
-        $nonce=field('nonce',32); if (!preg_match('/^[a-f0-9]{32}$/D',$nonce)) fail('Reload the conversation and try again.');
-        $body=field('body',4000);
-        try {
-            txn(function() use($u,$recipient,$nonce,$body) {
-                // Commit message IDs in order within each workspace so incremental readers cannot skip a late commit.
-                one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$u['org']]);
-                query('INSERT INTO messages(org,author,recipient,nonce,body,created) VALUES(?,?,?,?,?,?)',[$u['org'],$u['id'],$recipient?:null,$nonce,$body,gmdate('Y-m-d H:i:s')]);
-            });
-            register_shutdown_function('dispatchAfterResponse',(int)$u['org'],$recipient,$u);
-        } catch(PDOException $e) {
-            $saved=$e->getCode()==='23000'?one('SELECT recipient,body FROM messages WHERE author=? AND nonce=?',[$u['id'],$nonce]):null;
-            if (!$saved) throw $e;
-            if ((int)$saved['recipient']!==$recipient || $saved['body']!==$body) fail('This send was already used for another message. Try again.');
-        }
-        if (($_SERVER['HTTP_ACCEPT']??'')==='application/json') { header('Content-Type: application/json'); echo json_encode(['nonce'=>bin2hex(random_bytes(16))]); exit; }
-        jump('chat',$recipient);
-    }
+    if (in_array($op,['message','chat_file_send'],true)) chatSend($u,$op==='chat_file_send');
     if (in_array($op,['meeting','meeting_reschedule','meeting_cancel'],true)) changeMeeting($u,$op);
     if ($op==='minutes') saveMeetingMinutes($u);
     if ($op==='task_comment') {

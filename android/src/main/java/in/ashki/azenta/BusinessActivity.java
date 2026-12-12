@@ -43,7 +43,8 @@ public final class BusinessActivity extends Activity {
     private static final Set<String> PAGES = new HashSet<>(Arrays.asList(
             "business", "bills", "bill", "quotes", "quote", "quote_create", "quote_document", "quote_logo", "team",
             "business_search", "catalog", "catalog_item", "imports", "import_template", "companies", "activity", "privacy",
-            "privacy_cases", "privacy_case", "privacy_queue", "notifications", "operations", "platform", "employee_profile"));
+            "privacy_cases", "privacy_case", "privacy_queue", "notifications", "operations", "platform", "employee_profile",
+            "chat_files", "chat_file", "invoice_file"));
     private static final Set<String> NATIVE_DESTINATIONS = new HashSet<>(Arrays.asList(
             "chat", "objective", "task_discussion", "meetings", "app_update"));
     private WebView web;
@@ -160,6 +161,10 @@ public final class BusinessActivity extends Activity {
                     }
                     return true;
                 }
+                if ("chat_file".equals(page) || "invoice_file".equals(page)) {
+                    if (userNavigation && cookie != null) downloadWorkspaceFile(target, cookie);
+                    return true;
+                }
                 if ("import_template".equals(page) && cookie != null) {
                     DownloadManager.Request download = new DownloadManager.Request(target)
                             .addRequestHeader("Cookie", cookie)
@@ -233,6 +238,25 @@ public final class BusinessActivity extends Activity {
     }
 
     private int dp(int pixels) { return Math.round(pixels * getResources().getDisplayMetrics().density); }
+
+    private void downloadWorkspaceFile(Uri target, String cookie) {
+        String name = target.getQueryParameter("name");
+        if (name == null) name = "Azenta attachment";
+        name = name.replaceAll("[^a-zA-Z0-9._ -]", "_");
+        if (name.length() > 180) name = name.substring(name.length() - 180);
+        if (name.trim().isEmpty() || ".".equals(name) || "..".equals(name)) name = "Azenta attachment";
+        DownloadManager.Request download = new DownloadManager.Request(target)
+                .addRequestHeader("Cookie", cookie)
+                .setTitle(name)
+                .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS,
+                        System.currentTimeMillis() + "-" + name)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+        try {
+            getSystemService(DownloadManager.class).enqueue(download);
+        } catch (RuntimeException error) {
+            Toast.makeText(this, "Attachment download is unavailable.", Toast.LENGTH_SHORT).show();
+        }
+    }
 
     private static boolean sameOrigin(Uri url) {
         return "https".equals(url.getScheme()) && "azenta.ashki.in".equals(url.getHost())

@@ -268,7 +268,16 @@ function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?st
                 if ($rates) $entry['rates']=$rates;
                 if ($entry) $taxDetails[]=$entry;
             }
+            $hsnHistory=[];
+            foreach ($node->xpath('./HSNDETAILS.LIST')?:[] as $detail) {
+                $code=tallyTag($detail,['HSNCODE','HSN']);
+                if (!preg_match('/^(?:\d{4}|\d{6}|\d{8})$/D',$code)) continue;
+                try { $date=importDate(tallyTag($detail,['APPLICABLEFROM']),'HSN effective date'); }
+                catch (InputError) { continue; }
+                $hsnHistory[]=['code'=>$code,'applicable_from'=>$date,'description'=>tallyTag($detail,['HSNDESCRIPTION'])];
+            }
             if ($name!=='') $records[]=['kind'=>'product']+$product+tallyDetailFields($node,TALLY_STOCK_DETAILS+TALLY_STOCK_EXTRA)
+                +($hsnHistory?['hsn_history'=>$hsnHistory]:[])
                 +($taxDetails?['gst_rate_history'=>$taxDetails]:[]);
         }
     }
@@ -391,7 +400,10 @@ function tallyVoucherRows(SimpleXMLElement $xml,string $currency,array $types=[]
                         'party_country'=>'CountryOfResidence','party_gst_registration_type'=>'GSTRegistrationType',
                         'dispatch_date'=>'BasicShippingDate','purchase_order'=>'BasicPurchaseOrderNo',
                         'payment_terms'=>'BasicDueDateOfPymt','e_invoice_irn'=>'IRN','e_invoice_ack_number'=>'IRNAckNo',
-                        'e_invoice_ack_date'=>'IRNAckDate','e_way_bill_number'=>'EWayBillNumber','e_way_bill_date'=>'EWayBillDate'])
+                        'e_invoice_ack_date'=>'IRNAckDate','e_way_bill_number'=>'EWayBillNumber','e_way_bill_date'=>'EWayBillDate',
+                        'transaction_effective_date'=>'EffectiveDate','purchase_order_date'=>'BasicOrderDate',
+                        'source_created_date'=>'CreatedDate','source_created_time'=>'CreatedTime',
+                        'source_altered_date'=>'AlteredDate','source_altered_time'=>'AlteredTime'])
                     +tallyDetailFields($allocated,['bill_credit_period'=>'BillCreditPeriod'])
                     +tallyVoucherAddresses($voucher)
                     +(strcasecmp($sourceType,$voucherType)!==0?['voucher_type_name'=>$sourceType]:[]);
@@ -506,12 +518,31 @@ function importBusinessRows(int $org,?int $actor,string $source,array $records,b
                 $changes['bill']=($changes['bill']??0)+1;
             }
         }
+        if ($source==='tally') recordTallyReceiptDates($org,$company,$catalog,$bills);
         query('INSERT INTO business_imports(org,company,author,source,row_count,tally_mode,created) VALUES(?,?,?,?,?,?,UTC_TIMESTAMP())',[$org,$company,$actor,$source,count($records),$tallyMode]);
         if ($records) advanceBusinessWorkspace($org);
         if ($changes) notifyAccountingBatch($org,$company,$profile['name'],$changes);
         if ($receipt!==null) query('INSERT INTO accounting_ingress(org,company,digest,received,row_count) VALUES(?,?,?,UTC_TIMESTAMP(),?)',[$org,$company,$receipt,count($records)]);
         return count($records);
     });
+}
+
+function recordTallyReceiptDates(int $org,int $company,array $catalog,array $bills): void {
+    $byKind=[];
+    foreach ($catalog as $row) $byKind[$row['kind']][]=$row['external_id'];
+    if (isset($byKind['company'])) {
+        query('UPDATE business_companies SET tally_received_at=UTC_TIMESTAMP() WHERE org=? AND company=?',[$org,$company]);
+        unset($byKind['company']);
+    }
+    $byKind['bill']=array_column($bills,'external_id');
+    foreach ($byKind as $kind=>$references) {
+        $table=$kind==='bill'?'business_jobs':'business_catalog';
+        foreach (array_chunk($references,500) as $batch) {
+            $parameters=implode(',',array_fill(0,count($batch),'?'));
+            query("UPDATE $table SET tally_received_at=UTC_TIMESTAMP() WHERE org=? AND company=? AND kind=? AND source='tally' AND external_id IN ($parameters)",
+                [$org,$company,$kind,...$batch]);
+        }
+    }
 }
 
 function importTallyCompanyProfile(int $org,int $company,array $profile,array $row): bool {
@@ -610,7 +641,7 @@ function importCatalogRecord(int $org,string $source,array $row,int $company): b
     }
     if ($current && $source==='tally') {
         $attributes=json_decode($current['attributes'],true,512,JSON_THROW_ON_ERROR);
-        $supplemental=$row['kind']==='product'?(TALLY_STOCK_DETAILS+TALLY_STOCK_EXTRA+['gst_rate_history'=>true]):(TALLY_PARTY_DETAILS+TALLY_PARTY_EXTRA+['billing_address'=>true]);
+        $supplemental=$row['kind']==='product'?(TALLY_STOCK_DETAILS+TALLY_STOCK_EXTRA+['gst_rate_history'=>true,'hsn_history'=>true]):(TALLY_PARTY_DETAILS+TALLY_PARTY_EXTRA+['billing_address'=>true]);
         $row+=array_intersect_key($attributes,$supplemental);
     }
     $effective=array_replace($row,json_decode($current['overrides']??'{}',true,512,JSON_THROW_ON_ERROR));

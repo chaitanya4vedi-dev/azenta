@@ -734,3 +734,10 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
   .record-lines .record-line-label { display:block;color:var(--command-muted);font-size:.85rem; }
   .record-lines td:not(:first-child)>span:last-child { text-align:end; }
 }
+.chat-file { display:inline-flex; align-items:center; min-height:44px; padding:.4rem .7rem; margin-top:.3rem; border:1px solid var(--line); overflow-wrap:anywhere; font-weight:700; }
+@media screen {
+  *, *::before, *::after { border-radius:0 !important; }
+  :root { font-size:15px; }
+  .content.embedded { max-width:none; }
+  .embedded .intro h1 { font-size:clamp(1.5rem,5.3vw,2rem); }
+}

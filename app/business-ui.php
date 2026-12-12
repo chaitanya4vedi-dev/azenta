@@ -403,18 +403,33 @@ function businessDetail(array $u,int $id,string $kind): void {
     if ($bill) {
         $source=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
         if ($job['invoice_date']) unset($source['invoice_date']);
+        $dates=['invoice_date'=>'Bill date','payment_due'=>'Payment due','transaction_effective_date'=>'Effective transaction date',
+            'source_reference_date'=>'Buyer reference date','purchase_order_date'=>'Purchase order date',
+            'dispatch_date'=>'Dispatch date','e_invoice_ack_date'=>'e-Invoice acknowledgement date','e_way_bill_date'=>'e-Way Bill date',
+            'source_created_date'=>'Created in Tally','source_created_time'=>'Tally creation time',
+            'source_altered_date'=>'Last modified in Tally','source_altered_time'=>'Tally modification time','tally_received_at'=>'Received by Azenta'];
+        $dateValues=['invoice_date'=>$job['invoice_date'],'payment_due'=>$job['due'],
+            'tally_received_at'=>$job['tally_received_at']?indiaTime($job['tally_received_at']).' IST':null]+$source;
+        foreach ($dates as $key=>$label) {
+            if (in_array($key,['source_created_time','source_altered_time','tally_received_at'],true) || empty($dateValues[$key])) continue;
+            try {
+                $date=importDate($dateValues[$key],$label);
+                if ($date) $dateValues[$key]=indiaDate($date);
+            } catch (InputError) {}
+        }
+        renderReportedFacts('Invoice dates', $dates, $dateValues);
         $invoiceGroups=[
             'Voucher and buyer'=>['voucher_number'=>'Voucher number','voucher_type'=>'Voucher direction',
-                'voucher_type_name'=>'Source voucher type','source_reference'=>'Buyer reference','source_reference_date'=>'Buyer reference date',
+                'voucher_type_name'=>'Source voucher type','source_reference'=>'Buyer reference',
                 'purchase_order'=>'Purchase order','party_mailing_name'=>'Buyer name','party_state'=>'Party state',
                 'party_country'=>'Party country','buyer_address'=>'Buyer address','voucher_address'=>'Voucher address'],
             'Tax and compliance'=>['party_gstin'=>'Party GSTIN','place_of_supply'=>'Place of supply',
                 'party_gst_registration_type'=>'GST registration type','e_invoice_irn'=>'Invoice reference number',
-                'e_invoice_ack_number'=>'e-Invoice acknowledgement','e_invoice_ack_date'=>'e-Invoice acknowledgement date'],
+                'e_invoice_ack_number'=>'e-Invoice acknowledgement'],
             'Payment terms'=>['payment_terms'=>'Terms from source','bill_credit_period'=>'Bill credit period'],
             'Dispatch and transport'=>['consignee'=>'Consignee','destination'=>'Destination','carrier'=>'Carrier',
                 'dispatch_document'=>'Dispatch document','transport_document'=>'Transport document','vehicle_number'=>'Vehicle number',
-                'dispatch_date'=>'Dispatch date','e_way_bill_number'=>'e-Way Bill number','e_way_bill_date'=>'e-Way Bill date'],
+                'e_way_bill_number'=>'e-Way Bill number'],
         ];
         foreach ($invoiceGroups as $heading=>$fields) renderReportedFacts($heading,$fields,$source);
         if (isset($source['lines']) && is_array($source['lines']) && $source['lines']) {
@@ -452,6 +467,40 @@ function businessDetail(array $u,int $id,string $kind): void {
         if ($source) echo '<details><summary>Invoice source details</summary><pre class="source-data">'.h(json_encode($source,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)).'</pre></details>';
     }
     echo '</section></div>';
+    if ($bill) {
+        panel('Invoice documents');
+        $files=rows('SELECT f.id,f.filename,f.created,f.author,s.token_hash,s.expires FROM invoice_files f
+            LEFT JOIN invoice_file_shares s ON s.file=f.id WHERE f.job=? ORDER BY f.id DESC',[$id]);
+        foreach ($files as $file) {
+            $fileId=(int)$file['id'];
+            echo '<a class="goalrow" href="/?p=invoice_file&amp;id='.$fileId.'&amp;name='.rawurlencode($file['filename']).'"><strong>'.h($file['filename']).'</strong><small>'.h(($file['author']===null?'Tally export · ':'Attached · ').indiaTime($file['created']).' IST').'</small></a>';
+            if (!$canContact) continue;
+            $active=$file['expires'] && $file['expires']>gmdate('Y-m-d H:i:s');
+            $token=$_SESSION['invoice_shares'][$fileId]??'';
+            if ($active && $token!=='' && hash_equals($file['token_hash'],hash('sha256',$token))) {
+                $url='https://azenta.ashki.in/?p=invoice_shared_pdf&key='.$token;
+                copyableValue('Invoice PDF link',$url,'Copy invoice link');
+                $body=rawurlencode('Invoice '.$job['title']."\n".$url);
+                $routes=$party?businessContactRoutes($party):[];
+                echo '<div class="business-work-links">';
+                if (isset($routes['Email'])) echo '<a href="'.h($routes['Email'].'?subject='.rawurlencode('Invoice '.$job['title']).'&body='.$body).'">Draft invoice email</a>';
+                if (isset($routes['WhatsApp'])) echo '<a href="'.h($routes['WhatsApp'].'?text='.$body).'">Draft WhatsApp message</a>';
+                echo '</div>';
+            }
+            if ($active) echo '<p class="command-muted">Anyone with the link can download this PDF until '.h(indiaTime($file['expires'])).' IST.</p>';
+            $fields=['invoice_file_id'=>$fileId,'share_revision'=>$file['token_hash']??''];
+            form('business_invoice_share',$fields);
+            endform($active?'Replace customer link':'Create 24-hour customer link');
+            if ($active) { form('business_invoice_revoke',$fields); endform('Revoke customer link'); }
+        }
+        if (!$files) echo '<p class="empty">No invoice PDF has been attached.</p>';
+        if (businessWritable($u) && businessLead($u)) {
+            form('business_invoice_file',['job'=>$id],true);
+            echo '<label>Invoice PDF<input type="file" required name="invoice_file" accept="application/pdf,.pdf"></label>';
+            endform('Attach invoice PDF');
+        }
+        echo '</section>';
+    }
     if (businessWritable($u) && businessLead($u)) {
         drawer('Manage assignments'); form('business_assign',['job'=>$id,'kind'=>$kind,'assignment_revision'=>assignmentRevision(array_column($members,'id'),(bool)$job['assignees_can_issue'])]);
         businessAssignmentFields($u,$company,array_map('intval',array_column($members,'id')));
@@ -459,6 +508,10 @@ function businessDetail(array $u,int $id,string $kind): void {
         endform('Save assignments'); echo '</details>';
     }
     if ($bill && businessWritable($u) && businessCanWork($u,$job)) {
+        drawer('Add an invoice team note');
+        form('business_invoice_note',['job'=>$id,'kind'=>'bill','request_id'=>bin2hex(random_bytes(16))]);
+        area('Note for your team','details');
+        endform('Post team note'); echo '</details>';
         if (!in_array($job['state'],['Paid','Balance unknown'],true)) {
             echo '<details class="drawer" id="collection-remark"><summary>Add collection remark</summary>';
             form('business_followup',['job'=>$id,'kind'=>'bill','timezone'=>'Asia/Kolkata','commitment_revision'=>paymentCommitmentRevision($job),'request_id'=>bin2hex(random_bytes(16))]);
@@ -735,6 +788,7 @@ function businessCatalogPage(array $u,int $id=0): void {
         businessRefreshMarker('catalog_item',$id,businessWorkspaceRevision((int)$u['org']));
         echo '<section class="panel catalog-detail" data-refresh-section="catalog-detail"><header><h2>'.($record['kind']==='product'?'Product details':'Contact details').'</h2><span class="catalog-source">'.h(BUSINESS_SOURCES[$record['source']]).'</span></header>';
         $attributes=json_decode($record['attributes'],true,512,JSON_THROW_ON_ERROR);
+        if ($record['tally_received_at']) echo '<p class="command-muted">Received from Tally '.h(indiaTime($record['tally_received_at'])).' IST</p>';
         $fields=catalogExtraFields($record['kind']);
         $product=$record['kind']==='product';
         if (!$product) {
@@ -759,6 +813,17 @@ function businessCatalogPage(array $u,int $id=0): void {
             $remaining=array_diff_key($remaining,$group);
         }
         if (renderReportedFacts('Other reported fields',$remaining,$attributes)) $hasFacts=true;
+        if ($product && !empty($attributes['hsn_history']) && is_array($attributes['hsn_history'])) {
+            $hasFacts=true;
+            echo '<h3>HSN history from Tally</h3><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Effective from</th><th scope="col">HSN</th><th scope="col">Description</th></tr></thead><tbody>';
+            foreach ($attributes['hsn_history'] as $entry) {
+                if (!is_array($entry) || !is_string($entry['code']??null)) continue;
+                $from=is_string($entry['applicable_from']??null)?indiaDate($entry['applicable_from']):'—';
+                $description=is_string($entry['description']??null)?$entry['description']:'';
+                echo '<tr><td>'.h($from).'</td><td>'.h($entry['code']).'</td><td>'.h($description).'</td></tr>';
+            }
+            echo '</tbody></table></div>';
+        }
         if ($record['kind']==='product' && !empty($attributes['gst_rate_history']) && is_array($attributes['gst_rate_history'])) {
             echo '<h3>GST rate history from Tally</h3><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Effective from</th><th scope="col">Component</th><th scope="col">Reported rate</th></tr></thead><tbody>';
             foreach ($attributes['gst_rate_history'] as $entry) {
@@ -887,6 +952,7 @@ function companySettingsPage(array $u): void {
     $tallyFacts=json_decode($profile['tally_details']??'{}',true,512,JSON_THROW_ON_ERROR);
     if ($tallyFacts) {
         panel('Company details from Tally');
+        if (!empty($profile['tally_received_at'])) echo '<p class="command-muted">Received from Tally '.h(indiaTime($profile['tally_received_at'])).' IST</p>';
         echo '<dl class="accounting-facts catalog-facts">';
         foreach (TALLY_COMPANY_FACTS as $key=>$label) {
             $value=$tallyFacts[$key]??'';

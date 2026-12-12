@@ -47,6 +47,10 @@ Tally XML also supports Ledger and Stock Item exports, standard Sales/Purchase v
 
 Enable PHP SimpleXML and DOM for XML and PHP Zip for XLSX. Keep uploads in the existing private documents directory. Preserve leading zeroes in IDs, SKUs and phone numbers by exporting these columns as text.
 
+Export an individual voucher as a PDF in TallyPrime and attach it from **Invoice documents** on the corresponding Azenta bill. The attachment stays with that invoice when records are refreshed. Assigned staff can prepare or revoke a 24-hour customer link, draft a message with the link, record **Invoice copy sent**, and discuss the bill in its team notes. Invoice dates show the bill, due, and additional dates supplied by Tally alongside the latest successful receipt in Azenta.
+
+For scheduled PDF delivery, set `invoice_pdf_directory` in a company-scoped private workstation configuration. Put original Tally exports in that directory under their XML voucher GUID followed by `.pdf`. Matching applies to any invoice date. Each automatic run sends up to 20 new or changed PDFs, each up to 12 MB. It retains the original files and records acknowledgements beside the private configuration. Azenta attaches a PDF only when the GUID matches exactly one invoice in that company. Missing or ambiguous vouchers remain deferred; use the structured backfill before submitting the corresponding PDFs. The XML connector imports voucher data; Tally or an operator must produce the source PDF.
+
 Use **Search workspace** on the web or the magnifier on Android to find matching products and SKUs, company names, visible teammates and business records. Pricing and collection forms let you search their existing customer, vendor or product fields before selecting a record. A Tally connection reads supported fields from the selected company. It does not create Azenta login accounts from payroll data.
 
 ### Set up and import for two companies
@@ -94,6 +98,10 @@ The privacy notice is available before sign-in and requires acknowledgment on ne
 ## Chat and Android notifications
 
 Foreground chat uses incremental authenticated requests, retries with a per-message idempotency key, and fetches older history on demand. Optional Pusher Channels credentials enable private WebSocket signals on the web. Android uses FCM to accelerate incoming chat and inbox refreshes. Open conversations check for updates every 2.5 seconds when a signal is delayed or unavailable.
+
+Workspace members can attach files in workspace chat or a direct conversation. In Android, open **Conversation files**. Azenta accepts one attachment per message with limits of 24 MB for PDF, modern Office and text files, 12 MB for supported photos, and 48 MB for supported videos. Files are stored in private document storage, and access follows the message’s conversation. For the full limits on hosted installations, enable PHP Fileinfo and Zip, set `upload_max_filesize` to at least `48M`, and set `post_max_size` and the web server request limit to at least `50M`.
+
+If Play Protect blocks an Android build, record the exact warning, Android version, install source, package version and APK SHA-256. Compare the affected APK with the signed CI artifact, review its permissions and dependencies, and use Google's Play Protect appeal when a classification appears incorrect. Verify a candidate on the affected device with Play Protect enabled before distribution. Use an approved Google Play testing or distribution track where available. A successful signature or emulator check does not establish Play Protect approval.
 
 The MilesWeb PHP application and MySQL-compatible database store accounts, objectives, tasks, messages, documents, meetings and activity. The server sends a high-priority, data-only FCM signal with a generic alert type and routing metadata. Android posts the native alert immediately on receipt for the matching signed-in account. It then fetches missed events from Azenta’s authenticated inbox. Chat content stays in MySQL. On Android 13+, Azenta asks for notification permission after sign-in. Android manages separate work, chat and meeting channels.
 
