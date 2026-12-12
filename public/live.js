@@ -297,6 +297,84 @@ for (const scheduler of document.querySelectorAll('[data-meeting-scheduler]')) {
   updateReview();
 }
 
+if (navigator.userAgent.includes('AzentaBusiness/') && typeof HTMLDialogElement.prototype.showModal === 'function') {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'meeting-time-dialog';
+  dialog.setAttribute('aria-labelledby', 'workspace-date-title');
+  dialog.innerHTML = `<form method="dialog">
+    <h3 id="workspace-date-title">Choose date</h3>
+    <div class="meeting-time-entry">
+      <label>Day<select name="day"></select></label>
+      <label>Month<select name="month"></select></label>
+      <label>Year<input name="year" type="number" inputmode="numeric" min="1" max="9999" required></label>
+    </div>
+    <p role="alert" hidden></p>
+    <div class="meeting-dialog-actions">
+      <button type="button" class="meeting-secondary" data-cancel>Cancel</button>
+      <button type="submit">Set date</button>
+    </div>
+    <button type="button" class="meeting-secondary" data-clear hidden>Clear date</button>
+  </form>`;
+  const editor = dialog.querySelector('form');
+  const {day, month, year} = editor.elements;
+  const title = dialog.querySelector('h3');
+  const error = dialog.querySelector('[role="alert"]');
+  const clear = dialog.querySelector('[data-clear]');
+  const isoDate = document.createElement('input');
+  isoDate.type = 'date';
+  const padDay = (value) => String(value).padStart(2, '0');
+  for (let n = 1; n <= 31; n++) day.add(new Option(String(n), padDay(n)));
+  const monthLabel = new Intl.DateTimeFormat('en-IN', {timeZone:'UTC', month:'short'});
+  for (let n = 1; n <= 12; n++) month.add(new Option(monthLabel.format(Date.UTC(2000, n - 1, 1)), padDay(n)));
+  const indianDate = new Intl.DateTimeFormat('en-IN', {timeZone:'Asia/Kolkata', year:'numeric', month:'2-digit', day:'2-digit'});
+  let field;
+  document.body.append(dialog);
+
+  const openDate = (event) => {
+    const target = event.target;
+    if (!target.matches?.('input[type="date"]:enabled:not([readonly])') || dialog.open) return;
+    event.preventDefault();
+    field = target;
+    const today = Object.fromEntries(indianDate.formatToParts().map(({type, value}) => [type, value]));
+    const initial = field.value || field.min || [today.year, today.month, today.day].join('-');
+    [year.value, month.value, day.value] = initial.split('-');
+    title.textContent = field.labels?.[0]?.textContent.trim() || 'Choose date';
+    clear.hidden = field.required || !field.value;
+    error.hidden = true;
+    dialog.showModal();
+  };
+  document.addEventListener('click', openDate);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') openDate(event);
+  });
+  editor.addEventListener('input', () => { error.hidden = true; });
+  dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close());
+  const commit = (value) => {
+    const target = field;
+    dialog.close();
+    if (!target.isConnected || target.value === value) return;
+    target.value = value;
+    target.dispatchEvent(new Event('input', {bubbles:true}));
+    target.dispatchEvent(new Event('change', {bubbles:true}));
+  };
+  clear.addEventListener('click', () => commit(''));
+  editor.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const value = [String(year.valueAsNumber).padStart(4, '0'), month.value, day.value].join('-');
+    isoDate.min = field.min;
+    isoDate.max = field.max;
+    isoDate.step = field.step;
+    isoDate.defaultValue = field.defaultValue;
+    isoDate.value = value;
+    if (!isoDate.value || !isoDate.checkValidity()) {
+      error.textContent = isoDate.value ? isoDate.validationMessage : 'Choose a valid day for this month.';
+      error.hidden = false;
+      return;
+    }
+    commit(value);
+  });
+}
+
 const businessFeed = document.querySelector('[data-business-refresh]');
 if (businessFeed) {
   const {businessId, businessRefresh} = businessFeed.dataset;
