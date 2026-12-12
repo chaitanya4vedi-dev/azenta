@@ -1,7 +1,11 @@
 <?php
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') exit(1);
-foreach (['core','notifications','business','companies','push','releases','reporting'] as $module) require dirname(__DIR__).'/app/'.$module.'.php';
+foreach (['core','notifications','business','companies','push','releases','reporting','business-ui','quote-document','invoice-document'] as $module) require dirname(__DIR__).'/app/'.$module.'.php';
+if (in_array('--invoice-pdf-only',$argv,true)) {
+    backfillTallyInvoiceCopies();
+    exit;
+}
 if (!in_array('--release-only',$argv,true)) {
     remindUpcomingMeetings();
     remindWorkspaceLicenses();
@@ -33,3 +37,4 @@ if (!in_array('--release-only',$argv,true)) {
 
 announceAndroidRelease();
 dispatchPendingPush();
+if (!in_array('--release-only',$argv,true)) backfillTallyInvoiceCopies();

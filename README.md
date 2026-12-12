@@ -51,6 +51,8 @@ Export an individual voucher as a PDF in TallyPrime and attach it from **Invoice
 
 For scheduled PDF delivery, set `invoice_pdf_directory` in a company-scoped private workstation configuration. Put original Tally exports in that directory under their XML voucher GUID followed by `.pdf`. Matching applies to any invoice date. Each automatic run sends up to 20 new or changed PDFs, each up to 12 MB. It retains the original files and records acknowledgements beside the private configuration. Azenta attaches a PDF only when the GUID matches exactly one invoice in that company. Missing or ambiguous vouchers remain deferred; use the structured backfill before submitting the corresponding PDFs. The XML connector imports voucher data; Tally or an operator must produce the source PDF.
 
+The workspace scheduler prepares up to 12 invoice copies per run for synced Tally vouchers with no PDF. This covers historical and new invoices once the full voucher is available. Originals sort first on each invoice. Accounting imports shows how many Tally invoice records have a PDF. Generating a copy does not send a message or create a customer link.
+
 Use **Search workspace** on the web or the magnifier on Android to find matching products and SKUs, company names, visible teammates and business records. Pricing and collection forms let you search their existing customer, vendor or product fields before selecting a record. A Tally connection reads supported fields from the selected company. It does not create Azenta login accounts from payroll data.
 
 ### Set up and import for two companies

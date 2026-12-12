@@ -1,0 +1,1 @@
+ALTER TABLE invoice_files ADD COLUMN tally_original TINYINT(1) NOT NULL DEFAULT 0;
