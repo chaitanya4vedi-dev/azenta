@@ -1,10 +1,10 @@
 plugins {
-    id 'com.android.application' version '8.7.3'
+    id 'com.android.application' version '8.10.1'
     id 'org.jetbrains.kotlin.android' version '1.9.25'
 }
 android {
     namespace 'in.ashki.azenta'
-    compileSdk 35
+    compileSdk 36
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = '17' }
     sourceSets.main.res.srcDir(layout.buildDirectory.dir('generated/typography/res'))
@@ -30,7 +30,7 @@ android {
     defaultConfig {
         applicationId 'in.ashki.azenta'
         minSdk 26
-        targetSdk 35
+        targetSdk 36
         versionCode Integer.parseInt(System.getenv('AZENTA_VERSION_CODE') ?: '1')
         versionName '1.' + versionCode
     }
