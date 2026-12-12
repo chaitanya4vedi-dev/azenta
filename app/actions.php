@@ -129,6 +129,7 @@ function action(): never {
     }
     if ($u['expires']<indiaToday()) fail('Your workspace is read-only. Contact the license administrator for renewal.');
     if ($op==='business_invoice_file') attachInvoiceFile($u);
+    if ($op==='business_invoice_generate') generateTallyInvoiceCopy($u);
     if ($op==='business_invoice_share'||$op==='business_invoice_revoke') invoiceShareAction($u,$op==='business_invoice_revoke');
     if (str_starts_with($op,'business_')) businessAction($u,$op);
     if ($op==='conference_token') issueConferenceToken($u,number('meeting'));

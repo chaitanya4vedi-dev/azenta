@@ -10,6 +10,7 @@ require dirname(__DIR__).'/app/import-preview.php';
 require dirname(__DIR__).'/app/tally-ingress.php';
 require dirname(__DIR__).'/app/quotes.php';
 require dirname(__DIR__).'/app/quote-document.php';
+require dirname(__DIR__).'/app/invoice-document.php';
 require dirname(__DIR__).'/app/business-ui.php';
 require dirname(__DIR__).'/app/business-search.php';
 require dirname(__DIR__).'/app/privacy.php';

@@ -469,18 +469,28 @@ function businessDetail(array $u,int $id,string $kind): void {
     echo '</section></div>';
     if ($bill) {
         panel('Invoice documents');
-        $files=rows('SELECT f.id,f.filename,f.created,f.author,s.token_hash,s.expires FROM invoice_files f
+        $files=rows('SELECT f.id,f.filename,f.created,f.author,f.generated_snapshot,s.token_hash,s.expires FROM invoice_files f
             LEFT JOIN invoice_file_shares s ON s.file=f.id WHERE f.job=? ORDER BY f.id DESC',[$id]);
         foreach ($files as $file) {
             $fileId=(int)$file['id'];
-            echo '<a class="goalrow" href="/?p=invoice_file&amp;id='.$fileId.'&amp;name='.rawurlencode($file['filename']).'"><strong>'.h($file['filename']).'</strong><small>'.h(($file['author']===null?'Tally export · ':'Attached · ').indiaTime($file['created']).' IST').'</small></a>';
+            $documentSource=$file['generated_snapshot']!==null?'Generated from Tally data':($file['author']===null?'Original Tally export':'Attached PDF');
+            echo '<a class="goalrow" href="/?p=invoice_file&amp;id='.$fileId.'&amp;name='.rawurlencode($file['filename']).'"><strong>'.h($file['filename']).'</strong><small>'.h($documentSource.' · '.indiaTime($file['created']).' IST').'</small></a>';
             if (!$canContact) continue;
             $active=$file['expires'] && $file['expires']>gmdate('Y-m-d H:i:s');
             $token=$_SESSION['invoice_shares'][$fileId]??'';
             if ($active && $token!=='' && hash_equals($file['token_hash'],hash('sha256',$token))) {
                 $url='https://azenta.ashki.in/?p=invoice_shared_pdf&key='.$token;
                 copyableValue('Invoice PDF link',$url,'Copy invoice link');
-                $body=rawurlencode('Invoice '.$job['title']."\n".$url);
+                $message=['Hello,','Here is the PDF for invoice '.$job['title'].'.'];
+                if ($job['invoice_date']) $message[]='Invoice date: '.indiaDate($job['invoice_date']);
+                if (!$source || empty($source['tally_amount_estimated'])) {
+                    $message[]='Invoice amount: '.$job['currency'].' '.businessAmount((int)$job['amount']);
+                }
+                if ($job['due'] && !empty($job['balance']) && empty($source['tally_outstanding_unconfirmed'])) {
+                    $message[]='Due date: '.indiaDate($job['due']);
+                    $message[]='Outstanding: '.$job['currency'].' '.businessAmount((int)$job['balance']);
+                }
+                $body=rawurlencode(implode("\n",$message)."\n\n".$url);
                 $routes=$party?businessContactRoutes($party):[];
                 echo '<div class="business-work-links">';
                 if (isset($routes['Email'])) echo '<a href="'.h($routes['Email'].'?subject='.rawurlencode('Invoice '.$job['title']).'&body='.$body).'">Draft invoice email</a>';
@@ -493,11 +503,19 @@ function businessDetail(array $u,int $id,string $kind): void {
             endform($active?'Replace customer link':'Create 24-hour customer link');
             if ($active) { form('business_invoice_revoke',$fields); endform('Revoke customer link'); }
         }
-        if (!$files) echo '<p class="empty">No invoice PDF has been attached.</p>';
+        if (!$files) echo '<p class="empty">No invoice PDF is available yet.</p>';
+        if ($canContact && tallyInvoiceCopyReady($job,$source)) {
+            form('business_invoice_generate',['job'=>$id]);
+            endform('Generate PDF from Tally data');
+        } elseif (!$files && $job['source']==='tally') {
+            echo '<p class="command-muted">Once the full voucher syncs, you can generate a copy here.</p>';
+        }
         if (businessWritable($u) && businessLead($u)) {
+            if ($files) drawer('Attach another invoice PDF');
             form('business_invoice_file',['job'=>$id],true);
             echo '<label>Invoice PDF<input type="file" required name="invoice_file" accept="application/pdf,.pdf"></label>';
             endform('Attach invoice PDF');
+            if ($files) echo '</details>';
         }
         echo '</section>';
     }

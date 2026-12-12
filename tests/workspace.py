@@ -771,7 +771,9 @@ assert post_tally(company, 200, 1, payload=json.dumps([report,marker]).encode())
 assert "Workstation fixture invoice" not in admin.request("/?p=bills&company=" + company + "&filter=reconcile")
 history_marker = {"kind":"sync_status","external_id":"tally-history-v1"}
 history_bill = {key: value for key, value in json.loads(tally_payload)[0].items() if key not in ("balance", "due")}
-history_bill |= {"balance_unavailable":True,"details":"Backfilled voucher detail"}
+history_bill |= {"balance_unavailable":True,"details":"Backfilled voucher detail","invoice_date":"2026-12-01",
+                 "voucher_type":"sales","voucher_number":"INV-44",
+                 "lines":[{"name":"Tally invoice fixture line","quantity":"2 EA","hsn":"8471","rate":"40000","amount":"80000"}]}
 def sync_summary():
     page = admin.request("/?p=imports&company=" + company)
     return re.search(r"Accepted batches in the last 24 hours: ([\d,]+)", page).group(1)
@@ -799,6 +801,17 @@ assert upload_tally_pdf(0, 401)["error"]
 auto_invoice_pdf = upload_tally_pdf(company, 200)["document"]
 assert upload_tally_pdf(company, 200)["document"] == auto_invoice_pdf
 outside.request(f"/?p=invoice_file&id={auto_invoice_pdf}", expected=404)
+invoice_list = admin.request("/?p=bills&company=" + company)
+fixture_path = unescape(re.search(r'href="(/\?p=bill&amp;id=\d+)"[^>]*>\s*Workstation fixture invoice', invoice_list)[1])
+fixture_job = fixture_path.split("id=")[1]
+generated_page = admin.post(fixture_path, "business_invoice_generate", job=fixture_job)
+generated_id = re.search(r'p=invoice_file&amp;id=(\d+)&amp;name=Azenta-Invoice-Copy-INV-44.pdf', generated_page)[1]
+assert "Generated from Tally data" in generated_page and "Original Tally export" in generated_page
+retry_page = admin.post(fixture_path, "business_invoice_generate", job=fixture_job)
+assert retry_page.count("Azenta-Invoice-Copy-INV-44.pdf") == generated_page.count("Azenta-Invoice-Copy-INV-44.pdf")
+with admin.http.open(BASE + "/?p=invoice_file&id=" + generated_id, timeout=10) as response:
+    assert response.headers.get_content_type() == "application/pdf" and response.read().startswith(b"%PDF-")
+outside.request("/?p=invoice_file&id=" + generated_id, expected=404)
 admin.post("/?p=companies&company=" + company, "business_tally_revoke", company_id=company)
 assert post_tally(company, 401)["error"]
 print("Passed: one-time Tally key, company-specific sync and key revocation.")

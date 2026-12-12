@@ -212,8 +212,17 @@ function businessQuotePdf(array $row): never {
     $quote=json_decode($row['snapshot'],true,512,JSON_THROW_ON_ERROR);
     $reference=quoteReference((int)$row['id']);
     session_write_close();
-    $temp=sys_get_temp_dir().'/azenta-quote-'.bin2hex(random_bytes(10));
-    if (!mkdir($temp,0700)) throw new RuntimeException('Quotation PDF storage unavailable.');
+    $pdf=renderBusinessPdf(fn()=>printQuotePaper($row,$quote,null,true),'Quotation '.$reference,$reference);
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: attachment; filename="Azenta-Quotation-'.$reference.'.pdf"');
+    header('Content-Length: '.strlen($pdf));
+    echo $pdf;
+    exit;
+}
+
+function renderBusinessPdf(callable $printPaper,string $title,string $reference,string $extraStyles=''): string {
+    $temp=sys_get_temp_dir().'/azenta-document-'.bin2hex(random_bytes(10));
+    if (!mkdir($temp,0700)) throw new RuntimeException('PDF storage unavailable.');
     try {
         require_once dirname(__DIR__).'/vendor/autoload.php';
         $renderer=new Dompdf\Dompdf([
@@ -230,14 +239,14 @@ function businessQuotePdf(array $row): never {
             '@font-face{font-family:ManropePrint;src:url("'.$fontUrl.'Manrope-Bold.ttf");font-weight:700} '.$styles;
         ob_start();
         try {
-            printQuotePaper($row,$quote,null,true);
+            $printPaper();
             $paper=ob_get_contents();
         } finally {
             ob_end_clean();
         }
         $renderer->setPaper('A4','portrait');
-        $renderer->loadHtml('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Quotation '.h($reference).
-            '</title><style>'.$styles.'</style></head><body>'.$paper.'</body></html>','UTF-8');
+        $renderer->loadHtml('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>'.h($title).
+            '</title><style>'.$styles.$extraStyles.'</style></head><body>'.$paper.'</body></html>','UTF-8');
         $renderer->render();
         $canvas=$renderer->getCanvas();
         $font=$renderer->getFontMetrics()->getFont('ManropePrint','normal');
@@ -249,9 +258,5 @@ function businessQuotePdf(array $row): never {
         }
         rmdir($temp);
     }
-    header('Content-Type: application/pdf');
-    header('Content-Disposition: attachment; filename="Azenta-Quotation-'.$reference.'.pdf"');
-    header('Content-Length: '.strlen($pdf));
-    echo $pdf;
-    exit;
+    return $pdf;
 }

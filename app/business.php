@@ -80,24 +80,28 @@ function attachInvoiceFile(array $u): never {
     jump('bill',$jobId);
 }
 
-function storeInvoicePdf(int $org,callable $findJob,?int $author,string $filename,string $pdf): int {
+function storeInvoicePdf(int $org,callable $findJob,?int $author,string $filename,string $pdf,?string $snapshot=null): int {
     if (!str_starts_with($pdf,'%PDF-')) fail('Choose a valid invoice PDF.');
     $sha=hash('sha256',$pdf);
     $savedPath=null;
     try {
-        return txn(function() use($org,$findJob,$author,$filename,$pdf,$sha,&$savedPath): int {
+        return txn(function() use($org,$findJob,$author,$filename,$pdf,$sha,$snapshot,&$savedPath): int {
             $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
             if (!$workspace || !businessWritable($workspace)) fail('The workspace is read-only.');
             $job=$findJob();
+            if ($snapshot!==null) {
+                $existing=one('SELECT id FROM invoice_files WHERE job=? AND generated_snapshot=?',[$job['id'],$snapshot]);
+                if ($existing) return (int)$existing['id'];
+            }
             $existing=one('SELECT id FROM invoice_files WHERE job=? AND sha256=?',[$job['id'],$sha]);
             if ($existing) return (int)$existing['id'];
             $key=bin2hex(random_bytes(24));
             $savedPath=folder().'/invoice-'.$key;
             if (file_put_contents($savedPath,$pdf,LOCK_EX)!==strlen($pdf)) fail('Invoice document storage is unavailable.');
-            query('INSERT INTO invoice_files(job,author,filename,storage_key,bytes,sha256,created) VALUES(?,?,?,?,?,?,UTC_TIMESTAMP())',
-                [$job['id'],$author,$filename,$key,strlen($pdf),$sha]);
+            query('INSERT INTO invoice_files(job,author,filename,storage_key,bytes,sha256,generated_snapshot,created) VALUES(?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+                [$job['id'],$author,$filename,$key,strlen($pdf),$sha,$snapshot]);
             $id=(int)db()->lastInsertId();
-            businessEvent($job,$author,'Invoice PDF attached',$filename);
+            businessEvent($job,$author,$snapshot===null?'Invoice PDF attached':'Invoice copy generated',$filename);
             return $id;
         });
     } catch (Throwable $error) {
