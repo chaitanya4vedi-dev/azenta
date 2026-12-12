@@ -113,6 +113,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: android-startup-screens, path: android-smoke/}
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        with: {name: android-device-review, path: android/build/outputs/apk/debug/*-debug.apk, retention-days: 5}
+      - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with: {name: android-update, path: dist/}
       - uses: actions/upload-artifact@v4

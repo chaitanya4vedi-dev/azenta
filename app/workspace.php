@@ -5,6 +5,8 @@ function workspacePage(array $u,string $p): void {
     switch($p) {
         case 'chat':
             chatPage($u); break;
+        case 'chat_files':
+            chatPage($u,true); break;
         case 'meetings':
             meetingsPage($u);
             break;

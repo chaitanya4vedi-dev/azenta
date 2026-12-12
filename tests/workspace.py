@@ -77,6 +77,25 @@ class Browser:
         with self.http.open(request, timeout=10) as response:
             return response.read().decode()
 
+    def attach_file(self, path, action, field, filename, content, expected=200, **extra):
+        csrf = re.search(r'name="csrf" value="([^"]+)"', self.request(path))[1]
+        boundary = "Azenta" + uuid4().hex
+        fields = dict(action=action, csrf=csrf, **extra)
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+                 for key, value in fields.items()]
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+                     'Content-Type: application/octet-stream\r\n\r\n'.encode() + content + b"\r\n")
+        request = urllib.request.Request(BASE + path, b"".join(parts) + f"--{boundary}--\r\n".encode(), headers={
+            "Content-Type": "multipart/form-data; boundary=" + boundary})
+        try:
+            response = self.http.open(request, timeout=10)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            page = response.read().decode()
+            assert response.status == expected, page[-900:]
+            return page
+
     def commit_accounting(self, preview, kind, company=0):
         token = re.search(r'name="preview" value="([^"]+)"', preview)[1]
         fields = dict(kind=kind, preview=token, company_id=company)
@@ -908,3 +927,31 @@ if (saved_manifest is None or json.loads(saved_manifest) == {"delivery": "paused
             manifest.unlink(missing_ok=True)
         else:
             manifest.write_bytes(saved_manifest)
+
+chat_path = "/?p=chat_files&id=" + str(member)
+message_file = dict(recipient=member, nonce=uuid4().hex, return_to="chat_files")
+payload = b"Private test chat attachment."
+for retry in range(2):
+    sent = admin.attach_file(chat_path, "chat_file_send", "chat_file", "worksheet.txt", payload, **message_file)
+    assert sent.count("worksheet.txt</a>") == 1
+assert "match its filename" in admin.attach_file(chat_path, "chat_file_send", "chat_file", "spoofed.pdf",
+                                                 payload, expected=422, **(message_file | {"nonce": uuid4().hex}))
+received_chat = employee.request("/?p=chat_files&id=" + str(leader))
+chat_file = re.search(r'p=chat_file&amp;id=(\d+)&amp;name=worksheet.txt', received_chat)[1]
+download = "/?p=chat_file&id=" + chat_file
+assert employee.request(download).encode() == payload
+outside.request(download, expected=404)
+Browser().request(download, expected=404)
+chat_json = json.loads(employee.request("/?p=api&view=chat&peer=" + str(leader)))
+assert any(row.get("file_name") == "worksheet.txt" for row in chat_json["messages"])
+assert any(row["title"] == "worksheet.txt" for row in json.loads(employee.request("/?p=business_lookup&scope=all&q=worksheet.txt"))["items"])
+assert not json.loads(outside.request("/?p=business_lookup&scope=all&q=worksheet.txt"))["items"]
+
+invoice_pdf = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+invoice_page = admin.attach_file(bill_path, "business_invoice_file", "invoice_file", "invoice.pdf", invoice_pdf, job=bill)
+invoice_file = re.search(r'p=invoice_file&amp;id=(\d+)&amp;name=invoice.pdf', invoice_page)[1]
+download = "/?p=invoice_file&id=" + invoice_file
+assert employee.request(download).encode() == invoice_pdf
+outside.request(download, expected=404)
+assert "invoice.pdf" in employee.request(bill_path, headers=android)
+print("Passed: private chat file transfer, duplicate retry, file validation and assigned invoice documents.")

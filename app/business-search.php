@@ -130,13 +130,14 @@ function workspaceSearchWork(array $u,array $members,string $query,array $terms,
         $id=(int)$row['id'];
         $add($row['title'],'Meeting',indiaTime($row['starts']).' IST','/?p=meetings&id='.$id.'#meeting-'.$id);
     }
-    $matches=businessSearchMatches($terms,['m.body','author.name']);
-    foreach(rows("SELECT m.author,m.recipient,m.body,author.name FROM messages m JOIN users author ON author.id=m.author
+    $matches=businessSearchMatches($terms,['m.body','author.name','f.filename']);
+    foreach(rows("SELECT m.author,m.recipient,m.body,author.name,f.filename FROM messages m JOIN users author ON author.id=m.author
+        LEFT JOIN chat_files f ON f.message=m.id
         WHERE m.org=? AND (m.recipient IS NULL OR m.recipient=? OR m.author=?)$matches ORDER BY m.id DESC LIMIT 12",
         [$u['org'],$u['id'],$u['id'],...$terms]) as $row) {
         $peer=$row['recipient']===null?0:(int)((int)$row['author']===(int)$u['id']?$row['recipient']:$row['author']);
         $excerpt=implode('',array_slice(preg_split('//u',trim(preg_replace('/\s+/u',' ',$row['body'])),-1,PREG_SPLIT_NO_EMPTY),0,110));
-        $add($excerpt,$peer?'Direct message':'Workspace chat',$row['name'],'/?p=chat'.($peer?'&id='.$peer:''));
+        $add($row['filename']??$excerpt,$peer?'Direct message':'Workspace chat',$row['name'],'/?p=chat'.($peer?'&id='.$peer:''));
     }
 }
 

@@ -120,7 +120,7 @@ public final class WorkspaceActivity extends Activity {
         if (destination != null) openDestination(destination);
     }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+    private GradientDrawable bg(int color){GradientDrawable d=new GradientDrawable();d.setColor(color);return d;}
     private LinearLayout col(){LinearLayout x=new LinearLayout(this);x.setOrientation(LinearLayout.VERTICAL);return x;}
     private LinearLayout row(){LinearLayout x=new LinearLayout(this);x.setOrientation(LinearLayout.HORIZONTAL);x.setGravity(Gravity.CENTER_VERTICAL);return x;}
     private LinearLayout.LayoutParams lp(int w,int h){return new LinearLayout.LayoutParams(w<0?w:dp(w),h<0?h:dp(h));}
@@ -158,7 +158,7 @@ public final class WorkspaceActivity extends Activity {
         inboxBadge = txt("", 10, WHITE, true);
         inboxBadge.setGravity(Gravity.CENTER);
         inboxBadge.setPadding(dp(3), 0, dp(3), 0);
-        inboxBadge.setBackground(bg(0xffb34d40, 8));
+        inboxBadge.setBackground(bg(0xffb34d40));
         inboxBadge.setVisibility(View.GONE);
         FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams(-2, dp(16), Gravity.TOP | Gravity.END);
         badge.setMargins(0, dp(3), dp(1), 0);
@@ -201,7 +201,7 @@ public final class WorkspaceActivity extends Activity {
         bottom = row();
         bottom.setGravity(Gravity.CENTER);
         bottom.setPadding(dp(4), dp(4), dp(4), dp(4));
-        GradientDrawable dock = bg(WHITE, 22);
+        GradientDrawable dock = bg(WHITE);
         dock.setStroke(dp(1), LINE);
         bottom.setBackground(dock);
         bottomRegion.addView(bottom, new FrameLayout.LayoutParams(-1, -2));
@@ -225,15 +225,15 @@ public final class WorkspaceActivity extends Activity {
     }
 
     private GradientDrawable outline(int fill) {
-        GradientDrawable shape = bg(fill, 16);
+        GradientDrawable shape = bg(fill);
         shape.setStroke(dp(1), LINE);
         return shape;
     }
     private android.graphics.drawable.RippleDrawable pressable(int fill, int ripple) {
         return new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(ripple), outline(fill), bg(WHITE, 16));
+                android.content.res.ColorStateList.valueOf(ripple), outline(fill), bg(WHITE));
     }
-    private TextView txt(String value,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);applyTypography(t, bold ? 700 : 500);t.setLineSpacing(dp(2),1f);return t;}
+    private TextView txt(String value,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextSize(size >= 19 ? size - 2 : size);t.setTextColor(color);applyTypography(t, bold ? 700 : 500);t.setLineSpacing(dp(2),1f);return t;}
     private void applyTypography(TextView view, int weight) {
         view.setTypeface(manrope);
         if (!view.setFontVariationSettings("'wght' " + weight)) {
@@ -916,7 +916,7 @@ public final class WorkspaceActivity extends Activity {
         hero.addView(greeting);
         int openCount = metrics == null ? 0 : metrics.optInt("openTasks");
         TextView workload = txt(openCount + (openCount == 1 ? " open task" : " open tasks"), 13, FOREST, true);
-        workload.setBackground(bg(HIGHLIGHT, 14));
+        workload.setBackground(bg(HIGHLIGHT));
         workload.setPadding(dp(11), dp(5), dp(11), dp(5));
         hero.addView(workload, lp(-2, -2));
 
@@ -971,7 +971,6 @@ public final class WorkspaceActivity extends Activity {
     private GradientDrawable workspaceHero() {
         GradientDrawable surface = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR, new int[]{FOREST, 0xff22584d});
-        surface.setCornerRadius(dp(22));
         return surface;
     }
 
@@ -982,7 +981,7 @@ public final class WorkspaceActivity extends Activity {
         link.setBackground(pressable(WHITE, 0x220e695a));
         link.setFocusable(true);
         FrameLayout badge = new FrameLayout(this);
-        badge.setBackground(bg(PALE, 12));
+        badge.setBackground(bg(PALE));
         badge.addView(new WorkspaceIcon(this, icon, GREEN), new FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER));
         link.addView(badge, lp(38, 38));
         LinearLayout labels = col();
@@ -1405,7 +1404,7 @@ public final class WorkspaceActivity extends Activity {
         tile.setPadding(dp(14), dp(10), dp(12), dp(10));
         tile.setBackground(pressable(unread ? PALE : WHITE, 0x220e695a));
         View indicator = new View(this);
-        indicator.setBackground(bg(unread ? GREEN : LINE, 3));
+        indicator.setBackground(bg(unread ? GREEN : LINE));
         LinearLayout.LayoutParams indicatorLayout = lp(4, 30);
         indicatorLayout.setMarginEnd(dp(11));
         tile.addView(indicator, indicatorLayout);
@@ -1511,6 +1510,11 @@ public final class WorkspaceActivity extends Activity {
                     open("chat");
                 }
             }));
+        Button files = action("Conversation files", () -> openBusiness("/?p=chat_files&id=" + peer));
+        styleFilter(files, false);
+        LinearLayout.LayoutParams filesLayout = lp(-1, -2);
+        filesLayout.topMargin = dp(6);
+        chatHeader.addView(files, filesLayout);
         earlierMessages = action("Load earlier messages", () -> fetchChatPage(true));
         body.addView(earlierMessages, lp(-1, -2));
         JSONObject pagination = data.optJSONObject("pagination");
@@ -1617,9 +1621,17 @@ public final class WorkspaceActivity extends Activity {
             bubble.setPadding(dp(13), dp(10), dp(13), dp(10));
             bubble.setBackground(outline(mine ? PALE : WHITE));
             bubble.addView(txt(mine ? "You" : message.optString("author_name"), 12, GREEN, true));
-            TextView content = txt(message.optString("body"), 15, INK, false);
-            content.setTextIsSelectable(true);
-            bubble.addView(content);
+            String text = message.optString("body");
+            if (!text.isEmpty()) {
+                TextView content = txt(text, 14, INK, false);
+                content.setTextIsSelectable(true);
+                bubble.addView(content);
+            }
+            if (!message.isNull("file_name")) {
+                Button attachment = action(message.optString("file_name"), () -> openBusiness("/?p=chat_files&id=" + chatPeer));
+                styleFilter(attachment, false);
+                bubble.addView(attachment, lp(-1, -2));
+            }
             bubble.addView(txt(displayIndiaTime(message.optString("created")), 11, MUTED, false));
             LinearLayout.LayoutParams layout = lp(-1, -2);
             layout.bottomMargin = dp(8);
@@ -1746,7 +1758,7 @@ public final class WorkspaceActivity extends Activity {
         String response = meeting.isNull("response") ? "" : meeting.optString("response", "");
         if (cancelled || !response.trim().isEmpty()) {
             TextView badge = txt(cancelled ? "Cancelled" : response, 12, cancelled ? 0xff8a3329 : FOREST, true);
-            badge.setBackground(bg(cancelled ? 0xfffaebe7 : PALE, 12));
+            badge.setBackground(bg(cancelled ? 0xfffaebe7 : PALE));
             badge.setPadding(dp(9), dp(3), dp(9), dp(3));
             LinearLayout.LayoutParams layout = lp(-2, -2);
             layout.topMargin = dp(8);

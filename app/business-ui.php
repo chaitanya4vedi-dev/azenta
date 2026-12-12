@@ -452,6 +452,20 @@ function businessDetail(array $u,int $id,string $kind): void {
         if ($source) echo '<details><summary>Invoice source details</summary><pre class="source-data">'.h(json_encode($source,JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT)).'</pre></details>';
     }
     echo '</section></div>';
+    if ($bill) {
+        panel('Invoice documents');
+        $files=rows('SELECT id,filename,created FROM invoice_files WHERE job=? ORDER BY id DESC',[$id]);
+        foreach ($files as $file) {
+            echo '<a class="goalrow" href="/?p=invoice_file&amp;id='.(int)$file['id'].'&amp;name='.rawurlencode($file['filename']).'"><strong>'.h($file['filename']).'</strong><small>'.h(indiaTime($file['created']).' IST').'</small></a>';
+        }
+        if (!$files) echo '<p class="empty">No invoice PDF has been attached.</p>';
+        if (businessWritable($u) && businessLead($u)) {
+            form('business_invoice_file',['job'=>$id],true);
+            echo '<label>Invoice PDF<input type="file" required name="invoice_file" accept="application/pdf,.pdf"></label>';
+            endform('Attach invoice PDF');
+        }
+        echo '</section>';
+    }
     if (businessWritable($u) && businessLead($u)) {
         drawer('Manage assignments'); form('business_assign',['job'=>$id,'kind'=>$kind,'assignment_revision'=>assignmentRevision(array_column($members,'id'),(bool)$job['assignees_can_issue'])]);
         businessAssignmentFields($u,$company,array_map('intval',array_column($members,'id')));
@@ -759,6 +773,17 @@ function businessCatalogPage(array $u,int $id=0): void {
             $remaining=array_diff_key($remaining,$group);
         }
         if (renderReportedFacts('Other reported fields',$remaining,$attributes)) $hasFacts=true;
+        if ($product && !empty($attributes['hsn_history']) && is_array($attributes['hsn_history'])) {
+            $hasFacts=true;
+            echo '<h3>HSN history from Tally</h3><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Effective from</th><th scope="col">HSN</th><th scope="col">Description</th></tr></thead><tbody>';
+            foreach ($attributes['hsn_history'] as $entry) {
+                if (!is_array($entry) || !is_string($entry['code']??null)) continue;
+                $from=is_string($entry['applicable_from']??null)?indiaDate($entry['applicable_from']):'—';
+                $description=is_string($entry['description']??null)?$entry['description']:'';
+                echo '<tr><td>'.h($from).'</td><td>'.h($entry['code']).'</td><td>'.h($description).'</td></tr>';
+            }
+            echo '</tbody></table></div>';
+        }
         if ($record['kind']==='product' && !empty($attributes['gst_rate_history']) && is_array($attributes['gst_rate_history'])) {
             echo '<h3>GST rate history from Tally</h3><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Effective from</th><th scope="col">Component</th><th scope="col">Reported rate</th></tr></thead><tbody>';
             foreach ($attributes['gst_rate_history'] as $entry) {

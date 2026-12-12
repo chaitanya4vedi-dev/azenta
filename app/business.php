@@ -7,7 +7,7 @@ const BUSINESS_CURRENCIES=['INR','USD','EUR','GBP','AED','SGD','CAD','AUD'];
 const BUSINESS_CONTACT_CHANNELS=['call'=>'Call','whatsapp'=>'WhatsApp'];
 const BUSINESS_CONTACT_OUTCOMES=['Reached','No answer','Left voicemail','Message sent','Reply received','Other'];
 const BUSINESS_REMARK_METHODS=['Phone','WhatsApp','Email','Message','Meeting','Other'];
-const COLLECTION_OUTCOMES=['No answer','Reached','Payment promised','Disputed','Payment reported','Invoice copy requested','Awaiting approval','Callback requested','Other'];
+const COLLECTION_OUTCOMES=['No answer','Reached','Payment promised','Disputed','Payment reported','Invoice copy requested','Invoice copy sent','Awaiting approval','Callback requested','Other'];
 
 function businessLead(array $u): bool {
     return $u['role']!=='Employee';
@@ -64,6 +64,44 @@ function businessJob(array $u,int $id,string $kind,bool $lock=false): array {
     $job=one("SELECT j.* FROM business_jobs j WHERE j.org=? AND j.id=? AND j.kind=?$scope".($lock?' FOR UPDATE':''),[$u['org'],$id,$kind,...$params]);
     if (!$job) fail('Record unavailable.');
     return $job;
+}
+
+function attachInvoiceFile(array $u): never {
+    $jobId=number('job');
+    businessJob($u,$jobId,'bill',false);
+    allow(businessLead($u) && businessWritable($u));
+    $file=workspaceFileUpload($_FILES['invoice_file']??[]);
+    if (strtolower(pathinfo($file['filename'],PATHINFO_EXTENSION))!=='pdf') fail('Choose an invoice PDF.');
+    $savedPath=null;
+    try {
+        txn(function() use($u,$jobId,$file,&$savedPath) {
+            one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$u['org']]);
+            $job=businessJob($u,$jobId,'bill',true);
+            if (one('SELECT id FROM invoice_files WHERE job=? AND sha256=?',[$jobId,$file['sha256']])) return;
+            $key=bin2hex(random_bytes(24));
+            $path=folder().'/invoice-'.$key;
+            if (!move_uploaded_file($file['temporary'],$path)) fail('Invoice document storage is unavailable.');
+            $savedPath=$path;
+            query('INSERT INTO invoice_files(job,author,filename,storage_key,bytes,sha256,created) VALUES(?,?,?,?,?,?,UTC_TIMESTAMP())',
+                [$jobId,$u['id'],$file['filename'],$key,$file['bytes'],$file['sha256']]);
+            businessEvent($job,(int)$u['id'],'Invoice PDF attached',$file['filename']);
+        });
+    } catch (Throwable $error) {
+        if ($savedPath!==null) @unlink($savedPath);
+        throw $error;
+    }
+    register_shutdown_function('dispatchAfterResponse',(int)$u['org']);
+    notice('Invoice PDF available to the collections team.');
+    jump('bill',$jobId);
+}
+
+function invoiceFileDownload(?array $u,int $id): never {
+    if (!$u) { http_response_code(404); exit; }
+    [$scope,$args]=businessScope($u);
+    $file=one("SELECT f.filename,f.storage_key,f.bytes FROM invoice_files f JOIN business_jobs j ON j.id=f.job
+        WHERE f.id=? AND j.org=? AND j.kind='bill'$scope",[$id,$u['org'],...$args]);
+    if (!$file) { http_response_code(404); exit; }
+    workspaceFileDownload($file,'invoice-');
 }
 
 function businessWorkspaceRevision(int $org): int {

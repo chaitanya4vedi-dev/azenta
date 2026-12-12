@@ -268,7 +268,16 @@ function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?st
                 if ($rates) $entry['rates']=$rates;
                 if ($entry) $taxDetails[]=$entry;
             }
+            $hsnHistory=[];
+            foreach ($node->xpath('./HSNDETAILS.LIST')?:[] as $detail) {
+                $code=tallyTag($detail,['HSNCODE','HSN']);
+                if (!preg_match('/^(?:\d{4}|\d{6}|\d{8})$/D',$code)) continue;
+                try { $date=importDate(tallyTag($detail,['APPLICABLEFROM']),'HSN effective date'); }
+                catch (InputError) { continue; }
+                $hsnHistory[]=['code'=>$code,'applicable_from'=>$date,'description'=>tallyTag($detail,['HSNDESCRIPTION'])];
+            }
             if ($name!=='') $records[]=['kind'=>'product']+$product+tallyDetailFields($node,TALLY_STOCK_DETAILS+TALLY_STOCK_EXTRA)
+                +($hsnHistory?['hsn_history'=>$hsnHistory]:[])
                 +($taxDetails?['gst_rate_history'=>$taxDetails]:[]);
         }
     }
@@ -610,7 +619,7 @@ function importCatalogRecord(int $org,string $source,array $row,int $company): b
     }
     if ($current && $source==='tally') {
         $attributes=json_decode($current['attributes'],true,512,JSON_THROW_ON_ERROR);
-        $supplemental=$row['kind']==='product'?(TALLY_STOCK_DETAILS+TALLY_STOCK_EXTRA+['gst_rate_history'=>true]):(TALLY_PARTY_DETAILS+TALLY_PARTY_EXTRA+['billing_address'=>true]);
+        $supplemental=$row['kind']==='product'?(TALLY_STOCK_DETAILS+TALLY_STOCK_EXTRA+['gst_rate_history'=>true,'hsn_history'=>true]):(TALLY_PARTY_DETAILS+TALLY_PARTY_EXTRA+['billing_address'=>true]);
         $row+=array_intersect_key($attributes,$supplemental);
     }
     $effective=array_replace($row,json_decode($current['overrides']??'{}',true,512,JSON_THROW_ON_ERROR));
