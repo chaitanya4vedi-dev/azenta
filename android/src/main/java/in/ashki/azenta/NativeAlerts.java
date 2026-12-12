@@ -22,6 +22,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class NativeAlerts extends JobService {
     static final String ORIGIN = "https://azenta.ashki.in";
+
+    private static int installedVersion(Context context) {
+        try {
+            return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionCode;
+        } catch (PackageManager.NameNotFoundException ignored) {
+            return Integer.MAX_VALUE;
+        }
+    }
     private static final String WORK_CHANNEL = "workspace_work";
     private static final String CHAT_CHANNEL = "workspace_messages";
     private static final String MEETING_CHANNEL = "workspace_meetings";
@@ -184,7 +192,7 @@ public final class NativeAlerts extends JobService {
             String token = prefs.getString("token", "");
             long boundAt = prefs.getLong("bound_at", 0);
             boolean bound = prefs.getString("bound", "").equals(user + ":" + token);
-            int appVersion = AppUpdate.installedVersion(ctx);
+            int appVersion = installedVersion(ctx);
             int releaseEnabled = releaseNotificationsEnabled(ctx) ? 1 : 0;
             long releaseAlert = prefs.getLong("last_release_posted", 0);
             String reported = appVersion + ":" + releaseEnabled + ":" + releaseAlert;
@@ -258,7 +266,7 @@ public final class NativeAlerts extends JobService {
         if ("updates".equals(category)) {
             String code = Uri.parse(destination).getQueryParameter("id");
             try {
-                if (code != null && Integer.parseInt(code) <= AppUpdate.installedVersion(ctx)) return false;
+                if (code != null && Integer.parseInt(code) <= installedVersion(ctx)) return false;
             } catch (NumberFormatException ignored) { return false; }
         }
         String channel = switch (category) {

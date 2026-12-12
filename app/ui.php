@@ -58,21 +58,12 @@ function choices(array $values): array { return array_combine($values,$values); 
 function ownerOptions(array $u): array { return array_column(array_filter(people($u),fn($p)=>$p['enabled']),'name','id'); }
 function androidDownload(bool $force=false): void {
     if (!$force && str_contains($_SERVER['HTTP_USER_AGENT']??'','AzentaBusiness/1')) return;
-    $manifest=dirname(__DIR__).'/public/android/release.json';
-    $release=is_readable($manifest)?json_decode(file_get_contents($manifest),true):null;
-    if (!is_array($release) || ($release['delivery']??null)==='paused') {
-        if ($force) echo '<p>Android downloads are temporarily unavailable. You can keep using Azenta in your browser.</p>';
-        return;
+    $release=androidReleaseManifest();
+    if (($release['delivery']??null)==='play') {
+        echo '<div class="app-download"><a href="https://play.google.com/store/apps/details?id=in.ashki.azenta">Get Azenta on Google Play</a></div>';
+    } elseif ($force) {
+        echo '<p>Android downloads are temporarily unavailable. You can keep using Azenta in your browser.</p>';
     }
-    $version=$release['versionCode']??null;
-    if (!is_int($version) || $version<1) return;
-    $path='/android/azenta-'.$version.'.apk';
-    if (!is_readable(dirname(__DIR__).'/public'.$path)) return;
-    $review=($release['delivery']??null)==='review';
-    echo '<div class="app-download"><a href="/?p=android_download&amp;v='.(int)$version.'" download>Download Azenta for Android</a>';
-    echo '<small>Signed Android release '.h($release['versionName']??$version).'.</small>';
-    if ($review) echo '<small>If Google Play Protect blocks this download at install time, use Azenta in your browser. Automatic updates are paused.</small>';
-    echo '</div>';
 }
 function authPage(string $page): void {
     $titles=['login'=>'Sign in','register'=>'Create a workspace','join'=>'Accept invitation','recover'=>'Recover account'];

@@ -49,10 +49,6 @@ public final class WorkspaceActivity extends Activity {
     private final Map<String,Integer> listSizes = new HashMap<>();
     private boolean unreadOnly, showPastMeetings;
     private String inboxCategory = "";
-    private Intent pendingInstaller;
-    private AlertDialog updateDialog;
-    private boolean updateDownloading;
-    private static final int ALLOW_INSTALL = 702;
     private JSONObject currentData;
     private LinearLayout root,toolbar,bottom,body;
     private FrameLayout toolbarInbox, toolbarSearch, bottomRegion;
@@ -80,7 +76,6 @@ public final class WorkspaceActivity extends Activity {
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
-        if (saved != null) pendingInstaller = saved.getParcelable("pendingInstaller");
         try{manrope=getResources().getFont(R.font.manrope);}catch(RuntimeException ex){manrope=Typeface.create("sans-serif",Typeface.NORMAL);}
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -110,7 +105,6 @@ public final class WorkspaceActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        if (pendingInstaller != null) state.putParcelable("pendingInstaller", pendingInstaller);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -369,7 +363,7 @@ public final class WorkspaceActivity extends Activity {
             }
         }
         menuSection(sheet, "App");
-        menuRow(sheet, menu, "Check for app update", null, "next", () -> checkUpdate(true));
+        menuRow(sheet, menu, "Check for app update", null, "next", () -> openReleaseWebsite());
         menuRow(sheet, menu, "Refresh screen", null, "next", () -> fetch(currentView, false));
         showWorkspaceDialog(menu, Gravity.BOTTOM);
     }
@@ -1352,12 +1346,6 @@ public final class WorkspaceActivity extends Activity {
     private void chooseFile(){try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),41);}catch(ActivityNotFoundException e){toast("No file picker is available.");}}
     private void sendUpload(Uri uri,Map<String,String> fields){io.execute(()->{HttpURLConnection c=null;try{c=NativeAlerts.open("/",cookie());c.setRequestMethod("POST");c.setDoOutput(true);String boundary="Azenta"+UUID.randomUUID().toString().replace("-","");c.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary);try(DataOutputStream out=new DataOutputStream(c.getOutputStream())){Map<String,String> data=new LinkedHashMap<>(fields);data.put("csrf",currentData.optString("csrf"));for(Map.Entry<String,String> e:data.entrySet()){out.writeBytes("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+e.getKey()+"\"\r\n\r\n");out.write(e.getValue().getBytes(StandardCharsets.UTF_8));out.writeBytes("\r\n");}String filename="document";try(Cursor cur=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(cur!=null&&cur.moveToFirst())filename=cur.getString(0);}out.writeBytes("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\""+filename.replaceAll("[^A-Za-z0-9._ -]","_")+"\"\r\nContent-Type: application/octet-stream\r\n\r\n");try(InputStream in=getContentResolver().openInputStream(uri)){byte[] b=new byte[8192];int n,total=0;while((n=in.read(b))!=-1){total+=n;if(total>8388608)throw new IOException("File exceeds 8 MB");out.write(b,0,n);}}out.writeBytes("\r\n--"+boundary+"--\r\n");}int status=c.getResponseCode();InputStream response=status>=400?c.getErrorStream():c.getInputStream();if(response!=null)NativeAlerts.read(response);c.disconnect();runOnUiThread(()->{if(status==303){toast("Document uploaded.");fetch("objective",false);}else toast(status==422?"Upload failed. Choose a file under 8 MB.":"Upload could not complete.");});}catch(Exception e){if(c!=null)c.disconnect();runOnUiThread(()->toast("Upload failed. Check the file and connection."));}});}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);
-        if (request == ALLOW_INSTALL) {
-            Intent installer = pendingInstaller;
-            pendingInstaller = null;
-            if (installer != null && getPackageManager().canRequestPackageInstalls()) installUpdate(installer);
-            return;
-        }
         if(request==41&&result==RESULT_OK&&data!=null&&data.getData()!=null&&uploadFields!=null){uploadUri=data.getData();sendUpload(uploadUri,uploadFields);}}
     private void inbox(JSONObject data) {
         int unread = data.optInt("unread");
@@ -1436,7 +1424,7 @@ public final class WorkspaceActivity extends Activity {
 
     private void openDestination(String destination) {
         if (BusinessActivity.supports(destination)) openBusiness(destination);
-        else if (isUpdateDestination(destination)) checkUpdate(true);
+        else if (isUpdateDestination(destination)) openReleaseWebsite();
         else open(destinationView(destination));
     }
 
@@ -2250,7 +2238,7 @@ public final class WorkspaceActivity extends Activity {
         releases.addView(txt(data.optBoolean("pushConfigured")
                 ? "Firebase relay is configured."
                 : "The server notification relay needs administrator attention.", 13, MUTED, false));
-        meetingAction(releases, "Check for app update", () -> checkUpdate(true));
+        meetingAction(releases, "Check for app update", () -> openReleaseWebsite());
         meetingAction(releases, "Android release notification settings", this::openReleaseNotificationSettings);
         meetingAction(releases, "Notification preferences and delivery test", () -> openBusiness("/?p=notifications"));
         addAction("Employee profile", () -> openBusiness("/?p=employee_profile"));
@@ -2280,188 +2268,11 @@ public final class WorkspaceActivity extends Activity {
             open("home");
         });
     }
-    private void checkUpdate(boolean manual) {
-        if (getPackageName().endsWith(".debug")) {
-            if (manual) toast("Application updates are available in the production build.");
-            return;
-        }
-        io.execute(() -> {
-            try {
-                JSONObject release = AppUpdate.release();
-                runOnUiThread(() -> showUpdate(release, manual));
-            } catch (Exception error) {
-                if (manual) runOnUiThread(() -> toast("Could not check for updates."));
-            }
-        });
-    }
-
-    private void showUpdate(JSONObject release, boolean manual) {
-        if (isFinishing() || isDestroyed() || updateDownloading || (updateDialog != null && updateDialog.isShowing())) return;
-        String delivery = release.optString("delivery");
-        if ("paused".equals(delivery)) {
-            if (manual) toast("Android updates are temporarily paused.");
-            return;
-        }
-        if (!"direct".equals(delivery) && !"review".equals(delivery)) {
-            if (manual) toast("No Android download is currently published.");
-            return;
-        }
-        int version = release.optInt("versionCode");
-        if (version <= AppUpdate.installedVersion(this)) {
-            if (manual) toast("Azenta is up to date.");
-            return;
-        }
-        if (!manual && version <= getPreferences(0).getInt("offered_version", 0)) return;
-        getPreferences(0).edit().putInt("offered_version", version).apply();
-        if ("review".equals(delivery)) {
-            updateDialog = new AlertDialog.Builder(this)
-                    .setTitle("Azenta update available")
-                    .setMessage("Version " + release.optString("versionName") + " is available on the Azenta website.")
-                    .setNegativeButton("Later", null)
-                    .setPositiveButton("View release", (dialog, button) -> openReleaseWebsite())
-                    .show();
-            return;
-        }
-        String hash = release.optString("sha256");
-        String versionName = release.optString("versionName");
-        long total = release.optLong("bytes", -1);
-        long saved = AppUpdate.partialBytes(this, version, hash);
-        String message = "Version " + versionName + " is available.";
-        if (saved > 0) message += "\n\n" + updateSize(saved, total) + " saved. Resume from there.";
-        else if (total > 0) message += "\n\nDownload size " + updateSize(total, -1) + ".";
-        updateDialog = new AlertDialog.Builder(this)
-                .setTitle("Update Azenta")
-                .setMessage(message)
-                .setNegativeButton("Later", null)
-                .setPositiveButton(saved > 0 ? "Resume download" : "Download", (dialog, button) -> fetchUpdate(version, hash, versionName, total))
-                .show();
-    }
-
     private void openReleaseWebsite() {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(NativeAlerts.ORIGIN + "/?p=app_update")));
         } catch (ActivityNotFoundException unavailable) {
-            toast("Open azenta.ashki.in in your browser to view the release.");
-        }
-    }
-
-    private String updateSize(long current, long total) {
-        String size = android.text.format.Formatter.formatFileSize(this, current);
-        return total > 0 ? size + " of " + android.text.format.Formatter.formatFileSize(this, total) : size;
-    }
-
-    private void fetchUpdate(int version, String hash, String versionName, long total) {
-        updateDownloading = true;
-        long saved = AppUpdate.partialBytes(this, version, hash);
-        LinearLayout panel = col();
-        panel.setPadding(dp(22), dp(20), dp(22), dp(18));
-        panel.setBackgroundColor(CANVAS);
-        panel.addView(txt("Azenta " + versionName, 15, GREEN, true));
-        TextView stage = txt("", 23, INK, true);
-        ViewCompat.setAccessibilityHeading(stage, true);
-        panel.addView(stage);
-        TextView percent = txt("", 31, GREEN, true);
-        percent.setPadding(0, dp(8), 0, dp(5));
-        panel.addView(percent);
-        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(100);
-        progress.setIndeterminate(true);
-        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));
-        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(LINE));
-        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(GREEN));
-        panel.addView(progress, lp(-1, 12));
-        TextView amount = txt("", 14, INK, true);
-        amount.setPadding(0, dp(9), 0, 0);
-        panel.addView(amount);
-        TextView detail = txt("", 13, MUTED, false);
-        detail.setPadding(0, dp(9), 0, 0);
-        panel.addView(detail);
-        Consumer<AppUpdate.Progress> render = transfer -> {
-            boolean resumed = transfer.resumedFrom() > 0;
-            switch (transfer.stage()) {
-                case CONNECTING -> {
-                    stage.setText(resumed ? "Resuming download" : "Connecting");
-                    detail.setText(resumed ? "Continuing from saved progress." : "Connecting to the Azenta server.");
-                }
-                case TRANSFERRING -> {
-                    stage.setText(resumed ? "Resuming download" : "Downloading update");
-                    detail.setText(resumed ? "Resumed from " + updateSize(transfer.resumedFrom(), -1) + "."
-                            : "Progress is saved as the file downloads.");
-                }
-                case RECONNECTING -> {
-                    stage.setText("Reconnecting");
-                    detail.setText(resumed ? "Saved " + updateSize(transfer.bytes(), -1) + ". Retrying automatically."
-                            : "Trying the download again.");
-                }
-                case VERIFYING -> {
-                    stage.setText("Verifying update");
-                    detail.setText("Checking the download and its signing certificate.");
-                }
-            }
-            int value = transfer.percent();
-            progress.setIndeterminate(value < 0);
-            percent.setVisibility(value < 0 ? View.GONE : View.VISIBLE);
-            if (value >= 0) {
-                progress.setProgress(value);
-                percent.setText(String.format(Locale.getDefault(), "%d%%", value));
-            }
-            amount.setText(updateSize(transfer.bytes(), transfer.total()) + " downloaded");
-        };
-        render.accept(new AppUpdate.Progress(AppUpdate.Stage.CONNECTING, saved, total, saved));
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(panel)
-                .setCancelable(false).create();
-        dialog.show();
-        io.execute(() -> {
-            try {
-                Intent installer = AppUpdate.download(getApplicationContext(), version, hash, total, transfer -> runOnUiThread(() -> {
-                    if (!isDestroyed()) render.accept(transfer);
-                }));
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    updateDownloading = false;
-                    dialog.dismiss();
-                    installUpdate(installer);
-                });
-            } catch (Exception error) {
-                runOnUiThread(() -> {
-                    if (isDestroyed()) return;
-                    updateDownloading = false;
-                    dialog.dismiss();
-                    long remaining = AppUpdate.partialBytes(this, version, hash);
-                    updateDialog = new AlertDialog.Builder(this)
-                            .setTitle("Update paused")
-                            .setMessage(remaining > 0 ? updateSize(remaining, total) + " saved. Resume from there when the connection is stable."
-                                    : "Azenta could not download or verify this update. Retry to start a fresh download.")
-                            .setNegativeButton("Later", null)
-                            .setPositiveButton(remaining > 0 ? "Resume download" : "Retry", (choice, button) -> fetchUpdate(version, hash, versionName, total))
-                            .show();
-                });
-            }
-        });
-    }
-
-    private void installUpdate(Intent installer) {
-        try {
-            if (getPackageManager().canRequestPackageInstalls()) {
-                pendingInstaller = null;
-                startActivity(installer);
-                return;
-            }
-            pendingInstaller = installer;
-            new AlertDialog.Builder(this).setTitle("Allow Azenta updates")
-                    .setMessage("Android asks you to allow installation from Azenta before opening its package installer.")
-                    .setNegativeButton("Later", (dialog, which) -> pendingInstaller = null)
-                    .setPositiveButton("Open Android settings", (dialog, which) -> {
-                        try {
-                            startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                    Uri.parse("package:" + getPackageName())), ALLOW_INSTALL);
-                        } catch (ActivityNotFoundException error) {
-                            pendingInstaller = null;
-                            toast("Android installation settings are unavailable.");
-                        }
-                    }).show();
-        } catch (ActivityNotFoundException | SecurityException error) {
-            toast("Android could not open the package installer.");
+            toast("Open azenta.ashki.in in your browser for Android release information.");
         }
     }
 
@@ -2488,11 +2299,6 @@ public final class WorkspaceActivity extends Activity {
         super.onResume();
         resumed=true;
         NativeAlerts.listener = activityListener;
-        long now = System.currentTimeMillis();
-        if (now - getPreferences(0).getLong("last_update_check", 0) >= 3600000L) {
-            getPreferences(0).edit().putLong("last_update_check", now).apply();
-            checkUpdate(false);
-        }
         pollInbox();
         if(currentView.equals("chat"))fetchChatPage(false);
     }

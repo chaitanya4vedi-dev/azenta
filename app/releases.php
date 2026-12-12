@@ -1,64 +1,23 @@
 <?php
 declare(strict_types=1);
 
-function androidDownloadResponse(): never {
-    $version=filter_var($_GET['v']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    $directory=dirname(__DIR__).'/public/android';
-    $path=$directory.'/azenta-'.$version.'.apk';
-    $release=is_readable($directory.'/release.json')?json_decode(file_get_contents($directory.'/release.json'),true):null;
-    $stream=$version && $version===($release['versionCode']??null) && is_readable($path)?fopen($path,'rb'):false;
-    if (!$stream) { http_response_code(404); exit; }
-    session_write_close();
-    ob_end_clean();
-    ini_set('zlib.output_compression','0');
-    $size=fstat($stream)['size'];
-    $start=0; $end=$size-1;
-    $etag='"'.($release['sha256']??('azenta-'.$version)).'"';
-    header('Content-Type: application/vnd.android.package-archive');
-    header('Content-Disposition: attachment; filename="azenta-'.$version.'.apk"');
-    header('Cache-Control: no-store, no-transform');
-    header('Accept-Ranges: bytes');
-    header('ETag: '.$etag);
-    $range=$_SERVER['HTTP_RANGE']??'';
-    if ($range!=='' && ($_SERVER['HTTP_IF_RANGE']??$etag)===$etag) {
-        if (!preg_match('/^bytes=(\d{1,12})-(\d{0,12})$/D',$range,$matches)
-            || (int)$matches[1]>=$size || ($matches[2]!=='' && (int)$matches[2]<(int)$matches[1])) {
-            header('Content-Range: bytes */'.$size);
-            http_response_code(416);
-            fclose($stream);
-            exit;
-        }
-        $start=(int)$matches[1];
-        if ($matches[2]!=='') $end=min($end,(int)$matches[2]);
-        http_response_code(206);
-        header('Content-Range: bytes '.$start.'-'.$end.'/'.$size);
-    }
-    $length=$end-$start+1;
-    header('Content-Length: '.$length);
-    if ($_SERVER['REQUEST_METHOD']!=='HEAD') {
-        fseek($stream,$start);
-        stream_copy_to_stream($stream,fopen('php://output','wb'),$length);
-    }
-    fclose($stream);
-    exit;
+function androidReleaseManifest(): array {
+    $manifest=dirname(__DIR__).'/public/android/release.json';
+    $release=is_readable($manifest)?json_decode(file_get_contents($manifest),true):null;
+    return is_array($release)?$release:[];
 }
 
 function announceAndroidRelease(): ?int {
-    $public=dirname(__DIR__).'/public/android';
-    $manifest=$public.'/release.json';
-    if (!is_readable($manifest)) return null;
-    $release=json_decode(file_get_contents($manifest),true);
+    $release=androidReleaseManifest();
     $version=$release['versionCode']??null;
-    $delivery=$release['delivery']??'';
-    if (!is_int($version) || $version<1 || !in_array($delivery,['direct','review'],true)
-        || !is_readable($public.'/azenta-'.$version.'.apk')) return null;
-    txn(function() use($version,$delivery) {
+    if (($release['delivery']??null)!=='play' || !is_int($version) || $version<1) return null;
+    txn(function() use($version) {
         if (!query('INSERT IGNORE INTO android_release_announcements(version,published) VALUES(?,UTC_TIMESTAMP())',[$version])->rowCount()) return;
         query("UPDATE alerts SET read_at=UTC_TIMESTAMP() WHERE category='updates' AND kind='Azenta update available'
             AND read_at IS NULL AND destination LIKE '/?p=app_update&id=%'
             AND CAST(SUBSTRING_INDEX(destination,'=',-1) AS UNSIGNED)<?",[$version]);
         $users=array_column(rows('SELECT id FROM users WHERE enabled=1 ORDER BY id'),'id');
-        $detail='Version 1.'.$version.($delivery==='direct'?' is ready to install.':' is available from the Azenta website.');
+        $detail='Version 1.'.$version.' is available on Google Play.';
         addAlerts($users,'updates','Azenta update available','/?p=app_update&id='.$version,$detail);
     });
     return $version;

@@ -70,7 +70,7 @@ jobs:
           fi
       - name: Enable Android emulator acceleration
         run: sudo chmod 666 /dev/kvm
-      - name: Build signed update
+      - name: Build signed Play bundle and test APK
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           KEY_B64: ${{ secrets.AZENTA_KEYSTORE_B64 }}
@@ -101,6 +101,16 @@ jobs:
           jq -n --argjson code "$AZENTA_VERSION_CODE" --arg hash "$digest" --argjson bytes "$(stat -c %s "$apk")" \
             '{versionCode:$code,versionName:("1."+($code|tostring)),sha256:$hash,bytes:$bytes}' > dist/release.json
           cp dist/release.json play/
+          if grep -Fq android.permission.REQUEST_INSTALL_PACKAGES play/apk-permissions.txt; then
+            echo 'A Google Play build must not request package installation.'
+            exit 1
+          fi
+          jarsigner -verify "play/azenta-$AZENTA_VERSION_CODE.aab"
+          expected_signer=c08a9f3ebd9d1388aa8855c7fb499379b2fcb69d47b045a36cce87f0a0f9746a
+          apk_signer=$(awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' play/apk-signature.txt)
+          test "$apk_signer" = "$expected_signer"
+          bundle_signer=$(keytool -printcert -jarfile "play/azenta-$AZENTA_VERSION_CODE.aab" | awk '/SHA256:/ {print tolower($2)}' | tr -d ':')
+          test "$bundle_signer" = "$expected_signer"
       - name: Exercise native Android startup
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -117,23 +127,14 @@ jobs:
         with: {name: android-device-review, path: android/build/outputs/apk/debug/*-debug.apk, retention-days: 5}
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        with: {name: android-update, path: dist/}
-      - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with: {name: android-release-verification, path: play/}
   deploy:
     needs: [web, android]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: production
-    env:
-      AZENTA_ANDROID_DOWNLOAD_HOLD: 'false'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: android-update
-          path: ${{ runner.temp }}/azenta-android
       - name: Package browser conferencing SDK
         run: |
           set -euo pipefail
@@ -154,7 +155,7 @@ jobs:
           DEPLOY_KEY: ${{ secrets.AZENTA_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.AZENTA_KNOWN_HOSTS }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON }}
-          ANDROID_DELIVERY: direct
+          PLAY_PUBLISHED_VERSION: ${{ vars.AZENTA_PLAY_PUBLISHED_VERSION }}
           LIVEKIT_URL: ${{ secrets.AZENTA_LIVEKIT_URL }}
           LIVEKIT_KEY: ${{ secrets.AZENTA_LIVEKIT_KEY }}
           LIVEKIT_SECRET: ${{ secrets.AZENTA_LIVEKIT_SECRET }}
@@ -169,12 +170,11 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           remote=packetwi1@45.199.139.25
-          if [ "$AZENTA_ANDROID_DOWNLOAD_HOLD" != true ]; then
-            mkdir -p public/android
-            delivery=review
-            if [ "$ANDROID_DELIVERY" = direct ]; then delivery=direct; fi
-            cp "$RUNNER_TEMP"/azenta-android/*.apk public/android/
-            jq --arg delivery "$delivery" '. + {delivery:$delivery}' "$RUNNER_TEMP/azenta-android/release.json" > public/android/release.json
+          if [ -n "$PLAY_PUBLISHED_VERSION" ]; then
+            [[ "$PLAY_PUBLISHED_VERSION" =~ ^[1-9][0-9]{0,8}$ ]]
+            test "$PLAY_PUBLISHED_VERSION" -gt 128
+            test "$PLAY_PUBLISHED_VERSION" -le "$((GITHUB_RUN_NUMBER + 1))"
+            jq -n --argjson version "$PLAY_PUBLISHED_VERSION" '{delivery:"play",versionCode:$version}' > public/android/release.json
           fi
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/azenta-firebase-service-account.json"
           chmod 600 "$RUNNER_TEMP/azenta-firebase-service-account.json"
@@ -195,15 +195,11 @@ jobs:
           release="r-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           tar czf - app bin public database vendor -C "$RUNNER_TEMP" "${private_files[@]}" | ssh -o BatchMode=yes "$remote" "$release"
           curl --fail --retry 3 https://azenta.ashki.in/?p=health
-          if [ "$AZENTA_ANDROID_DOWNLOAD_HOLD" = true ]; then
-            echo 'Android distribution is on hold.'
-            exit 0
-          fi
-          expected_version=$(jq -er '.versionCode' public/android/release.json)
-          expected_sha=$(jq -er '.sha256' public/android/release.json)
+          expected_version=$(jq -r '.versionCode // 0' public/android/release.json)
+          expected_delivery=$(jq -er '.delivery' public/android/release.json)
           manifest_ready=false
           for attempt in {1..15}; do
-            if curl --fail --silent --show-error --max-time 8 -H 'Cache-Control: no-cache' 'https://azenta.ashki.in/android/release.json' | jq -e --argjson v "$expected_version" --arg sha "$expected_sha" --arg delivery "$ANDROID_DELIVERY" '.versionCode == $v and .sha256 == $sha and .delivery == $delivery' >/dev/null; then
+            if curl --fail --silent --show-error --max-time 8 -H 'Cache-Control: no-cache' 'https://azenta.ashki.in/android/release.json' | jq -e --argjson v "$expected_version" --arg delivery "$expected_delivery" '(.versionCode // 0) == $v and .delivery == $delivery' >/dev/null; then
               manifest_ready=true
               break
             fi
@@ -214,6 +210,11 @@ jobs:
             echo "The public updater did not confirm version $expected_version; release dispatch not called." >&2
             exit 1
           fi
+          apk_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' 'https://azenta.ashki.in/?p=android_download&v=128')
+          test "$apk_status" = 404
+          static_apk_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' 'https://azenta.ashki.in/android/azenta-128.apk')
+          test "$static_apk_status" = 404
+          if [ "$expected_delivery" = paused ]; then exit 0; fi
           announced=false
           for attempt in {1..8}; do
             if response=$(curl --silent --show-error --fail --max-time 10 \
