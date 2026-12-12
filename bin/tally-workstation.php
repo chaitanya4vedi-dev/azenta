@@ -95,13 +95,22 @@ try {
         foreach (new DirectoryIterator($directory) as $file) {
             if (!$file->isFile() || $file->isLink() || !preg_match('/^([a-zA-Z0-9_-]{1,100})\.pdf$/Di',$file->getFilename(),$parts)) continue;
             $guid=$parts[1];
+            $path=$file->getPathname();
             $size=$file->getSize();
-            if (!$size || $size>TALLY_PDF_LIMIT) { $deferred++; continue; }
-            $pdf=file_get_contents($file->getPathname(),false,null,0,TALLY_PDF_LIMIT+1);
-            if (!is_string($pdf) || strlen($pdf)!==$size || !str_starts_with($pdf,'%PDF-')) { $deferred++; continue; }
+            $modified=$file->getMTime();
+            if (!$size || $size>TALLY_PDF_LIMIT || $modified>time()-2) { $deferred++; continue; }
+            $pdf=@file_get_contents($path,false,null,0,TALLY_PDF_LIMIT+1);
+            clearstatcache(true,$path);
+            if (!is_string($pdf) || strlen($pdf)!==$size || !str_starts_with($pdf,'%PDF-')
+                || !preg_match('/%%EOF[\x00\x09\x0A\x0C\x0D\x20]*$/D',substr($pdf,-4096))
+                || @filesize($path)!==$size || @filemtime($path)!==$modified) { $deferred++; continue; }
             $digest=hash('sha256',$pdf);
             if (($cache[$guid]??null)===$digest) { $next[$guid]=$digest; continue; }
-            if ($accepted>=20) { $deferred++; continue; }
+            if ($accepted>=20) {
+                if (isset($cache[$guid])) $next[$guid]=$cache[$guid];
+                $deferred++;
+                continue;
+            }
             try {
                 $reply=json_decode(connectorRequest($pdfUrl,[
                     'Content-Type: application/pdf','Accept: application/json',
