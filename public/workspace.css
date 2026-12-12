@@ -39,6 +39,8 @@
 .business-people .check { padding:.45rem .15rem; margin:0; }
 .business-people .check + .check { border-top:1px solid var(--line); }
 .business-people .check small { display:block; }
+.business-people [data-assignee][hidden] { display:none; }
+.assignee-search-ready .business-people [data-assignee-search] { display:grid; margin-bottom:.4rem; }
 .business-work-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
 .business-work-grid .business-work-card { min-width:0; margin:0; padding:clamp(1rem,3vw,1.6rem); }
 .business-work-metric { display:flex; align-items:baseline; flex-wrap:wrap; gap:.3rem .65rem; margin:.65rem 0 1.1rem; color:var(--muted); }
@@ -137,6 +139,9 @@ button { border-radius:.55rem; min-height:44px; font-weight:750; }
 :where(a,button,input,select,textarea,summary):focus-visible { outline:3px solid #168c7d; outline-offset:3px; }
 .check input[type=checkbox] { min-height:0; }
 .check { min-height:32px; }
+.offer-outreach { list-style:none; display:grid; gap:.6rem; padding:0; }
+.offer-outreach li { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem .75rem; padding:.8rem; border:1px solid var(--line); border-radius:.55rem; }
+.offer-outreach small { flex-basis:100%; color:var(--muted); }
 .business-bar {
   display:flex;
   justify-content:space-between;

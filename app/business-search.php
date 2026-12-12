@@ -176,7 +176,7 @@ function businessSearchApi(array $u): never {
             allow((int)$job['company']===$company && ($kinds===['vendor'] || ($kinds===['customer','contact'] && businessCanIssue($u,$job))));
         }
         $items=businessCatalogSearch($u,$company,$kinds,$query,30);
-        $items=array_map(fn($item)=>array_diff_key($item,['company'=>true,'external_id'=>true]),$items);
+        $items=array_map(fn($item)=>['sourceLabel'=>BUSINESS_SOURCES[$item['source']]]+array_diff_key($item,['company'=>true,'external_id'=>true]),$items);
     } else {
         $company=($_GET['scope']??'')==='all'?null:requestedCompany($u,$_GET['company']??0);
         $items=businessSearchResults($u,$company,$query);

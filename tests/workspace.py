@@ -505,6 +505,37 @@ created = admin.post("/?p=quotes", "business_create", kind="quote", party=custom
                      title="New workstations", currency="INR", details="Two units", **{"assignees[]": member})
 quote_id = re.search(r'name="job" value="(\d+)"', created)[1]
 quote_path = "/?p=quote&id=" + quote_id
+contacts_csv = ("First Name,Last Name,Phone 1 - Value,E-mail 1 - Value,Organization Name\n"
+                "Nisha,Fixture,+91 90000 00198,nisha@example.org,Direct Fixture Supply\n").encode()
+for _ in range(2):
+    external_contacts = admin.attach_file("/?p=imports&company=0", "business_import", "import", "google-contacts.csv",
+                                          contacts_csv, company_id=0, source="google", kind="vendor", currency="INR", sheet=1)
+    assert "Google Contacts · Vendor" in external_contacts
+    admin.commit_accounting(external_contacts, "vendor")
+catalog_search = admin.request("/?p=catalog&source=google&q=Direct+Fixture+Supply")
+assert catalog_search.count(">Nisha Fixture</a>") == 1 and "Vendor · Google Contacts" in catalog_search
+assert ">Nisha Fixture</a>" not in admin.request("/?p=catalog&source=tally&q=Direct+Fixture+Supply")
+assert ">Nisha Fixture</a>" not in outside.request("/?p=catalog&source=google&q=Direct+Fixture+Supply")
+external_id = re.search(r'p=catalog_item&amp;id=(\d+)">Nisha Fixture', catalog_search)[1]
+assert "Direct Fixture Supply" in admin.request("/?p=catalog_item&id=" + external_id)
+external_picker = json.loads(employee.request(f"/?p=business_lookup&mode=picker&job={quote_id}&company=0&kinds=vendor&q=Nisha"))
+assert any(str(item["id"]) == external_id and item["sourceLabel"] == "Google Contacts" for item in external_picker["items"])
+assert json.loads(employee.request(f"/?p=business_lookup&mode=vendor_contact&job={quote_id}&vendor={external_id}"))["routes"]["Call"] == "tel:+919000000198"
+phone_vcard = ("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Meera Fixture\r\nUID:phone-meera\r\n"
+               "TEL:tel:+919000000197\r\nitem1.TEL;PREF=1:tel:+919000000196\r\n"
+               "ORG:Mobile Fixture;Procurement\r\nNOTE:Business supplier\r\n contact\r\nEND:VCARD\r\n").encode()
+phone_preview = admin.attach_file("/?p=imports&company=0", "business_import", "import", "business-contacts.vcf",
+                                  phone_vcard, company_id=0, source="phonebook", kind="vendor", currency="INR", sheet=1)
+assert "Phone contacts · Vendor" in phone_preview
+admin.commit_accounting(phone_preview, "vendor")
+phone_catalog = admin.request("/?p=catalog&source=phonebook&q=Meera+Fixture")
+phone_contact = re.search(r'p=catalog_item&amp;id=(\d+)">Meera Fixture', phone_catalog)[1]
+assert "Mobile Fixture · Procurement" in admin.request("/?p=catalog_item&id=" + phone_contact)
+assert json.loads(employee.request(f"/?p=business_lookup&mode=vendor_contact&job={quote_id}&vendor={phone_contact}"))["routes"]["Call"] == "tel:+919000000196"
+prefilled = admin.request(f"/?p=quotes&company=0&for_product={product_id}&for_contact={customer_id}")
+assert 'id="new-pricing" open' in prefilled and "Find a teammate" in prefilled
+assert f'<option value="{product_id}" selected>Lenovo Workstation' in prefilled
+assert f'<option value="{customer_id}" selected>Orbit Industries' in prefilled
 vendor_id = re.search(r'<option value="(\d+)">North Vendor · Vendor', created)[1]
 second_vendor = re.search(r'<option value="(\d+)">South Vendor · Vendor', created)[1]
 vendor_contact = f"/?p=business_lookup&mode=vendor_contact&job={quote_id}&vendor={vendor_id}"
@@ -514,17 +545,21 @@ employee.post(quote_path, "business_contact_tap", expected=204, kind="quote", jo
               channel="whatsapp", request_id=uuid4().hex)
 quote_contact_history = admin.request(quote_path).split('Contact activity', 1)[1].split('</section>', 1)[0]
 assert 'WhatsApp · Link tapped' in quote_contact_history and 'North Vendor' in quote_contact_history
-for browser, vendor_id_now, cost, specs in (
-    (admin, vendor_id, "10000", "32 GB / 1 TB"),
-    (employee, vendor_id, "9200", "32 GB / 1 TB"),
-    (employee, vendor_id, "11000", "64 GB / 1 TB"),
-    (admin, second_vendor, "9600", "32 GB / 1 TB"),
+assert "Awaiting a current offer" in employee.request(quote_path)
+for browser, vendor_id_now, cost, extra, specs in (
+    (admin, vendor_id, "10000", None, "32 GB / 1 TB"),
+    (employee, vendor_id, "9000", "200", "32 GB / 1 TB"),
+    (employee, vendor_id, "11000", None, "64 GB / 1 TB"),
+    (admin, second_vendor, "8900", "700", "32 GB / 1 TB"),
 ):
     browser.post(quote_path, "business_offer", kind="quote", job=quote_id, vendor=vendor_id_now,
-                 unit_amount=cost, specs=specs, valid_until="2099-01-01", lead="2 days")
+                 unit_amount=cost, specs=specs, valid_until="2099-01-01", lead="2 days",
+                 **({"unit_extra_cost": extra} if extra else {}))
 comparison = employee.request(quote_path)
 assert comparison.count("Price discrepancy") == 2
 assert "Lowest for this configuration" in comparison and "64 GB / 1 TB" in comparison
+assert "INR 8,900.00 quoted + 700.00 extra" in comparison
+assert "Lowest current total cost per unit" in comparison and "Current offer" in comparison
 assert any(item["kind"] == "Vendor price discrepancy"
            for item in json.loads(employee.request("/?p=api&view=inbox&category=quotations"))["items"])
 outside.request(quote_path, expected=422)
@@ -902,6 +937,25 @@ assert "Latest collection update" in audit and "Next follow-up" in audit
 assert "Customer shared the remittance advice." in audit and "18 Dec 2026, 3:00 PM IST" in audit
 assert any(item["kind"] == "Collection follow-up" and item["destination"] == xml_path
            for item in category_alerts(employee, "collections"))
+now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+overdue_callback = dict(kind="bill", job=xml_bill, method="Phone", outcome="Callback requested",
+                        contact_at=(now_ist - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M"),
+                        next_contact_at=(now_ist - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M"),
+                        details="Call the billing desk again.", request_id=uuid4().hex)
+employee.post(xml_path, "business_followup", **overdue_callback)
+due_queue = "/?p=bills&company=0&filter=followup_due"
+invoice_link = f'p=bill&amp;id={xml_bill}'
+def in_due_queue(browser):
+    page = browser.request(due_queue)
+    return invoice_link in page.split('aria-label="Invoices">', 1)[-1].split("</table>", 1)[0] if 'aria-label="Invoices">' in page else False
+
+assert in_due_queue(employee)
+assert not in_due_queue(outside)
+assert "collection follow-ups due" in employee.request("/?p=business&company=0")
+employee.post(xml_path, "business_followup", **(overdue_callback | {
+    "next_contact_at": (now_ist + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M"), "request_id": uuid4().hex
+}))
+assert not in_due_queue(employee)
 
 composer = "/?p=quote_create&company=0"
 android = {"User-Agent": "Android AzentaBusiness/1"}

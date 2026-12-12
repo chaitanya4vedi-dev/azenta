@@ -60,7 +60,8 @@ function businessAssignmentFields(array $u,int $company,array $selected=[]): voi
     $members=rows('SELECT u.id,u.name,u.role,s.designation,s.responsibilities FROM users u LEFT JOIN staff_onboarding s ON s.claimed_user=u.id
         WHERE u.org=? AND u.enabled=1 AND (u.staff_company IS NULL OR u.staff_company=?) ORDER BY u.name,u.id',[$u['org'],$company]);
     echo '<fieldset class="business-people"><legend>Assigned members</legend>';
-    foreach ($members as $member) echo '<label class="check"><input type="checkbox" name="assignees[]" value="'.(int)$member['id'].'"'.(in_array((int)$member['id'],$selected,true)?' checked':'').'><span>'.h($member['name']).' <small>'.h(workspaceRole($member,(int)$u['owner_id']).($member['responsibilities']?' · '.$member['responsibilities']:'')).'</small></span></label>';
+    echo '<label hidden data-assignee-search>Find a teammate<input type="search" placeholder="Name, role or responsibility" autocomplete="off"></label><small role="status" data-assignee-status></small>';
+    foreach ($members as $member) echo '<label class="check" data-assignee><input type="checkbox" name="assignees[]" value="'.(int)$member['id'].'"'.(in_array((int)$member['id'],$selected,true)?' checked':'').'><span>'.h($member['name']).' <small>'.h(workspaceRole($member,(int)$u['owner_id']).($member['designation']?' · '.$member['designation']:'').($member['responsibilities']?' · '.$member['responsibilities']:'')).'</small></span></label>';
     echo '</fieldset>';
 }
 
@@ -71,11 +72,12 @@ function businessRemarkFields(): void {
     input('Next follow-up date and time (IST)','next_contact_at','datetime-local',false);
 }
 
-function businessFilter(string $page,string $search,array $options=[],string $current='',int $company=0,array $assignmentOptions=[],string $assignment='',array $dates=[]): void {
+function businessFilter(string $page,string $search,array $options=[],string $current='',int $company=0,array $assignmentOptions=[],string $assignment='',array $dates=[],string $source=''): void {
     echo '<form method="get" class="business-filter"><input type="hidden" name="p" value="'.h($page).'"><input type="hidden" name="company" value="'.$company.'">';
     input('Search','q','search',false,$search);
     pageSizeField();
     if ($options) selectBox('Filter','filter',$options,$current);
+    if ($page==='catalog') selectBox('Source','source',[''=>'All sources']+BUSINESS_SOURCES,$source);
     if ($assignmentOptions) selectBox('Assigned to','assignment',$assignmentOptions,$assignment);
     if ($dates) {
         selectBox('Date type','date_type',['invoice'=>'Invoice date','due'=>'Due date'],$dates['type']);
@@ -104,6 +106,11 @@ function businessWorkPage(array $u): void {
         [$u['id'],$u['org'],$company,...$params]);
     $counts=array_column($counts,null,'kind');
     $actions=[];
+    $dueContacts=(int)one("SELECT COUNT(*) AS n FROM business_jobs j WHERE j.org=? AND j.company=? AND j.kind='bill'$scope"
+        .collectionFollowupDueCondition(),[$u['org'],$company,...$params])['n'];
+    if ($dueContacts) {
+        $actions[]=[number_format($dueContacts).' collection follow-ups due',['p'=>'bills','company'=>$company,'filter'=>'followup_due'],''];
+    }
     foreach (['bill'=>['bills','outstanding','outstanding bills'],'quote'=>['quotes','open','pricing requests']] as $kind=>[$page,$filter,$label]) {
         $count=$counts[$kind]??['active'=>0,'assigned'=>0,'mine'=>0];
         $unassigned=(int)$count['active']-(int)$count['assigned'];
@@ -193,7 +200,7 @@ function businessList(array $u,string $kind): void {
     businessRefreshMarker($page,0,businessWorkspaceRevision((int)$u['org']));
     $search=is_string($_GET['q']??null)?trim(substr($_GET['q'],0,100)):'';
     $defaultFilter=$bill?'outstanding':'all';
-    $options=$bill?['outstanding'=>'Outstanding','overdue'=>'Overdue','promised'=>'Promised','disputed'=>'Disputed','reconcile'=>'Review Tally balance','paid'=>'Paid','all'=>'All invoices']:['all'=>'All requests','open'=>'Open','quoted'=>'Quoted'];
+    $options=$bill?['outstanding'=>'Outstanding','overdue'=>'Overdue','followup_due'=>'Follow-ups due','promised'=>'Promised','disputed'=>'Disputed','reconcile'=>'Review Tally balance','paid'=>'Paid','all'=>'All invoices']:['all'=>'All requests','open'=>'Open','quoted'=>'Quoted'];
     $filter=is_string($_GET['filter']??null) && isset($options[$_GET['filter']])?$_GET['filter']:$defaultFilter;
     $assignmentOptions=$lead?[''=>'Everyone','mine'=>'Me','unassigned'=>'Unassigned']+array_column(rows('SELECT id,name FROM users WHERE org=? AND enabled=1 AND id<>? ORDER BY name,id',[$u['org'],$u['id']]),'name','id'):[];
     $assignment=is_string($_GET['assignment']??null) && isset($assignmentOptions[$_GET['assignment']])?$_GET['assignment']:'';
@@ -201,7 +208,7 @@ function businessList(array $u,string $kind): void {
         'from'=>importDate($_GET['date_from']??null,'start date'),'to'=>importDate($_GET['date_to']??null,'end date')]:[];
     if ($dates && $dates['from'] && $dates['to'] && $dates['from']>$dates['to']) fail('Choose an end date on or after the start date.');
     if (!androidBusinessView()) {
-        $quickFilters=$bill?['outstanding','overdue','paid','all']:array_keys($options);
+        $quickFilters=$bill?['outstanding','overdue','followup_due','paid','all']:array_keys($options);
         // Keep the selection visible when it came from an option outside the shortcuts.
         $filterKeys=in_array($filter,$quickFilters,true)?$quickFilters:[...$quickFilters,$filter];
         echo '<nav class="business-quick-filters" aria-label="'.($bill?'Invoice status':'Pricing request status').'">';
@@ -214,13 +221,21 @@ function businessList(array $u,string $kind): void {
     }
     businessFilter($page,$search,$options,$filter,$company,$assignmentOptions,$assignment,$dates);
     if ($lead && businessWritable($u)) {
-        if (!$bill) echo '<details class="drawer" id="new-pricing"><summary>New pricing request</summary>';
+        $startingParty=null;
+        $startingProduct=null;
+        if (!$bill && is_string($_GET['for_contact']??null) && ctype_digit($_GET['for_contact'])) {
+            $startingParty=businessCatalogItem((int)$u['org'],(int)$_GET['for_contact'],['customer','contact'],$company)['id'];
+        }
+        if (!$bill && is_string($_GET['for_product']??null) && ctype_digit($_GET['for_product'])) {
+            $startingProduct=businessCatalogItem((int)$u['org'],(int)$_GET['for_product'],['product'],$company)['id'];
+        }
+        if (!$bill) echo '<details class="drawer" id="new-pricing"'.($startingParty || $startingProduct?' open':'').'><summary>New pricing request</summary>';
         else drawer('Add invoice');
         form('business_create',['kind'=>$kind,'company_id'=>$company]);
         input($bill?'Invoice title':'Request title','title');
         if ($bill) input('Invoice reference','reference','text',false);
-        businessCatalogPicker($u,$company,$bill?'customer or vendor':'customer (optional)','party',$bill?['customer','vendor','contact']:['customer','contact'],true);
-        if (!$bill) businessCatalogPicker($u,$company,'product','product',['product']);
+        businessCatalogPicker($u,$company,$bill?'customer or vendor':'customer (optional)','party',$bill?['customer','vendor','contact']:['customer','contact'],true,$startingParty);
+        if (!$bill) businessCatalogPicker($u,$company,'product','product',['product'],false,$startingProduct);
         selectBox('Currency','currency',choices(BUSINESS_CURRENCIES),'INR');
         if ($bill) { input('Original invoice amount','amount'); input('Invoice date','invoice_date','date',false); input('Due date','due','date'); }
         area($bill?'Invoice notes':'Required configuration','details','',false);
@@ -232,6 +247,7 @@ function businessList(array $u,string $kind): void {
     $condition=match($filter) {
         'outstanding'=>' AND j.balance>0',
         'overdue'=>' AND j.balance>0 AND j.due<DATE(UTC_TIMESTAMP() + INTERVAL 330 MINUTE)',
+        'followup_due'=>collectionFollowupDueCondition(),
         'promised'=>" AND j.state='Promised'",
         'disputed'=>" AND j.state='Disputed'",
         'reconcile'=>" AND j.source='tally' AND j.balance>0 AND JSON_UNQUOTE(JSON_EXTRACT(j.attributes,'$.tally_outstanding_unconfirmed'))='true'",
@@ -268,8 +284,9 @@ function businessList(array $u,string $kind): void {
     $cursorSql=$cursor?' AND j.id<?':'';
     $assigned=$lead?',(SELECT GROUP_CONCAT(m.name ORDER BY m.name SEPARATOR \' · \') FROM business_assignees a JOIN users m ON m.id=a.member WHERE a.job=j.id AND m.enabled=1) AS owners':'';
     $followup=$bill?",(SELECT JSON_OBJECT('outcome',JSON_UNQUOTE(JSON_EXTRACT(e.metadata,'$.outcome')),'next',JSON_UNQUOTE(JSON_EXTRACT(e.metadata,'$.next_contact_at')),'recorded',e.happened,'author',m.name) FROM business_events e LEFT JOIN users m ON m.id=e.author WHERE e.job=j.id AND e.event IN ('Collection follow-up','Payment promised','Contact remark recorded') ORDER BY e.id DESC LIMIT 1) AS followup,JSON_UNQUOTE(JSON_EXTRACT(j.attributes,'$.tally_outstanding_unconfirmed')) AS reconciliation":'';
+    $sort=$filter==='followup_due'?"JSON_UNQUOTE(JSON_EXTRACT(followup,'$.next')) ASC, ":($byDate?"$dateField DESC, ":'');
     [$items,$listing]=queryPage("SELECT j.id,j.title,j.currency,j.balance,j.invoice_date,j.due,j.promised,j.state,j.source,c.name AS party,c.kind AS party_kind,p.name AS product$assigned$followup",$base.$cursorSql,
-        ' ORDER BY '.($byDate?"$dateField DESC, ":'').'j.id DESC',$cursor?[...$args,$cursor]:$args);
+        ' ORDER BY '.$sort.'j.id DESC',$cursor?[...$args,$cursor]:$args);
     if ($search!=='' || $filter!==$defaultFilter || $assignment!=='' || $cursor || $byDate) {
         $resetUrl='/?'.http_build_query(['p'=>$page,'company'=>$company]);
         echo '<div class="business-list-actions"><a href="'.h($resetUrl).'">Reset view</a></div>';
@@ -298,7 +315,11 @@ function businessList(array $u,string $kind): void {
             echo '<td data-label="Latest follow-up">';
             if ($follow) {
                 echo '<strong>'.h($follow['outcome']??'Recorded').'</strong><small>'.h(($follow['author']??'Former member').' · '.indiaTime($follow['recorded']).' IST').'</small>';
-                if (!empty($follow['next']) && $follow['next']!=='null') echo '<small>Next: '.h(indiaTime($follow['next'])).' IST</small>';
+                if (!empty($follow['next']) && $follow['next']!=='null') {
+                    $dueNow=$follow['next']<=gmdate('Y-m-d H:i:s') && (int)$item['balance']>0
+                        && $item['reconciliation']!=='true' && !in_array($item['state'],['Paid','Balance unknown'],true);
+                    echo '<small'.($dueNow?' class="business-warning"':'').'>'.($dueNow?'Follow-up due · ':'Next · ').h(indiaTime($follow['next'])).' IST</small>';
+                }
             } else echo '<small>Not recorded</small>';
             echo '</td>';
         }
@@ -350,6 +371,7 @@ function businessDetail(array $u,int $id,string $kind): void {
         echo '<a class="business-link-primary" href="#vendor-remark">Record supplier price</a>';
         if (businessCanIssue($u,$job)) echo '<a href="#quote-issue">Generate customer quotation</a>';
     }
+    if (businessWritable($u) && businessLead($u)) echo '<a href="#business-assign">Assign teammates</a>';
     echo '<a href="#business-history">View remarks and activity</a></div>';
     echo '<div data-refresh-section="record">';
     if ($bill) {
@@ -555,7 +577,8 @@ function businessDetail(array $u,int $id,string $kind): void {
         echo '</section>';
     }
     if (businessWritable($u) && businessLead($u)) {
-        drawer('Manage assignments'); form('business_assign',['job'=>$id,'kind'=>$kind,'assignment_revision'=>assignmentRevision(array_column($members,'id'),(bool)$job['assignees_can_issue'])]);
+        echo '<details class="drawer" id="business-assign"><summary>Manage assignments</summary>';
+        form('business_assign',['job'=>$id,'kind'=>$kind,'assignment_revision'=>assignmentRevision(array_column($members,'id'),(bool)$job['assignees_can_issue'])]);
         businessAssignmentFields($u,$company,array_map('intval',array_column($members,'id')));
         if (!$bill) echo '<label class="check"><input type="checkbox" name="can_issue" value="1"'.($job['assignees_can_issue']?' checked':'').'>Allow assigned members to approve supplier offers and issue customer quotations</label>';
         endform('Save assignments'); echo '</details>';
@@ -645,14 +668,16 @@ function businessContactTimeline(int $job): void {
 function businessQuoteOffers(array $u,array $job): void {
     $id=(int)$job['id'];
     $company=(int)$job['company'];
-    $offers=rows("SELECT o.*,v.name AS vendor_name,u.name AS actor FROM business_offers o JOIN business_catalog v ON v.id=o.vendor JOIN users u ON u.id=o.author WHERE o.job=? ORDER BY o.valid_until>=DATE(UTC_TIMESTAMP() + INTERVAL 330 MINUTE) DESC,o.unit_amount,o.id",[$id]);
+    $offers=rows('SELECT o.*,o.unit_amount+o.unit_extra_cost AS total_unit_cost,v.name AS vendor_name,u.name AS actor
+        FROM business_offers o JOIN business_catalog v ON v.id=o.vendor JOIN users u ON u.id=o.author
+        WHERE o.job=? ORDER BY o.valid_until>=? DESC,total_unit_cost,o.id',[$id,indiaToday()]);
     $active=[]; $best=[]; $vendorPrices=[]; $variants=[];
     foreach ($offers as $offer) {
         if ($offer['valid_until']<indiaToday()) continue;
-        $active[$offer['id']]=$offer['vendor_name'].' · '.$job['currency'].' '.businessAmount((int)$offer['unit_amount']).' · '.$offer['specs'];
-        $best[$offer['spec_hash']]??=(int)$offer['unit_amount'];
+        $active[$offer['id']]=$offer['vendor_name'].' · '.$job['currency'].' '.businessAmount((int)$offer['total_unit_cost']).' · '.$offer['specs'];
+        $best[$offer['spec_hash']]??=(int)$offer['total_unit_cost'];
         $variants[$offer['spec_hash']][]=$offer;
-        $vendorPrices[$offer['vendor']][$offer['spec_hash']][$offer['unit_amount']]=true;
+        $vendorPrices[$offer['vendor']][$offer['spec_hash']][$offer['unit_amount'].'/'.$offer['unit_extra_cost']]=true;
     }
     echo '<div data-refresh-section="offers">';
     panel('Vendor offer comparison');
@@ -667,36 +692,55 @@ function businessQuoteOffers(array $u,array $job): void {
                 $high=0;
                 $conflicts=[];
                 foreach ($entries as $entry) {
-                    if ((int)$entry['unit_amount']===(int)$winner['unit_amount']) $winners[$entry['vendor']]=$entry['vendor_name'];
-                    $high=max($high,(int)$entry['unit_amount']);
+                    if ((int)$entry['total_unit_cost']===(int)$winner['total_unit_cost']) $winners[$entry['vendor']]=$entry['vendor_name'];
+                    $high=max($high,(int)$entry['total_unit_cost']);
                     if (count($vendorPrices[$entry['vendor']][$entry['spec_hash']])>1) $conflicts[$entry['vendor']]=$entry['vendor_name'];
                 }
-                echo '<article class="offer-summary-item"><h3>'.h($winner['specs']).'</h3><small>Lowest current unit price</small><strong>'.h($job['currency'].' '.businessAmount((int)$winner['unit_amount'])).'</strong><p>'.h(implode(', ',$winners)).'</p>';
-                if ($high>(int)$winner['unit_amount']) echo '<small>'.h($job['currency'].' '.businessAmount($high-(int)$winner['unit_amount'])).' below the highest offer</small>';
+                echo '<article class="offer-summary-item"><h3>'.h($winner['specs']).'</h3><small>Lowest current total cost per unit</small><strong>'.h($job['currency'].' '.businessAmount((int)$winner['total_unit_cost'])).'</strong><p>'.h(implode(', ',$winners)).'</p>';
+                if ($high>(int)$winner['total_unit_cost']) echo '<small>'.h($job['currency'].' '.businessAmount($high-(int)$winner['total_unit_cost'])).' per unit below the highest offer</small>';
                 if ($conflicts) echo '<small class="business-warning">Conflicting quotes from '.h(implode(', ',$conflicts)).'</small>';
                 echo '</article>';
             }
             echo '</div>';
         }
-        echo '<div class="table-scroll business-records"><table class="business-table business-list-table"><thead><tr><th scope="col">Vendor</th><th scope="col">Configuration</th><th scope="col">Unit price</th><th scope="col">Availability</th><th scope="col">Recorded by</th></tr></thead><tbody>';
+        echo '<div class="table-scroll business-records"><table class="business-table business-list-table"><thead><tr><th scope="col">Vendor</th><th scope="col">Configuration</th><th scope="col">Total cost per unit</th><th scope="col">Availability</th><th scope="col">Recorded by</th></tr></thead><tbody>';
         foreach (pageItems($offers,$offerPage) as $offer) {
             $current=isset($active[$offer['id']]);
             $conflict=$current && count($vendorPrices[$offer['vendor']][$offer['spec_hash']])>1;
-            $lowest=$current && (int)$offer['unit_amount']===$best[$offer['spec_hash']];
+            $lowest=$current && (int)$offer['total_unit_cost']===$best[$offer['spec_hash']];
             echo '<tr><td data-label="Vendor"><strong>'.h($offer['vendor_name']).'</strong>'.($conflict?'<small class="business-warning">Price discrepancy</small>':'').'</td>'
                 .'<td data-label="Configuration">'.h($offer['specs']).'<small>'.nl2br(h($offer['note'])).'</small></td>'
-                .'<td data-label="Unit price">'.h($job['currency'].' '.businessAmount((int)$offer['unit_amount'])).($lowest?'<small class="business-good">Lowest for this configuration</small>':'').'</td>'
+                .'<td data-label="Total cost per unit"><strong>'.h($job['currency'].' '.businessAmount((int)$offer['total_unit_cost'])).'</strong>'
+                .((int)$offer['unit_extra_cost']?'<small>'.h($job['currency'].' '.businessAmount((int)$offer['unit_amount']).' quoted + '.businessAmount((int)$offer['unit_extra_cost']).' extra').'</small>':'')
+                .($lowest?'<small class="business-good">Lowest for this configuration</small>':'').'</td>'
                 .'<td data-label="Availability">'.h($offer['lead_time']).'<small>'.($current?'Valid through ':'Expired ').h(indiaDate($offer['valid_until'])).'</small></td>'
                 .'<td data-label="Recorded by">'.h($offer['actor']).'<small>'.h(indiaTime($offer['created'])).' IST</small></td></tr>';
         }
         echo '</tbody></table></div>';
     }
     webPagination($offerPage,'offers_page','Vendor offers'); echo '</section></div>';
+    $outreach=rows("SELECT v.name,a.channel,a.outcome,a.happened,
+        EXISTS(SELECT 1 FROM business_offers o WHERE o.job=a.job AND o.vendor=a.contact AND o.valid_until>=?) AS current_offer
+        FROM (SELECT id,job,contact,channel,outcome,happened,ROW_NUMBER() OVER(PARTITION BY contact ORDER BY id DESC) AS recency
+            FROM business_contact_activity WHERE job=? AND contact IS NOT NULL) a
+        JOIN business_catalog v ON v.id=a.contact AND v.org=? AND v.company=? AND v.kind='vendor'
+        WHERE a.recency=1 ORDER BY a.id DESC LIMIT 25",[indiaToday(),$id,$job['org'],$company]);
+    if ($outreach) {
+        echo '<section class="panel"><h2>Supplier outreach</h2><ul class="offer-outreach">';
+        foreach ($outreach as $contact) {
+            echo '<li><strong>'.h($contact['name']).'</strong><span class="business-status">'.($contact['current_offer']?'Current offer':'Awaiting a current offer').'</span>'
+                .'<small>'.h(BUSINESS_CONTACT_CHANNELS[$contact['channel']].' · '.($contact['outcome']??'Link opened')
+                    .' · '.indiaTime($contact['happened'])).' IST</small></li>';
+        }
+        echo '</ul><a href="#business-history">View all contact activity</a></section>';
+    }
     if (businessWritable($u) && businessCanWork($u,$job)) {
         echo '<details class="drawer" id="vendor-remark"><summary>Record supplier price and remark</summary>';
         form('business_offer',['job'=>$id,'kind'=>'quote','request_id'=>bin2hex(random_bytes(16))]);
         businessCatalogPicker($u,$company,'vendor','vendor',['vendor'],false,null,$id);
         input('Vendor specifications','specs'); input('Comparison key (optional shared SKU or configuration code)','configuration_key','text',false); input('Unit price ('.$job['currency'].')','unit_amount');
+        input('Freight and other costs per unit ('.$job['currency'].')','unit_extra_cost','text',false);
+        echo '<small>Enter prices before recoverable GST. Divide order-level costs by the number of units.</small>';
         input('Offer valid through','valid_until','date'); input('Stock and lead time','lead','text',false);
         businessRemarkFields();
         area('Terms, warranty or call notes','details','',false); endform('Done · Save supplier price'); echo '</details>';
@@ -799,7 +843,7 @@ function quotationIssueFields(array $u,array $profile,array $issuer,?array $job=
             echo '<p>Selected supplier offer · '.h($offers[$selected]).'</p><input type="hidden" name="offer" value="'.$selected.'">';
         } else echo '<input type="hidden" name="offer" value="0">';
         input('Selling price override ('.$job['currency'].')','selling_price','text',false);
-        input('Markup on vendor cost (%)','markup','text',false);
+        input('Markup on total vendor cost (%)','markup','text',false);
     } else input('Unit selling price','selling_price');
     input('Tax rate (%)','tax_rate','text',false);
     selectBox('GST treatment','tax_mode',['GST'=>'GST total','CGST_SGST'=>'CGST + SGST','IGST'=>'IGST']);
@@ -854,7 +898,7 @@ function businessCatalogPage(array $u,int $id=0): void {
             'Standard pricing'=>['standard_selling_rate','standard_cost_rate'],
             'GST and classification'=>['hsn','gst_applicable','gst_type_of_supply','gst_taxability','gst_supply_classification'],
         ]:[
-            'Contact and address'=>['contact_person','contact_designation','mailing_name','phone','email','mobile','landline','fax','website','city','state','postal_code','country'],
+            'Contact and address'=>['contact_company','contact_person','contact_designation','mailing_name','phone','email','mobile','landline','fax','website','city','state','postal_code','country'],
             'Tax and registration'=>['gstin','pan','gst_registration_type','company_registration'],
             'Ledger and credit'=>['parent','credit_period','credit_limit','bill_wise','opening_balance','closing_balance','ledger_currency'],
         ];
@@ -891,6 +935,13 @@ function businessCatalogPage(array $u,int $id=0): void {
         if ($record['details']!=='') echo '<p class="catalog-notes">'.nl2br(h($record['details'])).'</p>';
         if (!$hasFacts && empty($attributes['gst_rate_history']) && $record['details']==='') echo '<p class="catalog-notes">This source record has no additional fields.</p>';
         echo '</section>';
+        echo '<div class="business-work-links">';
+        if (!$product) echo '<a href="/?'.h(http_build_query(['p'=>'bills','company'=>$company,'q'=>$record['name']])).'">Find outstanding invoices</a>';
+        if (businessWritable($u) && businessLead($u) && in_array($record['kind'],['product','customer','contact'],true)) {
+            $target=$product?'for_product':'for_contact';
+            echo '<a class="business-link-primary" href="/?'.h(http_build_query(['p'=>'quotes','company'=>$company,$target=>$id])).'#new-pricing">Start pricing request</a>';
+        }
+        echo '</div>';
         if (businessWritable($u) && businessLead($u)) {
             drawer($record['kind']==='product'?'Edit product details':'Edit contact details');
             form('business_catalog',['record'=>$id,'company_id'=>$company,'kind'=>$record['kind'],'catalog_revision'=>catalogRevision($record)]);
@@ -909,13 +960,16 @@ function businessCatalogPage(array $u,int $id=0): void {
     $search=businessSearchQuery($_GET['q']??'');
     $options=[''=>'All records']+CATALOG_TYPES;
     $filter=is_string($_GET['filter']??null) && isset($options[$_GET['filter']])?$_GET['filter']:'';
-    businessFilter('catalog',$search,$options,$filter,$company);
+    $source=is_string($_GET['source']??null) && isset(BUSINESS_SOURCES[$_GET['source']])?$_GET['source']:'';
+    businessFilter('catalog',$search,$options,$filter,$company,source:$source);
     if (businessWritable($u) && businessLead($u)) {
+        if ($u['role']==='Admin') echo '<div class="business-work-links"><a href="/?p=imports&amp;company='.$company.'#accounting-upload">Import contacts or a spreadsheet</a></div>';
         drawer('Add a catalog entry'); form('business_catalog',['record'=>0,'company_id'=>$company]); selectBox('Record type','kind',CATALOG_TYPES);
         businessCatalogFields([]); endform('Add to catalog'); echo '</details>';
     }
     $where=''; $args=[$u['org'],$company];
     if (isset(CATALOG_TYPES[$filter])) { $where.=' AND kind=?'; $args[]=$filter; }
+    if ($source!=='') { $where.=' AND source=?'; $args[]=$source; }
     $terms=businessSearchTerms($search);
     $where.=businessSearchMatches($terms,['name','external_id','phone','email','details','attributes']);
     array_push($args,...$terms);
@@ -1085,12 +1139,13 @@ function businessImportsPage(array $u): void {
     echo '<section class="panel"><h2>Connect TallyPrime</h2><p>Set up the connector on the computer where Tally runs to transfer catalogs and bills over HTTPS.</p>';
     echo '<a href="/?p=companies&amp;company='.$company.'">'.($profile['tally_key_hash']?'Manage Tally connection':'Set up Tally connection').'</a></section></div>';
     echo '<section class="panel accounting-upload" id="accounting-upload"><h2>Upload accounting data</h2>';
+    echo '<details class="accounting-export-guide"><summary>Import business contacts from another source</summary><p>Upload a Google Contacts CSV, a vCard (.vcf) from your phone, or a business spreadsheet. Choose the source and mark the file as Contacts, Customers or Vendors. Include only the contacts you want to share with this workspace.</p></details>';
     echo '<details class="accounting-export-guide"><summary>How to export from TallyPrime</summary><ol><li>Open the company you want to sync.</li><li>Open Stock Items, Ledgers, Bills Receivable, or Bills Payable.</li><li>Use <strong>Alt+E → Current</strong> and choose Excel (.xlsx) or XML.</li><li>Upload ledgers and stock items first. Upload receivables and payables separately and choose the matching bill direction.</li></ol></details>';
     echo '<details class="accounting-export-guide"><summary>Export from Odoo or Zoho Books</summary><p>Export contacts and products from their respective lists. Export customer invoices and vendor bills with the record ID, party, currency, invoice total, outstanding balance, and due date.</p></details>';
     if (businessWritable($u)) {
         form('business_import',['company_id'=>$company],true);
-        echo '<label class="accounting-file">Accounting export <small>Excel, CSV, TSV, or Tally XML · Up to 8 MB</small><input type="file" name="import" required></label>';
-        selectBox('Source system','source',BUSINESS_SOURCES);
+        echo '<label class="accounting-file">Export file <small>Excel, CSV, TSV, vCard or Tally XML · Up to 8 MB</small><input type="file" name="import" required></label>';
+        selectBox('Source of this file','source',BUSINESS_SOURCES);
         selectBox('Report in this file','kind',['auto'=>'Detect from the file','combined'=>'Combined export (kind column)']+CATALOG_TYPES+['bill'=>'Invoices and outstanding bills']);
         selectBox('Bill direction','bill_direction',['auto'=>'Auto or use mapped party type','customer'=>'Receivables from customers','vendor'=>'Payables to vendors']);
         echo '<details class="accounting-export-guide"><summary>Currency and Excel worksheet</summary><div class="pair">';
@@ -1195,7 +1250,9 @@ function renderAccountingPreview(array $preview): void {
         $labels=[''=>'Keep as additional source detail','kind'=>'Record type','external_id'=>'External ID / SKU / invoice reference',
             'name'=>'Display name / invoice number','phone'=>'Phone','email'=>'Email','details'=>'Details',
             'party_id'=>'Invoice party ID','party_name'=>'Invoice party name','party_kind'=>'Invoice party type',
-            'currency'=>'Currency','amount'=>'Original invoice amount','balance'=>'Outstanding balance','due'=>'Due date'];
+            'currency'=>'Currency','amount'=>'Original invoice amount','balance'=>'Outstanding balance','due'=>'Due date','invoice_date'=>'Invoice date',
+            'first_name'=>'First name','last_name'=>'Last name','contact_company'=>'Company','contact_designation'=>'Designation',
+            'city'=>'City','state'=>'State','postal_code'=>'Postal code','country'=>'Country','website'=>'Website','gstin'=>'GSTIN','pan'=>'PAN'];
         echo '<p>Check the suggested mappings against your export. Additional columns stay on the source record.</p><div class="table-scroll"><table class="business-table"><thead><tr><th scope="col">Source column</th><th scope="col">Example</th><th scope="col">Azenta field</th></tr></thead><tbody>';
         foreach ($header as $index=>$label) {
             $sample=implode(' · ',array_unique(array_filter(array_map(fn($row)=>trim((string)($row[$index]??'')),$samples))));
