@@ -223,6 +223,7 @@ function tallyAncestor(string $name,array $parents,array $types): ?string {
 
 function tallyExportRows(SimpleXMLElement $xml,string $kind,string $currency,?string $partyKind=null,array $groups=[]): array {
     $records=[];
+    $groups+=tallyHierarchy($xml,'GROUP');
     $ledgers=$xml->xpath('//LEDGER');
     foreach ($ledgers as $node) {
         $name=trim((string)($node['NAME']?:$node->NAME));
@@ -618,6 +619,14 @@ function importCatalogRecord(int $org,string $source,array $row,int $company): b
     $key=[$org,$company,$row['kind'],$source,$row['external_id']];
     $current=one('SELECT * FROM business_catalog WHERE org=? AND company=? AND kind=? AND source=? AND external_id=?',$key);
     $rekeyed=false;
+    if (!$current && $source==='tally' && $row['external_id']===($row['name']??'')) {
+        $matches=rows("SELECT * FROM business_catalog WHERE org=? AND company=? AND kind=? AND source='tally'
+            AND JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.tally_name'))=? LIMIT 2",
+            [$org,$company,$row['kind'],$row['name']]);
+        if (count($matches)>1) fail('Multiple Tally records match this name. Import the Tally master ID to distinguish them.');
+        $current=$matches[0]??null;
+        if ($current) $key[4]=$current['external_id'];
+    }
     if (!$current && $source==='tally' && $row['external_id']!==($row['name']??'')) {
         $name=importText($row['name']??null,180,true);
         $sku=$row['kind']==='product'?importText($row['sku']??null,160):'';
@@ -643,6 +652,12 @@ function importCatalogRecord(int $org,string $source,array $row,int $company): b
         $attributes=json_decode($current['attributes'],true,512,JSON_THROW_ON_ERROR);
         $supplemental=$row['kind']==='product'?(TALLY_STOCK_DETAILS+TALLY_STOCK_EXTRA+['gst_rate_history'=>true,'hsn_history'=>true]):(TALLY_PARTY_DETAILS+TALLY_PARTY_EXTRA+['billing_address'=>true]);
         $row+=array_intersect_key($attributes,$supplemental);
+        foreach (['phone','email','details'] as $field) {
+            if (($row[$field]??'')==='' && $current[$field]!=='') $row[$field]=$current[$field];
+        }
+        foreach (['gstin','pan','mobile','landline','contact_person','billing_address','sku','hsn','unit'] as $field) {
+            if (($row[$field]??'')==='' && !empty($attributes[$field])) $row[$field]=$attributes[$field];
+        }
     }
     $effective=array_replace($row,json_decode($current['overrides']??'{}',true,512,JSON_THROW_ON_ERROR));
     if ($source==='tally') $effective['tally_name']=$row['name'];
