@@ -1,0 +1,1 @@
+ALTER TABLE invoice_files MODIFY COLUMN author BIGINT NULL;

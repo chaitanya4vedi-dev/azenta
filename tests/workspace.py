@@ -457,6 +457,7 @@ assert all(value in product_mobile for value in ("Product identifiers", "Stock a
 voucher = b"""<ENVELOPE><VOUCHER VCHTYPE="Sales"><DATE>20261205</DATE><VOUCHERNUMBER>XML invoice</VOUCHERNUMBER>
 <PARTYLEDGERNAME>Tally XML customer</PARTYLEDGERNAME><NARRATION>Workstation sale</NARRATION>
 <REFERENCE>BUYER-518</REFERENCE><REFERENCEDATE>20261204</REFERENCEDATE><BASICSHIPPEDBY>Fixture carrier</BASICSHIPPEDBY>
+<EFFECTIVEDATE>20261206</EFFECTIVEDATE><CREATEDDATE>20261205</CREATEDDATE><CREATEDTIME>10:45:00</CREATEDTIME>
 <IRN>FIXTURE-IRN</IRN><EWAYBILLNUMBER>123456789123</EWAYBILLNUMBER>
 <ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Tally XML item</STOCKITEMNAME><BILLEDQTY>1 No</BILLEDQTY><AMOUNT>5000</AMOUNT>
 <ACTUALQTY>1 No</ACTUALQTY><GSTCLASSIFICATION>Fixture GST</GSTCLASSIFICATION>
@@ -726,7 +727,7 @@ legacy_product = json.loads(admin.request(stock_lookup))["items"][0]["id"]
 previous_batch = category_alerts(admin, "accounting")[0]["id"]
 tally_payload = json.dumps([{"kind":"bill","external_id":"INV-44","name":"Workstation fixture invoice",
                              "currency":"INR","amount":"80000","balance":"74000",
-                             "party_id":"C-1","due":"2026-12-31"},
+                             "party_id":"C-1","due":"2026-12-31","voucher_guid":"fixture-guid-01"},
                             {"kind":"company","external_id":"fixture-company-profile","name":"Agile Innotech Fixture",
                              "registration":"U12345KA2020PTC123456","tax_id":"19AAAAA0000A1Z5","address":"Tally source address","pan":"AAAAA0000A"},
                             {"kind":"product","external_id":"stable-stock-id","name":"Workstation fixture stock",
@@ -782,6 +783,22 @@ assert "Historical invoice backfill" in receipts_mobile and "Confirmed outstandi
 assert "74,000.00" in admin.request("/?p=bills&company=" + company)
 assert "Workstation fixture invoice" not in admin.request("/?p=bills&company=" + company + "&filter=reconcile")
 assert post_tally(company, 422, payload=json.dumps([report,history_marker]).encode())["error"]
+def upload_tally_pdf(number, expected):
+    request = urllib.request.Request(BASE + "/?p=tally_invoice_pdf", b"%PDF-1.4\n%%EOF\n", headers={
+        "Content-Type":"application/pdf", "X-Azenta-Workspace":org,"X-Azenta-Company":str(number),
+        "X-Azenta-Timestamp":str(int(time.time())),"X-Azenta-Connector-Key":company_key,
+        "X-Azenta-Voucher-Guid":"fixture-guid-01"})
+    try:
+        response = urllib.request.urlopen(request, timeout=8)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        assert response.status == expected
+        return json.load(response)
+assert upload_tally_pdf(0, 401)["error"]
+auto_invoice_pdf = upload_tally_pdf(company, 200)["document"]
+assert upload_tally_pdf(company, 200)["document"] == auto_invoice_pdf
+outside.request(f"/?p=invoice_file&id={auto_invoice_pdf}", expected=404)
 admin.post("/?p=companies&company=" + company, "business_tally_revoke", company_id=company)
 assert post_tally(company, 401)["error"]
 print("Passed: one-time Tally key, company-specific sync and key revocation.")
@@ -954,4 +971,12 @@ download = "/?p=invoice_file&id=" + invoice_file
 assert employee.request(download).encode() == invoice_pdf
 outside.request(download, expected=404)
 assert "invoice.pdf" in employee.request(bill_path, headers=android)
+share_page = employee.post(bill_path, "business_invoice_share", invoice_file_id=invoice_file)
+key = re.search(r'p=invoice_shared_pdf(?:&amp;|&)key=([a-f0-9]{64})', share_page)[1]
+customer_path = "/?p=invoice_shared_pdf&key=" + key
+assert Browser().request(customer_path).encode()==invoice_pdf
+employee.post(bill_path, "business_invoice_note", kind="bill", job=bill, details="Send the PDF after verification.", request_id=uuid4().hex)
+assert "Send the PDF after verification." in admin.request(bill_path)
+employee.post(bill_path, "business_invoice_revoke", invoice_file_id=invoice_file)
+Browser().request(customer_path, expected=404)
 print("Passed: private chat file transfer, duplicate retry, file validation and assigned invoice documents.")

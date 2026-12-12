@@ -77,6 +77,46 @@ try {
     }
     if (($response['records']??null)!==count($records)) throw new RuntimeException('Azenta did not acknowledge the complete batch.');
     echo 'Azenta accepted '.(int)$response['records']." Tally records\n";
+    if (isset($config['invoice_pdf_directory'])) {
+        if (!isset($config['connector_key'])) throw new RuntimeException('Invoice PDFs require a company-scoped connector key.');
+        $directory=realpath($config['invoice_pdf_directory']);
+        if (!$directory || !is_dir($directory)) throw new RuntimeException('The invoice PDF export directory is unavailable.');
+        $receiptPath=$configPath.'.pdf-receipts.json';
+        $cache=is_readable($receiptPath)?json_decode(file_get_contents($receiptPath),true):[];
+        $cache=is_array($cache)?$cache:[];
+        $next=[];
+        $accepted=$deferred=0;
+        $pdfUrl=rtrim($config['azenta_url'],'/').'/?p=tally_invoice_pdf';
+        foreach (new DirectoryIterator($directory) as $file) {
+            if (!$file->isFile() || $file->isLink() || !preg_match('/^([a-zA-Z0-9_-]{1,100})\.pdf$/Di',$file->getFilename(),$parts)) continue;
+            $guid=$parts[1];
+            $size=$file->getSize();
+            if (!$size || $size>TALLY_PDF_LIMIT) { $deferred++; continue; }
+            $pdf=file_get_contents($file->getPathname(),false,null,0,TALLY_PDF_LIMIT+1);
+            if (!is_string($pdf) || strlen($pdf)!==$size || !str_starts_with($pdf,'%PDF-')) { $deferred++; continue; }
+            $digest=hash('sha256',$pdf);
+            if (($cache[$guid]??null)===$digest) { $next[$guid]=$digest; continue; }
+            if ($accepted>=20) { $deferred++; continue; }
+            try {
+                $reply=json_decode(connectorRequest($pdfUrl,[
+                    'Content-Type: application/pdf','Accept: application/json',
+                    'X-Azenta-Workspace: '.$org,'X-Azenta-Timestamp: '.time(),'X-Azenta-Company: '.$company,
+                    'X-Azenta-Connector-Key: '.$key,'X-Azenta-Voucher-Guid: '.$guid,
+                ],$pdf),true,512,JSON_THROW_ON_ERROR);
+            } catch (ConnectorHttpError $error) {
+                if ($error->status!==422) throw $error;
+                $deferred++;
+                continue;
+            }
+            if (!is_int($reply['document']??null)) throw new RuntimeException('Azenta did not acknowledge an invoice PDF.');
+            $next[$guid]=$digest;
+            $accepted++;
+        }
+        if (file_put_contents($receiptPath,json_encode($next,JSON_THROW_ON_ERROR),LOCK_EX)===false) {
+            throw new RuntimeException('Could not save invoice PDF receipts.');
+        }
+        echo "$accepted invoice PDFs accepted; $deferred PDFs deferred.\n";
+    }
 } catch (Throwable $error) {
     fwrite(STDERR,'Tally '.($preview?'preview':'synchronization').' failed ('.get_class($error)."). Check that the exact configured company is open, the local HTTP listener is enabled and the export reports are available.\n");
     exit(1);

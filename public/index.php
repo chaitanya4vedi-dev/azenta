@@ -26,6 +26,7 @@ $p=(string)($_GET['p']??'home'); $id=(int)($_GET['id']??0);
 ob_start();
 try {
     if ($p==='tally_sync') tallyIngress();
+    if ($p==='tally_invoice_pdf') tallyInvoicePdfIngress();
     if ($p==='release_dispatch') androidReleaseDispatch();
     if ($_SERVER['REQUEST_METHOD']==='POST') action();
     if ($p==='android_download') androidDownloadResponse();
@@ -77,6 +78,7 @@ try {
     if ($p==='file' && $u) download($u,$id);
     if ($p==='chat_file') chatDownload($u,$id);
     if ($p==='invoice_file') invoiceFileDownload($u,$id);
+    if ($p==='invoice_shared_pdf') sharedInvoiceFile();
     if ($p==='messages') { if (!$u) { http_response_code(401); exit; } session_write_close(); chatMessages($u,$id,(int)($_GET['after']??0),0,isset($_GET['after'])); exit; }
     if ($p==='quote_logo' && $u) quoteLogo(businessQuoteRecord($u,$id));
     if ($p==='import_template' && $u) downloadImportTemplate($u);
@@ -154,7 +156,7 @@ try {
             error_log('Azenta incident storage unavailable: '.get_class($loggingError));
         }
     }
-    if (($_SERVER['HTTP_ACCEPT']??'')==='application/json' || in_array($p,['api','native','business_revision','tally_sync','business_lookup'],true)) {
+    if (($_SERVER['HTTP_ACCEPT']??'')==='application/json' || in_array($p,['api','native','business_revision','tally_sync','tally_invoice_pdf','business_lookup'],true)) {
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['error'=>$expected?$e->getMessage():'The service could not complete this request. Try again.']);
         exit;

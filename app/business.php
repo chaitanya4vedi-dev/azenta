@@ -72,27 +72,75 @@ function attachInvoiceFile(array $u): never {
     allow(businessLead($u) && businessWritable($u));
     $file=workspaceFileUpload($_FILES['invoice_file']??[]);
     if (strtolower(pathinfo($file['filename'],PATHINFO_EXTENSION))!=='pdf') fail('Choose an invoice PDF.');
-    $savedPath=null;
-    try {
-        txn(function() use($u,$jobId,$file,&$savedPath) {
-            one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$u['org']]);
-            $job=businessJob($u,$jobId,'bill',true);
-            if (one('SELECT id FROM invoice_files WHERE job=? AND sha256=?',[$jobId,$file['sha256']])) return;
-            $key=bin2hex(random_bytes(24));
-            $path=folder().'/invoice-'.$key;
-            if (!move_uploaded_file($file['temporary'],$path)) fail('Invoice document storage is unavailable.');
-            $savedPath=$path;
-            query('INSERT INTO invoice_files(job,author,filename,storage_key,bytes,sha256,created) VALUES(?,?,?,?,?,?,UTC_TIMESTAMP())',
-                [$jobId,$u['id'],$file['filename'],$key,$file['bytes'],$file['sha256']]);
-            businessEvent($job,(int)$u['id'],'Invoice PDF attached',$file['filename']);
-        });
-    } catch (Throwable $error) {
-        if ($savedPath!==null) @unlink($savedPath);
-        throw $error;
-    }
+    $pdf=file_get_contents($file['temporary']);
+    if (!is_string($pdf)) fail('Invoice PDF could not be read.');
+    storeInvoicePdf((int)$u['org'],fn()=>businessJob($u,$jobId,'bill',true),(int)$u['id'],$file['filename'],$pdf);
     register_shutdown_function('dispatchAfterResponse',(int)$u['org']);
     notice('Invoice PDF available to the collections team.');
     jump('bill',$jobId);
+}
+
+function storeInvoicePdf(int $org,callable $findJob,?int $author,string $filename,string $pdf): int {
+    if (!str_starts_with($pdf,'%PDF-')) fail('Choose a valid invoice PDF.');
+    $sha=hash('sha256',$pdf);
+    $savedPath=null;
+    try {
+        return txn(function() use($org,$findJob,$author,$filename,$pdf,$sha,&$savedPath): int {
+            $workspace=one('SELECT expires FROM organizations WHERE id=? FOR UPDATE',[$org]);
+            if (!$workspace || !businessWritable($workspace)) fail('The workspace is read-only.');
+            $job=$findJob();
+            $existing=one('SELECT id FROM invoice_files WHERE job=? AND sha256=?',[$job['id'],$sha]);
+            if ($existing) return (int)$existing['id'];
+            $key=bin2hex(random_bytes(24));
+            $savedPath=folder().'/invoice-'.$key;
+            if (file_put_contents($savedPath,$pdf,LOCK_EX)!==strlen($pdf)) fail('Invoice document storage is unavailable.');
+            query('INSERT INTO invoice_files(job,author,filename,storage_key,bytes,sha256,created) VALUES(?,?,?,?,?,?,UTC_TIMESTAMP())',
+                [$job['id'],$author,$filename,$key,strlen($pdf),$sha]);
+            $id=(int)db()->lastInsertId();
+            businessEvent($job,$author,'Invoice PDF attached',$filename);
+            return $id;
+        });
+    } catch (Throwable $error) {
+        if ($savedPath!==null && is_file($savedPath)) @unlink($savedPath);
+        throw $error;
+    }
+}
+
+function invoiceShareAction(array $u,bool $revoke): never {
+    $id=number('invoice_file_id');
+    $token=$revoke?null:bin2hex(random_bytes(32));
+    $jobId=txn(function() use($u,$id,$token) {
+        one('SELECT id FROM organizations WHERE id=? FOR UPDATE',[$u['org']]);
+        $file=one('SELECT f.job,f.filename FROM invoice_files f JOIN business_jobs j ON j.id=f.job WHERE f.id=? AND j.org=?',[$id,$u['org']]);
+        if (!$file) fail('Invoice document unavailable.');
+        $job=businessJob($u,(int)$file['job'],'bill',true);
+        $existing=one('SELECT token_hash FROM invoice_file_shares WHERE file=?',[$id]);
+        businessExpected('share_revision',(string)($existing['token_hash']??''));
+        if ($token===null) {
+            query('DELETE FROM invoice_file_shares WHERE file=?',[$id]);
+            businessEvent($job,(int)$u['id'],'Invoice link revoked',$file['filename']);
+        } else {
+            query('INSERT INTO invoice_file_shares(file,token_hash,expires) VALUES(?,?,UTC_TIMESTAMP()+INTERVAL 1 DAY)
+                ON DUPLICATE KEY UPDATE token_hash=VALUES(token_hash),expires=VALUES(expires)',[$id,hash('sha256',$token)]);
+            businessEvent($job,(int)$u['id'],'Invoice sharing link prepared',$file['filename']);
+        }
+        return (int)$job['id'];
+    });
+    if ($token===null) unset($_SESSION['invoice_shares'][$id]);
+    else $_SESSION['invoice_shares'][$id]=$token;
+    register_shutdown_function('dispatchAfterResponse',(int)$u['org']);
+    jump('bill',$jobId);
+}
+
+function sharedInvoiceFile(): never {
+    header('Referrer-Policy: no-referrer');
+    header('X-Robots-Tag: noindex, nofollow, noarchive');
+    $token=$_GET['key']??null;
+    $file=is_string($token) && preg_match('/^[a-f0-9]{64}$/D',$token)
+        ?one('SELECT f.filename,f.storage_key,f.bytes FROM invoice_file_shares s JOIN invoice_files f ON f.id=s.file
+            WHERE s.token_hash=? AND s.expires>UTC_TIMESTAMP()',[hash('sha256',$token)]):null;
+    if (!$file) { http_response_code(404); exit; }
+    workspaceFileDownload($file,'invoice-');
 }
 
 function invoiceFileDownload(?array $u,int $id): never {
@@ -469,6 +517,12 @@ function businessAction(array $u,string $op): never {
             saveBusinessAssignees($id,$members);
             query('UPDATE business_jobs SET assignees_can_issue=? WHERE id=?',[(int)$canIssue,$id]);
             businessEvent($job,$actor,'Assignments updated',$kind==='quote'?($canIssue?'Assigned members can issue quotations.':'Quotation issuance is reserved for leads and admins.'):'');
+        } elseif ($op==='business_invoice_note' && $kind==='bill') {
+            $request=businessRemarkRequest();
+            if (!$request) fail('Open the invoice again before posting a note.');
+            if (!businessRemarkSaved($id,$actor,$request)) {
+                businessEvent($job,$actor,'Invoice team note',field('details',4000),metadata:['request'=>$request]);
+            }
         } elseif ($op==='business_followup' && $kind==='bill') {
             $request=businessRemarkRequest();
             if (businessRemarkSaved($id,$actor,$request)) return $id;
