@@ -78,6 +78,10 @@ function generateTallyInvoiceCopy(array $u): never {
     allow(businessWritable($u) && businessCanWork($u,$job));
     $source=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
     if (!tallyInvoiceCopyReady($job,$source)) fail('Import the full Tally voucher before generating an invoice copy.');
+    if (empty($source['party_name']) && $job['party']) {
+        $party=one('SELECT name FROM business_catalog WHERE id=? AND org=? AND company=?',[$job['party'],$u['org'],$job['company']]);
+        if ($party) $source['party_name']=$party['name'];
+    }
     $issuer=array_intersect_key(businessCompany((int)$u['org'],(int)$job['company']),array_flip(['name','address','tax_id','profile_email','profile_phone']));
     ob_start();
     try {
