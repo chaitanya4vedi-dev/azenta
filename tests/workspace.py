@@ -809,6 +809,13 @@ outside.request(f"/?p=invoice_file&id={auto_invoice_pdf}", expected=404)
 invoice_list = admin.request("/?p=bills&company=" + company)
 fixture_path = unescape(re.search(r'href="(/\?p=bill&amp;id=\d+)"[^>]*>\s*Workstation fixture invoice', invoice_list)[1])
 fixture_job = fixture_path.split("id=")[1]
+preview_path = "/?p=invoice_preview&id=" + fixture_job
+assert "Preview A4 invoice copy" in admin.request(fixture_path)
+with admin.http.open(BASE + preview_path, timeout=10) as response:
+    assert response.headers["Content-Disposition"].startswith("inline;")
+    assert response.headers.get_content_type() == "application/pdf" and response.read().startswith(b"%PDF-")
+assert "Generated from Tally data" not in admin.request(fixture_path)
+outside.request(preview_path, expected=422)
 generated_page = admin.post(fixture_path, "business_invoice_generate", job=fixture_job)
 generated_id = re.search(r'p=invoice_file&amp;id=(\d+)&amp;name=Azenta-Invoice-Copy-INV-44.pdf', generated_page)[1]
 assert "Generated from Tally data" in generated_page and "Original Tally export" in generated_page
@@ -818,6 +825,8 @@ retry_page = admin.post(fixture_path, "business_invoice_generate", job=fixture_j
 assert retry_page.count("Azenta-Invoice-Copy-INV-44.pdf") == generated_page.count("Azenta-Invoice-Copy-INV-44.pdf")
 with admin.http.open(BASE + "/?p=invoice_file&id=" + generated_id, timeout=10) as response:
     assert response.headers.get_content_type() == "application/pdf" and response.read().startswith(b"%PDF-")
+with admin.http.open(BASE + f"/?p=invoice_file&id={auto_invoice_pdf}&preview=1", timeout=10) as response:
+    assert response.headers["Content-Disposition"].startswith("inline;") and response.read().startswith(b"%PDF-")
 outside.request("/?p=invoice_file&id=" + generated_id, expected=404)
 missing_pdf = history_bill | {"external_id":"AUTO-PDF-01","name":"Scheduled voucher PDF",
                              "voucher_guid":"fixture-guid-scheduled","voucher_number":"AUTO-PDF-01"}

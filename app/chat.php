@@ -117,14 +117,14 @@ function chatDownload(?array $u,int $id): never {
     workspaceFileDownload($file,'chat-');
 }
 
-function workspaceFileDownload(array $file,string $prefix,string $type='application/octet-stream'): never {
+function workspaceFileDownload(array $file,string $prefix,string $type='application/octet-stream',bool $inline=false): never {
     $path=folder().'/'.$prefix.$file['storage_key'];
     $stream=is_file($path)?fopen($path,'rb'):false;
     if (!$stream) { http_response_code(404); exit; }
     session_write_close();
     ob_end_clean();
     header('Content-Type: '.$type);
-    header("Content-Disposition: attachment; filename*=UTF-8''".rawurlencode($file['filename']));
+    header('Content-Disposition: '.($inline?'inline':'attachment')."; filename*=UTF-8''".rawurlencode($file['filename']));
     header('Content-Length: '.(int)$file['bytes']);
     header('Cache-Control: private, no-store');
     if ($_SERVER['REQUEST_METHOD']!=='HEAD') fpassthru($stream);

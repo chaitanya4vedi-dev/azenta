@@ -505,6 +505,7 @@ function businessDetail(array $u,int $id,string $kind): void {
                 default=>'Attached PDF',
             };
             echo '<a class="goalrow" href="/?p=invoice_file&amp;id='.$fileId.'&amp;name='.rawurlencode($file['filename']).'"><strong>'.h($file['filename']).'</strong><small>'.h($documentSource.' · '.indiaTime($file['created']).' IST').'</small></a>';
+            echo '<div class="business-work-links"><a href="/?p=invoice_file&amp;id='.$fileId.'&amp;preview=1">Preview PDF</a></div>';
             if (!$canContact) { echo '</div>'; continue; }
             $active=$file['expires'] && $file['expires']>gmdate('Y-m-d H:i:s');
             $token=$_SESSION['invoice_shares'][$fileId]??'';
@@ -535,7 +536,9 @@ function businessDetail(array $u,int $id,string $kind): void {
             echo '</div>';
         }
         if (!$files) echo '<p class="empty">No invoice PDF is available yet.</p>';
-        if ($canContact && tallyInvoiceCopyReady($job,$source)) {
+        $copyReady=tallyInvoiceCopyReady($job,$source);
+        if ($copyReady) echo '<div class="business-work-links"><a href="/?p=invoice_preview&amp;id='.$id.'">Preview A4 invoice copy</a></div>';
+        if ($canContact && $copyReady) {
             form('business_invoice_generate',['job'=>$id]);
             endform('Generate PDF from Tally data');
         } elseif (!$files && $job['source']==='tally') {
@@ -545,7 +548,7 @@ function businessDetail(array $u,int $id,string $kind): void {
             if ($files) echo '<details class="drawer invoice-upload"><summary>Attach another invoice PDF</summary>';
             form('business_invoice_file',['job'=>$id],true);
             echo '<label>Invoice PDF<input type="file" required name="invoice_file" accept="application/pdf,.pdf"></label>';
-            if ($job['source']==='tally') echo '<label class="check"><input type="checkbox" name="tally_original" value="1">This PDF was exported from Tally</label>';
+            if ($job['source']==='tally') selectBox('PDF source','tally_original',['0'=>'Invoice attachment','1'=>'Original Tally export'],'0');
             endform('Attach invoice PDF');
             if ($files) echo '</details>';
         }
@@ -1053,11 +1056,16 @@ function businessImportsPage(array $u): void {
     businessRefreshMarker('imports',0,businessWorkspaceRevision((int)$u['org']));
     $profile=businessCompany((int)$u['org'],$company);
     accountingCompanySummary((int)$u['org'],$company);
-    $pdfCoverage=one("SELECT COUNT(*) AS total,COALESCE(SUM(EXISTS(SELECT 1 FROM invoice_files f WHERE f.job=j.id)),0) AS with_pdf
+    $pdfCoverage=one("SELECT COUNT(*) AS total,COALESCE(SUM(EXISTS(SELECT 1 FROM invoice_files f WHERE f.job=j.id)),0) AS with_pdf,
+        COALESCE(SUM(EXISTS(SELECT 1 FROM invoice_files f WHERE f.job=j.id AND f.tally_original=1)),0) AS originals
         FROM business_jobs j WHERE j.org=? AND j.company=? AND j.kind='bill' AND j.source='tally'",[$u['org'],$company]);
     if ((int)$pdfCoverage['total']>0) {
-        echo '<section class="panel"><h2>Tally invoice PDFs</h2><p>'.number_format((int)$pdfCoverage['with_pdf']).' of '
-            .number_format((int)$pdfCoverage['total']).' invoice records have a PDF.</p><p>Azenta prepares copies from complete vouchers and keeps original Tally exports when they arrive.</p></section>';
+        $total=(int)$pdfCoverage['total'];
+        $withPdf=(int)$pdfCoverage['with_pdf'];
+        echo '<section class="panel" data-refresh-section="accounting-pdf-coverage"><h2>Tally invoice PDFs</h2><p>'
+            .number_format($withPdf).' of '.number_format($total).' invoice records have a PDF ('.number_format(100*$withPdf/$total,1).'%).</p><p>'
+            .number_format((int)$pdfCoverage['originals']).' have an original Tally PDF. '
+            .number_format($total-$withPdf).' are waiting for a PDF.</p><p>Azenta prepares copies from complete vouchers and keeps original Tally exports when they arrive.</p></section>';
     }
     $catalogCoverage=rows("SELECT kind,COUNT(*) AS total,
         SUM(phone='' AND email='' AND details='' AND COALESCE(JSON_LENGTH(JSON_REMOVE(attributes,'$.tally_name')),0)=0) AS name_only

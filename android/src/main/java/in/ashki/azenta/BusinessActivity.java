@@ -138,10 +138,18 @@ public final class BusinessActivity extends Activity {
                 if (!sameOrigin(target) || !"/".equals(target.getPath())) return true;
                 String page = target.getQueryParameter("p");
                 if ("quote_pdf".equals(page)) {
-                    if (userNavigation && quoteId(target) == quotationId) {
+                    if (userNavigation && documentId(target) == quotationId) {
                         PdfAction action = "1".equals(target.getQueryParameter("preview")) ? PdfAction.PREVIEW
                                 : "1".equals(target.getQueryParameter("share")) ? PdfAction.SHARE : PdfAction.SAVE;
                         exportQuotation(action);
+                    }
+                    return true;
+                }
+                if ("invoice_preview".equals(page) || ("invoice_file".equals(page) && "1".equals(target.getQueryParameter("preview")))) {
+                    if (userNavigation && cookie != null) {
+                        var document = "invoice_preview".equals(page)
+                                ? QuotationExport.Document.INVOICE_COPY : QuotationExport.Document.INVOICE;
+                        exportPdf(document, documentId(target), PdfAction.PREVIEW);
                     }
                     return true;
                 }
@@ -200,7 +208,7 @@ public final class BusinessActivity extends Activity {
                 if (!url.equals(view.getUrl())) return;
                 Uri page = Uri.parse(url);
                 quotationId = sameOrigin(page) && "/".equals(page.getPath()) && "quote_document".equals(page.getQueryParameter("p"))
-                        ? quoteId(page) : 0;
+                        ? documentId(page) : 0;
                 quoteActions.setVisibility(quotationId > 0 ? View.VISIBLE : View.GONE);
                 if (sameOrigin(page)) {
                     view.evaluateJavascript("Boolean(document.querySelector('[data-business-refresh-button]'))", available -> {
@@ -277,7 +285,7 @@ public final class BusinessActivity extends Activity {
         return url.getUserInfo() == null && (url.getPort() == -1 || url.getPort() == 443);
     }
 
-    private static long quoteId(Uri page) {
+    private static long documentId(Uri page) {
         try { return Math.max(0, Long.parseLong(page.getQueryParameter("id"))); }
         catch (NumberFormatException invalid) { return 0; }
     }
@@ -300,17 +308,20 @@ public final class BusinessActivity extends Activity {
     }
 
     private void exportQuotation(PdfAction action) {
-        if (quotationId <= 0 || pdfDownload != null || pendingPdf != null) return;
+        exportPdf(QuotationExport.Document.QUOTATION, quotationId, action);
+    }
+
+    private void exportPdf(QuotationExport.Document document, long id, PdfAction action) {
+        if (id <= 0 || pdfDownload != null || pendingPdf != null) return;
         String session = getSharedPreferences("session", 0).getString("cookie", null);
-        if (session == null) { toast("Sign in to export this quotation."); return; }
-        long id = quotationId;
+        if (session == null) { toast("Sign in to open this PDF."); return; }
         ProgressBar spinner = new ProgressBar(this);
         LinearLayout view = new LinearLayout(this);
         view.setGravity(android.view.Gravity.CENTER);
         view.setPadding(0, dp(16), 0, dp(16));
         view.addView(spinner, new LinearLayout.LayoutParams(dp(42), dp(42)));
         AlertDialog progress = new AlertDialog.Builder(this)
-                .setTitle("Preparing quotation PDF")
+                .setTitle("Preparing PDF")
                 .setView(view)
                 .setNegativeButton("Cancel", (dialog, which) -> cancelPdfDownload())
                 .setOnCancelListener(dialog -> cancelPdfDownload())
@@ -319,13 +330,13 @@ public final class BusinessActivity extends Activity {
         pdfProgress = progress;
         pdfDownload = pdfWorker.submit(() -> {
             try {
-                File pdf = QuotationExport.download(this, id, session);
+                File pdf = QuotationExport.download(this, document, id, session);
                 runOnUiThread(() -> finishPdfDownload(progress, pdf, action, session));
             } catch (IOException | RuntimeException failure) {
                 runOnUiThread(() -> {
                     if (pdfProgress != progress) return;
                     cancelPdfDownload();
-                    toast("Could not prepare the PDF. Check your connection and quotation access.");
+                    toast("Could not prepare the PDF. Check your connection and document access.");
                 });
             }
         });
@@ -341,7 +352,7 @@ public final class BusinessActivity extends Activity {
         progress.dismiss();
         if (!session.equals(getSharedPreferences("session", 0).getString("cookie", null))) {
             QuotationExport.discard(pdf);
-            toast("Sign in again to export this quotation.");
+            toast("Sign in again to open this PDF.");
             return;
         }
         try {

@@ -22,6 +22,19 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class QuotationExport {
+    enum Document {
+        QUOTATION("quote_pdf", "Azenta-Quotation-AZ-"),
+        INVOICE("invoice_file", "Azenta-Invoice-"),
+        INVOICE_COPY("invoice_preview", "Azenta-Invoice-Copy-");
+
+        final String route;
+        final String filenamePrefix;
+
+        Document(String route, String filenamePrefix) {
+            this.route = route;
+            this.filenamePrefix = filenamePrefix;
+        }
+    }
     private static final String MIME = "application/pdf";
     private static final long MAX_PDF_BYTES = 25L * 1024 * 1024;
     private static final long CACHE_LIFETIME = 24L * 60 * 60 * 1000;
@@ -32,11 +45,11 @@ final class QuotationExport {
 
     private QuotationExport() {}
 
-    static File download(Context context, long id, String session) throws IOException {
+    static File download(Context context, Document document, long id, String session) throws IOException {
         File cache = cacheDirectory(context);
-        if (!cache.mkdirs() && !cache.isDirectory()) throw new IOException("Quotation cache unavailable");
+        if (!cache.mkdirs() && !cache.isDirectory()) throw new IOException("PDF cache unavailable");
         prune(cache);
-        HttpURLConnection connection = NativeAlerts.open("/?p=quote_pdf&id=" + id, session);
+        HttpURLConnection connection = NativeAlerts.open("/?p=" + document.route + "&id=" + id, session);
         File pdf = null;
         boolean complete = false;
         try {
@@ -47,11 +60,11 @@ final class QuotationExport {
             long size = connection.getContentLengthLong();
             if (status != HttpURLConnection.HTTP_OK || type == null
                     || !MIME.equalsIgnoreCase(type.split(";", 2)[0].trim()) || size > MAX_PDF_BYTES) {
-                throw new IOException("Quotation PDF unavailable");
+                throw new IOException("PDF unavailable");
             }
             File folder = new File(cache, UUID.randomUUID().toString());
-            if (!folder.mkdir()) throw new IOException("Quotation cache unavailable");
-            pdf = new File(folder, filename(connection.getHeaderField("Content-Disposition"), id));
+            if (!folder.mkdir()) throw new IOException("PDF cache unavailable");
+            pdf = new File(folder, filename(connection.getHeaderField("Content-Disposition"), document, id));
             try (InputStream input = connection.getInputStream(); OutputStream output = new FileOutputStream(pdf)) {
                 byte[] header = new byte[PDF_HEADER.length];
                 int offset = 0;
@@ -60,10 +73,10 @@ final class QuotationExport {
                     if (count < 0) break;
                     offset += count;
                 }
-                if (!Arrays.equals(header, PDF_HEADER)) throw new IOException("Invalid quotation PDF");
+                if (!Arrays.equals(header, PDF_HEADER)) throw new IOException("Invalid PDF");
                 output.write(header);
                 long length = header.length + copy(input, output, MAX_PDF_BYTES - header.length);
-                if (size >= 0 && length != size) throw new IOException("Incomplete quotation PDF");
+                if (size >= 0 && length != size) throw new IOException("Incomplete PDF");
             }
             complete = true;
             return pdf;
@@ -127,12 +140,12 @@ final class QuotationExport {
         }
     }
 
-    private static String filename(String disposition, long id) {
+    private static String filename(String disposition, Document document, long id) {
         if (disposition != null) {
             Matcher match = FILENAME.matcher(disposition);
             if (match.find()) return match.group(1);
         }
-        return String.format(Locale.ROOT, "Azenta-Quotation-AZ-%06d.pdf", id);
+        return document.filenamePrefix + String.format(Locale.ROOT, "%06d.pdf", id);
     }
 
     private static long copy(InputStream input, OutputStream output, long limit) throws IOException {

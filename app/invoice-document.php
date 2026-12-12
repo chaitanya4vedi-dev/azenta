@@ -66,7 +66,10 @@ function invoiceCopyTable(string $heading,array $columns,array $rows,string $cur
 
 function printTallyInvoiceCopy(array $job,array $source,array $issuer): void {
     $reference=(string)$source['voucher_number'];
-    echo '<div class="qdl-header"><div class="qdl-company"><h2>'.h($issuer['name']).'</h2>';
+    echo '<div class="qdl-header"><div class="qdl-company">';
+    $logo=quoteImageSource($issuer,'logo',null,true);
+    if ($logo!=='') echo '<img class="qdl-logo" alt="" src="'.h($logo).'">';
+    echo '<h2>'.h($issuer['name']).'</h2>';
     invoiceCopyFields(['address'=>'','tax_id'=>'GSTIN','profile_email'=>'Email','profile_phone'=>'Phone'],$issuer);
     echo '</div><div class="qdl-identity"><h1>Invoice copy</h1><p class="qdl-reference">'.h($reference).'</p>';
     invoiceCopyFields(['date'=>'Invoice date','bill'=>'Bill reference','due'=>'Due date','currency'=>'Currency'],[
@@ -108,33 +111,59 @@ function generateTallyInvoiceCopy(array $u): never {
     jump('bill',$id,'invoice-documents');
 }
 
-function saveTallyInvoiceCopy(array $job,array $source,?int $author,callable $findJob,bool $onlyIfMissing=false): bool {
+function tallyInvoiceCopyPaper(array $job,array $source): string {
     if (empty($source['party_name']) && $job['party']) {
         $party=one('SELECT name FROM business_catalog WHERE id=? AND org=? AND company=?',[$job['party'],$job['org'],$job['company']]);
         if ($party) $source['party_name']=$party['name'];
     }
-    $issuer=array_intersect_key(businessCompany((int)$job['org'],(int)$job['company']),array_flip(['name','address','tax_id','profile_email','profile_phone']));
+    $issuer=businessCompany((int)$job['org'],(int)$job['company'],true);
     ob_start();
     try {
         printTallyInvoiceCopy($job,$source,$issuer);
-        $paper=ob_get_contents();
+        return ob_get_contents();
     } finally {
         ob_end_clean();
     }
-    $snapshot=hash('sha256',"v1\n".$paper);
-    if (one('SELECT id FROM invoice_files WHERE job=? AND generated_snapshot=?',[$job['id'],$snapshot])) return false;
+}
+
+function tallyInvoiceCopyPdf(array $job,array $source,string $paper): array {
     $reference=(string)$source['voucher_number'];
     $safeReference=substr(trim(preg_replace('/[^A-Za-z0-9._-]+/','-',$reference),'.-_'),0,100)?:'voucher-'.$job['id'];
     $pdf=renderBusinessPdf(static function() use($paper): void { echo $paper; },'Invoice copy '.$reference,$reference,TALLY_INVOICE_COPY_CSS);
-    storeInvoicePdf((int)$job['org'],$findJob,$author,'Azenta-Invoice-Copy-'.$safeReference.'.pdf',$pdf,$snapshot,onlyIfMissing:$onlyIfMissing);
+    return ['Azenta-Invoice-Copy-'.$safeReference.'.pdf',$pdf];
+}
+
+function previewTallyInvoiceCopy(?array $u,int $id): never {
+    if (!$u) { http_response_code(404); exit; }
+    $job=businessJob($u,$id,'bill');
+    $source=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);
+    if (!tallyInvoiceCopyReady($job,$source)) fail('Import the full Tally voucher before previewing an invoice copy.');
+    session_write_close();
+    [$filename,$pdf]=tallyInvoiceCopyPdf($job,$source,tallyInvoiceCopyPaper($job,$source));
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: inline; filename="'.$filename.'"');
+    header('Content-Length: '.strlen($pdf));
+    header('Cache-Control: private, no-store');
+    if ($_SERVER['REQUEST_METHOD']!=='HEAD') echo $pdf;
+    exit;
+}
+
+function saveTallyInvoiceCopy(array $job,array $source,?int $author,callable $findJob,bool $onlyIfMissing=false): bool {
+    $paper=tallyInvoiceCopyPaper($job,$source);
+    $snapshot=hash('sha256',"v1\n".$paper);
+    if (one('SELECT id FROM invoice_files WHERE job=? AND generated_snapshot=?',[$job['id'],$snapshot])) return false;
+    [$filename,$pdf]=tallyInvoiceCopyPdf($job,$source,$paper);
+    storeInvoicePdf((int)$job['org'],$findJob,$author,$filename,$pdf,$snapshot,onlyIfMissing:$onlyIfMissing);
     return true;
 }
 
-function backfillTallyInvoiceCopies(): void {
+function backfillTallyInvoiceCopies(?int $org=null,int $company=0): void {
     $lock=fopen(folder().'/invoice-pdf-worker.lock','c');
     if (!$lock) throw new RuntimeException('Invoice PDF worker lock is unavailable.');
     try {
         if (!flock($lock,LOCK_EX|LOCK_NB)) return;
+        $scope=$org===null?'':' AND j.org=? AND j.company=?';
+        $params=$org===null?[indiaToday()]:[indiaToday(),$org,$company];
         $jobs=rows("SELECT j.* FROM business_jobs j JOIN organizations o ON o.id=j.org
             WHERE o.expires>=? AND j.kind='bill' AND j.source='tally' AND j.invoice_date IS NOT NULL
               AND (j.invoice_pdf_retry_at IS NULL OR j.invoice_pdf_retry_at<=UTC_TIMESTAMP())
@@ -143,8 +172,8 @@ function backfillTallyInvoiceCopies(): void {
               AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(j.attributes,'$.tally_amount_estimated')),'false') IN ('false','0','')
               AND (COALESCE(JSON_LENGTH(JSON_EXTRACT(j.attributes,'$.lines')),0)>0
                    OR COALESCE(JSON_LENGTH(JSON_EXTRACT(j.attributes,'$.ledger_entries')),0)>0)
-              AND NOT EXISTS(SELECT 1 FROM invoice_files f WHERE f.job=j.id)
-            ORDER BY j.invoice_date DESC,j.id DESC LIMIT 12",[indiaToday()]);
+              AND NOT EXISTS(SELECT 1 FROM invoice_files f WHERE f.job=j.id)$scope
+            ORDER BY j.invoice_date DESC,j.id DESC LIMIT 12",$params);
         foreach ($jobs as $job) {
             try {
                 $source=json_decode($job['attributes'],true,512,JSON_THROW_ON_ERROR);

@@ -79,6 +79,7 @@ try {
     if ($p==='file' && $u) download($u,$id);
     if ($p==='chat_file') chatDownload($u,$id);
     if ($p==='invoice_file') invoiceFileDownload($u,$id);
+    if ($p==='invoice_preview') previewTallyInvoiceCopy($u,$id);
     if ($p==='invoice_shared_pdf') sharedInvoiceFile();
     if ($p==='messages') { if (!$u) { http_response_code(401); exit; } session_write_close(); chatMessages($u,$id,(int)($_GET['after']??0),0,isset($_GET['after'])); exit; }
     if ($p==='quote_logo' && $u) quoteLogo(businessQuoteRecord($u,$id));
