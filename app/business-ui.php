@@ -1036,6 +1036,18 @@ function businessImportsPage(array $u): void {
         echo '<section class="panel"><h2>Tally invoice PDFs</h2><p>'.number_format((int)$pdfCoverage['with_pdf']).' of '
             .number_format((int)$pdfCoverage['total']).' invoice records have a PDF.</p><p>Azenta prepares copies from complete vouchers and keeps original Tally exports when they arrive.</p></section>';
     }
+    $catalogCoverage=rows("SELECT kind,COUNT(*) AS total,
+        SUM(phone='' AND email='' AND details='' AND COALESCE(JSON_LENGTH(JSON_REMOVE(attributes,'$.tally_name')),0)=0) AS name_only
+        FROM business_catalog WHERE org=? AND company=? AND source='tally' GROUP BY kind",[$u['org'],$company]);
+    if ($catalogCoverage) {
+        echo '<section class="panel"><h2>Tally catalog coverage</h2><div class="table-scroll"><table class="business-table"><thead><tr>';
+        foreach (['Record type','Total records','Name only'] as $label) echo '<th scope="col">'.h($label).'</th>';
+        echo '</tr></thead><tbody>';
+        foreach ($catalogCoverage as $type) {
+            echo '<tr><th scope="row">'.h(CATALOG_TYPES[$type['kind']]).'</th><td>'.number_format((int)$type['total']).'</td><td>'.number_format((int)$type['name_only']).'</td></tr>';
+        }
+        echo '</tbody></table></div></section>';
+    }
     echo '<div class="accounting-paths"><section class="panel"><h2>Upload an export</h2>';
     echo '<p>Import Excel (.xlsx), CSV, or Tally XML. Azenta previews the file before saving it to '.h($profile['name']).'.</p><a href="#accounting-upload">Choose an export file</a></section>';
     echo '<section class="panel"><h2>Connect TallyPrime</h2><p>Set up the connector on the computer where Tally runs to transfer catalogs and bills over HTTPS.</p>';
