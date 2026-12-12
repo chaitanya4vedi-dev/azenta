@@ -32,7 +32,7 @@ function tallyInvoicePdfIngress(): never {
             AND JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.voucher_guid'))=? LIMIT 2 FOR UPDATE",[$org,$company,$guid]);
         if (count($matches)!==1) fail('The voucher must match exactly one Tally bill in this company.');
         return $matches[0];
-    },null,'Tally invoice '.$guid.'.pdf',$body);
+    },null,'Tally invoice '.$guid.'.pdf',$body,tallyOriginal:true);
     register_shutdown_function('dispatchAfterResponse',$org);
     echo json_encode(['document'=>$id],JSON_THROW_ON_ERROR);
     exit;

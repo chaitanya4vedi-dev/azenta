@@ -1057,14 +1057,15 @@ function businessImportsPage(array $u): void {
     $profile=businessCompany((int)$u['org'],$company);
     accountingCompanySummary((int)$u['org'],$company);
     $pdfCoverage=one("SELECT COUNT(*) AS total,COALESCE(SUM(EXISTS(SELECT 1 FROM invoice_files f WHERE f.job=j.id)),0) AS with_pdf,
-        COALESCE(SUM(EXISTS(SELECT 1 FROM invoice_files f WHERE f.job=j.id AND f.tally_original=1)),0) AS originals
+        COALESCE(SUM(EXISTS(SELECT 1 FROM invoice_files f WHERE f.job=j.id AND f.generated_snapshot IS NULL
+            AND (f.author IS NULL OR f.tally_original=1))),0) AS originals
         FROM business_jobs j WHERE j.org=? AND j.company=? AND j.kind='bill' AND j.source='tally'",[$u['org'],$company]);
     if ((int)$pdfCoverage['total']>0) {
         $total=(int)$pdfCoverage['total'];
         $withPdf=(int)$pdfCoverage['with_pdf'];
         echo '<section class="panel" data-refresh-section="accounting-pdf-coverage"><h2>Tally invoice PDFs</h2><p>'
             .number_format($withPdf).' of '.number_format($total).' invoice records have a PDF ('.number_format(100*$withPdf/$total,1).'%).</p><p>'
-            .number_format((int)$pdfCoverage['originals']).' have an original Tally PDF. '
+            .'Original Tally PDFs are available for '.number_format((int)$pdfCoverage['originals']).' of these records. '
             .number_format($total-$withPdf).' are waiting for a PDF.</p><p>Azenta prepares copies from complete vouchers and keeps original Tally exports when they arrive.</p></section>';
     }
     $catalogCoverage=rows("SELECT kind,COUNT(*) AS total,
