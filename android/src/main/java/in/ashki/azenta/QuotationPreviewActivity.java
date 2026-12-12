@@ -74,7 +74,7 @@ public final class QuotationPreviewActivity extends Activity {
         LinearLayout toolbar = new LinearLayout(this);
         toolbar.setPadding(dp(12), dp(4), dp(12), dp(4));
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.addView(WorkspaceIcon.toolbarButton(this, "back", "Close quotation preview", this::finish),
+        toolbar.addView(WorkspaceIcon.toolbarButton(this, "back", "Close PDF preview", this::finish),
                 new LinearLayout.LayoutParams(dp(48), dp(48)));
         TextView title = new TextView(this);
         title.setText(pdf.getName().replaceFirst("\\.pdf$", ""));
@@ -97,6 +97,7 @@ public final class QuotationPreviewActivity extends Activity {
         status = new TextView(this);
         status.setGravity(Gravity.CENTER);
         status.setTextColor(Color.WHITE);
+        status.setTypeface(getResources().getFont(R.font.manrope));
         status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
         controls.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
         next = new Button(this);
@@ -105,7 +106,7 @@ public final class QuotationPreviewActivity extends Activity {
         controls.addView(next, new LinearLayout.LayoutParams(-2, dp(48)));
         root.addView(controls);
         setContentView(root);
-        render(saved == null ? 0 : saved.getInt("quotationPage"));
+        render(saved == null ? 0 : saved.getInt("pdfPage"));
     }
 
     private void render(int requested) {
@@ -150,14 +151,14 @@ public final class QuotationPreviewActivity extends Activity {
         page = index;
         count = total;
         image.setPage(bitmap);
-        image.setContentDescription("Quotation PDF, page " + (page + 1) + " of " + count);
+        image.setContentDescription("PDF, page " + (page + 1) + " of " + count);
         status.setText((page + 1) + " / " + count);
         previous.setEnabled(page > 0);
         next.setEnabled(page + 1 < count);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
-        state.putInt("quotationPage", page);
+        state.putInt("pdfPage", page);
         super.onSaveInstanceState(state);
     }
 

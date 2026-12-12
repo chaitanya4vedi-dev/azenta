@@ -165,7 +165,7 @@ function invoiceFileDownload(?array $u,int $id): never {
     $file=one("SELECT f.filename,f.storage_key,f.bytes FROM invoice_files f JOIN business_jobs j ON j.id=f.job
         WHERE f.id=? AND j.org=? AND j.kind='bill'$scope",[$id,$u['org'],...$args]);
     if (!$file) { http_response_code(404); exit; }
-    workspaceFileDownload($file,'invoice-','application/pdf');
+    workspaceFileDownload($file,'invoice-','application/pdf',($_GET['preview']??'')==='1');
 }
 
 function businessWorkspaceRevision(int $org): int {

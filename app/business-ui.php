@@ -505,6 +505,7 @@ function businessDetail(array $u,int $id,string $kind): void {
                 default=>'Attached PDF',
             };
             echo '<a class="goalrow" href="/?p=invoice_file&amp;id='.$fileId.'&amp;name='.rawurlencode($file['filename']).'"><strong>'.h($file['filename']).'</strong><small>'.h($documentSource.' · '.indiaTime($file['created']).' IST').'</small></a>';
+            echo '<div class="business-work-links"><a href="/?p=invoice_file&amp;id='.$fileId.'&amp;preview=1">Preview PDF</a></div>';
             if (!$canContact) { echo '</div>'; continue; }
             $active=$file['expires'] && $file['expires']>gmdate('Y-m-d H:i:s');
             $token=$_SESSION['invoice_shares'][$fileId]??'';
@@ -535,7 +536,9 @@ function businessDetail(array $u,int $id,string $kind): void {
             echo '</div>';
         }
         if (!$files) echo '<p class="empty">No invoice PDF is available yet.</p>';
-        if ($canContact && tallyInvoiceCopyReady($job,$source)) {
+        $copyReady=tallyInvoiceCopyReady($job,$source);
+        if ($copyReady) echo '<div class="business-work-links"><a href="/?p=invoice_preview&amp;id='.$id.'">Preview A4 invoice copy</a></div>';
+        if ($canContact && $copyReady) {
             form('business_invoice_generate',['job'=>$id]);
             endform('Generate PDF from Tally data');
         } elseif (!$files && $job['source']==='tally') {
@@ -545,7 +548,7 @@ function businessDetail(array $u,int $id,string $kind): void {
             if ($files) echo '<details class="drawer invoice-upload"><summary>Attach another invoice PDF</summary>';
             form('business_invoice_file',['job'=>$id],true);
             echo '<label>Invoice PDF<input type="file" required name="invoice_file" accept="application/pdf,.pdf"></label>';
-            if ($job['source']==='tally') echo '<label class="check"><input type="checkbox" name="tally_original" value="1">This PDF was exported from Tally</label>';
+            if ($job['source']==='tally') selectBox('PDF source','tally_original',['0'=>'Invoice attachment','1'=>'Original Tally export'],'0');
             endform('Attach invoice PDF');
             if ($files) echo '</details>';
         }
