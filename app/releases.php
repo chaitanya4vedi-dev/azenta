@@ -89,6 +89,10 @@ function androidReleaseDispatch(): never {
         try { $reminder(); } catch (Throwable $error) { error_log('Azenta scheduled '.$reminder.' failed ('.get_class($error).').'); }
     }
     register_shutdown_function('dispatchAfterResponse',0);
+    register_shutdown_function(static function(): void {
+        try { backfillTallyInvoiceCopies(); }
+        catch (Throwable $error) { error_log('Azenta scheduled invoice PDFs failed ('.get_class($error).').'); }
+    });
     echo json_encode(['version'=>$version],JSON_THROW_ON_ERROR);
     exit;
 }
