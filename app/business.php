@@ -144,7 +144,7 @@ function sharedInvoiceFile(): never {
         ?one('SELECT f.filename,f.storage_key,f.bytes FROM invoice_file_shares s JOIN invoice_files f ON f.id=s.file
             WHERE s.token_hash=? AND s.expires>UTC_TIMESTAMP()',[hash('sha256',$token)]):null;
     if (!$file) { http_response_code(404); exit; }
-    workspaceFileDownload($file,'invoice-');
+    workspaceFileDownload($file,'invoice-','application/pdf');
 }
 
 function invoiceFileDownload(?array $u,int $id): never {
@@ -153,7 +153,7 @@ function invoiceFileDownload(?array $u,int $id): never {
     $file=one("SELECT f.filename,f.storage_key,f.bytes FROM invoice_files f JOIN business_jobs j ON j.id=f.job
         WHERE f.id=? AND j.org=? AND j.kind='bill'$scope",[$id,$u['org'],...$args]);
     if (!$file) { http_response_code(404); exit; }
-    workspaceFileDownload($file,'invoice-');
+    workspaceFileDownload($file,'invoice-','application/pdf');
 }
 
 function businessWorkspaceRevision(int $org): int {

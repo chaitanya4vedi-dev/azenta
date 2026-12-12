@@ -889,6 +889,8 @@ function businessCatalogPage(array $u,int $id=0): void {
     [$items,$listing]=queryPage("SELECT id,name,kind,source,phone,email,JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.sku')) AS sku,
         JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.category')) AS category,
         JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.unit')) AS unit,
+        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.hsn')) AS hsn,
+        JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.gstin')) AS gstin,
         JSON_UNQUOTE(JSON_EXTRACT(attributes,'$.closing_balance')) AS stock"," FROM business_catalog WHERE org=? AND company=?$where",' ORDER BY id DESC',$args);
     echo '<div data-refresh-section="workspace">';
     $query=['p'=>'catalog','company'=>$company,'q'=>$search,'filter'=>$filter]+($cursor?['before'=>$cursor]:[]);
@@ -903,8 +905,11 @@ function businessCatalogPage(array $u,int $id=0): void {
     echo '<div class="panel table-scroll catalog-records"><table class="business-table catalog-table"><thead><tr><th scope="col">Name</th><th scope="col">Type and source</th><th scope="col">Product or contact details</th></tr></thead><tbody>';
     foreach ($items as $row) {
         $primary=$row['kind']==='product'?(($row['sku']??'')!==''?'SKU '.$row['sku']:''):$row['phone'];
-        $secondary=$row['kind']==='product'?implode(' · ',array_filter([$row['category'],$row['unit'],catalogReportedValue($row['stock'])?'Stock '.$row['stock']:null],'catalogReportedValue')):$row['email'];
-        if ($primary==='' && !$secondary) $primary='Open record';
+        $secondary=$row['kind']==='product'
+            ?implode(' · ',array_filter([$row['category'],$row['unit'],catalogReportedValue($row['hsn'])?'HSN '.$row['hsn']:null,
+                catalogReportedValue($row['stock'])?'Stock '.$row['stock']:null],'catalogReportedValue'))
+            :implode(' · ',array_filter([$row['email'],catalogReportedValue($row['gstin'])?'GSTIN '.$row['gstin']:null],'catalogReportedValue'));
+        if ($primary==='' && !$secondary) $primary='Details on record';
         echo '<tr><td><a href="/?p=catalog_item&amp;id='.(int)$row['id'].'">'.h($row['name']).'</a></td><td><span class="catalog-type">'.h(CATALOG_TYPES[$row['kind']].' · '.BUSINESS_SOURCES[$row['source']]).'</span></td><td>'.h($primary).($secondary?'<small>'.h($secondary).'</small>':'').'</td></tr>';
     }
     echo '</tbody></table></div>';
