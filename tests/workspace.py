@@ -920,18 +920,24 @@ if saved_manifest is not None and json.loads(saved_manifest) == {"delivery": "pa
 if (saved_manifest is None or json.loads(saved_manifest) == {"delivery": "paused"}) and not fixture.exists():
     try:
         fixture.write_bytes(b"fixture")
-        manifest.write_text(json.dumps({"versionCode":99,"delivery":"direct"}))
+        manifest.write_text(json.dumps({"versionCode":99,"delivery":"paused"}))
         Browser().request("/?p=android_download&v=99", expected=404)
-        assert "Get Azenta on Google Play" not in Browser().request("/?p=app_update")
-        subprocess.run(["php", "bin/workspace-jobs.php", "--release-only"], check=True)
-        assert category_alerts(admin, "updates") == before_updates
-        manifest.write_text(json.dumps({"versionCode":99,"delivery":"play"}))
+        manifest.write_text(json.dumps({"versionCode": 99, "versionName": "1.99", "delivery": "review"}))
         for _ in range(2):
             subprocess.run(["php", "bin/workspace-jobs.php", "--release-only"], check=True)
         updates = json.loads(admin.request("/?p=api&view=inbox&category=updates"))
         assert sum(row["destination"] == "/?p=app_update&id=99" for row in updates["items"]) == 1
-        assert "https://play.google.com/store/apps/details?id=in.ashki.azenta" in Browser().request("/?p=app_update")
-        Browser().request("/?p=android_download&v=99", expected=404)
+        assert "android_download&amp;v=99" in Browser().request("/?p=app_update")
+        request = urllib.request.Request(BASE + "/?p=android_download&v=99", headers={"Range":"bytes=2-"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            assert response.status == 206 and response.headers["Content-Range"] == "bytes 2-6/7"
+            assert response.read() == b"xture"
+        request = urllib.request.Request(BASE + "/?p=android_download&v=99", headers={"Range":"bytes=7-"})
+        try:
+            urllib.request.urlopen(request, timeout=10)
+            raise AssertionError("Out-of-range resume accepted")
+        except urllib.error.HTTPError as error:
+            assert error.status == 416 and error.headers["Content-Range"] == "bytes */7"
         alert_id = next(row["id"] for row in updates["items"] if row["destination"] == "/?p=app_update&id=99")
         admin.request("/", {"action":"device","csrf":updates["csrf"],"token":"report-fixture-" + suffix,
                            "app_version":98,"release_channel":0,"release_alert":alert_id}, expected=204)
@@ -939,7 +945,7 @@ if (saved_manifest is None or json.loads(saved_manifest) == {"delivery": "paused
         assert "Blocked on device" in diagnostics and "Release alert posted" in diagnostics
         newer_fixture = android_dir / "azenta-100.apk"
         try:
-            manifest.write_text(json.dumps({"versionCode":100,"delivery":"play"}))
+            manifest.write_text(json.dumps({"versionCode":100,"versionName":"1.100","delivery":"review"}))
             newer_fixture.write_bytes(b"newer fixture")
             subprocess.run(["php", "bin/workspace-jobs.php", "--release-only"], check=True)
             update_alerts = category_alerts(admin, "updates")

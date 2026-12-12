@@ -59,7 +59,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.11.1'}
       - name: Install Android 16 SDK
-        run: sdkmanager 'platforms;android-36'
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '12266719'
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
       - name: Compile native Android app
         run: set -o pipefail; gradle -p android assembleDebug --stacktrace 2>&1 | tee "$RUNNER_TEMP/azenta-android-build.log"
       - name: Surface Android compiler diagnostics
@@ -72,7 +75,7 @@ jobs:
           fi
       - name: Enable Android emulator acceleration
         run: sudo chmod 666 /dev/kvm
-      - name: Build signed Play bundle and test APK
+      - name: Build signed Android update candidate
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           KEY_B64: ${{ secrets.AZENTA_KEYSTORE_B64 }}
@@ -88,32 +91,23 @@ jobs:
           printf '%s' "$KEY_B64" | base64 -d > "$AZENTA_KEYSTORE"
           if [ -n "$FIREBASE_XML" ]; then printf '%s' "$FIREBASE_XML" | base64 -d > android/firebase-config.xml; fi
           export AZENTA_VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))
-          gradle -p android assembleRelease bundleRelease --stacktrace --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g
+          gradle -p android assembleRelease --stacktrace --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g
           if [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
             sdkmanager "build-tools;35.0.0"
           fi
-          mkdir -p dist play
+          mkdir -p dist
           cp android/build/outputs/apk/release/*-release.apk "dist/azenta-$AZENTA_VERSION_CODE.apk"
-          cp android/build/outputs/bundle/release/*.aab "play/azenta-$AZENTA_VERSION_CODE.aab"
           apk="dist/azenta-$AZENTA_VERSION_CODE.apk"
           apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$apksigner" verify --verbose --print-certs "$apk" > play/apk-signature.txt
+          "$apksigner" verify --verbose --print-certs "$apk" > dist/apk-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "$apk" | tail -1
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > play/apk-permissions.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$apk" > dist/apk-permissions.txt
           digest=$(sha256sum "dist/azenta-$AZENTA_VERSION_CODE.apk" | cut -d' ' -f1)
           jq -n --argjson code "$AZENTA_VERSION_CODE" --arg hash "$digest" --argjson bytes "$(stat -c %s "$apk")" \
             '{versionCode:$code,versionName:("1."+($code|tostring)),sha256:$hash,bytes:$bytes}' > dist/release.json
-          cp dist/release.json play/
-          if grep -Fq android.permission.REQUEST_INSTALL_PACKAGES play/apk-permissions.txt; then
-            echo 'A Google Play build must not request package installation.'
-            exit 1
-          fi
-          jarsigner -verify "play/azenta-$AZENTA_VERSION_CODE.aab"
           expected_signer=c08a9f3ebd9d1388aa8855c7fb499379b2fcb69d47b045a36cce87f0a0f9746a
-          apk_signer=$(awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' play/apk-signature.txt)
+          apk_signer=$(awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' dist/apk-signature.txt)
           test "$apk_signer" = "$expected_signer"
-          bundle_signer=$(keytool -printcert -jarfile "play/azenta-$AZENTA_VERSION_CODE.aab" | awk '/SHA256:/ {print tolower($2)}' | tr -d ':')
-          test "$bundle_signer" = "$expected_signer"
       - name: Exercise native Android startup
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -130,9 +124,9 @@ jobs:
         with: {name: android-device-review, path: android/build/outputs/apk/debug/*-debug.apk, retention-days: 5}
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        with: {name: android-release-verification, path: play/}
+        with: {name: android-update-candidate, path: dist/, retention-days: 30}
   deploy:
-    needs: [web, android]
+    needs: web
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: production
@@ -158,7 +152,8 @@ jobs:
           DEPLOY_KEY: ${{ secrets.AZENTA_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.AZENTA_KNOWN_HOSTS }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.AZENTA_FIREBASE_SERVICE_ACCOUNT_JSON }}
-          PLAY_PUBLISHED_VERSION: ${{ vars.AZENTA_PLAY_PUBLISHED_VERSION }}
+          APPROVED_ANDROID_VERSION: ${{ vars.AZENTA_ANDROID_APPROVED_VERSION }}
+          APPROVED_ANDROID_SHA: ${{ vars.AZENTA_ANDROID_APPROVED_SHA256 }}
           LIVEKIT_URL: ${{ secrets.AZENTA_LIVEKIT_URL }}
           LIVEKIT_KEY: ${{ secrets.AZENTA_LIVEKIT_KEY }}
           LIVEKIT_SECRET: ${{ secrets.AZENTA_LIVEKIT_SECRET }}
@@ -173,11 +168,18 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           remote=packetwi1@45.199.139.25
-          if [ -n "$PLAY_PUBLISHED_VERSION" ]; then
-            [[ "$PLAY_PUBLISHED_VERSION" =~ ^[1-9][0-9]{0,8}$ ]]
-            test "$PLAY_PUBLISHED_VERSION" -gt 128
-            test "$PLAY_PUBLISHED_VERSION" -le "$((GITHUB_RUN_NUMBER + 1))"
-            jq -n --argjson version "$PLAY_PUBLISHED_VERSION" '{delivery:"play",versionCode:$version}' > public/android/release.json
+          if [ -n "$APPROVED_ANDROID_VERSION" ] && [ -n "$APPROVED_ANDROID_SHA" ]; then
+            version="$APPROVED_ANDROID_VERSION"
+            [[ "$version" =~ ^[1-9][0-9]{0,8}$ ]]
+            test "$version" -gt 128
+            [[ "$APPROVED_ANDROID_SHA" =~ ^[0-9a-f]{64}$ ]]
+            apk="$RUNNER_TEMP/azenta-$version.apk"
+            curl --fail --location --silent --show-error --retry 3 --max-time 120 \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/android-$version/azenta-$version.apk" -o "$apk"
+            test "$(sha256sum "$apk" | cut -d' ' -f1)" = "$APPROVED_ANDROID_SHA"
+            cp "$apk" public/android/
+            jq -n --argjson v "$version" --arg sha "$APPROVED_ANDROID_SHA" --argjson bytes "$(stat -c %s "$apk")" \
+              '{versionCode:$v,versionName:("1."+($v|tostring)),sha256:$sha,bytes:$bytes,delivery:"direct"}' > public/android/release.json
           fi
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/azenta-firebase-service-account.json"
           chmod 600 "$RUNNER_TEMP/azenta-firebase-service-account.json"
