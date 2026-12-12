@@ -805,6 +805,7 @@ def upload_tally_pdf(number, expected):
 assert upload_tally_pdf(0, 401)["error"]
 auto_invoice_pdf = upload_tally_pdf(company, 200)["document"]
 assert upload_tally_pdf(company, 200)["document"] == auto_invoice_pdf
+assert "Original Tally PDFs are available for 1 of these records." in admin.request("/?p=imports&company=" + company)
 outside.request(f"/?p=invoice_file&id={auto_invoice_pdf}", expected=404)
 invoice_list = admin.request("/?p=bills&company=" + company)
 fixture_path = unescape(re.search(r'href="(/\?p=bill&amp;id=\d+)"[^>]*>\s*Workstation fixture invoice', invoice_list)[1])
