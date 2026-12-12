@@ -808,12 +808,22 @@ fixture_job = fixture_path.split("id=")[1]
 generated_page = admin.post(fixture_path, "business_invoice_generate", job=fixture_job)
 generated_id = re.search(r'p=invoice_file&amp;id=(\d+)&amp;name=Azenta-Invoice-Copy-INV-44.pdf', generated_page)[1]
 assert "Generated from Tally data" in generated_page and "Original Tally export" in generated_page
+assert generated_page.index("Original Tally export") < generated_page.index("Generated from Tally data")
 assert all(value in generated_page for value in ["₹40,000.00/EA", "₹80,000.00", "18%", "0%"])
 retry_page = admin.post(fixture_path, "business_invoice_generate", job=fixture_job)
 assert retry_page.count("Azenta-Invoice-Copy-INV-44.pdf") == generated_page.count("Azenta-Invoice-Copy-INV-44.pdf")
 with admin.http.open(BASE + "/?p=invoice_file&id=" + generated_id, timeout=10) as response:
     assert response.headers.get_content_type() == "application/pdf" and response.read().startswith(b"%PDF-")
 outside.request("/?p=invoice_file&id=" + generated_id, expected=404)
+missing_pdf = history_bill | {"external_id":"AUTO-PDF-01","name":"Scheduled voucher PDF",
+                             "voucher_guid":"fixture-guid-scheduled","voucher_number":"AUTO-PDF-01"}
+assert post_tally(company, 200, payload=json.dumps([missing_pdf,history_marker]).encode()) == {"records":2}
+for _ in range(2):
+    subprocess.run(["php", "bin/workspace-jobs.php", "--invoice-pdf-only"], check=True)
+auto_path = unescape(re.search(r'href="(/\?p=bill&amp;id=\d+)"[^>]*>\s*Scheduled voucher PDF',
+                               admin.request("/?p=bills&company=" + company))[1])
+auto_page = admin.request(auto_path)
+assert auto_page.count('name=Azenta-Invoice-Copy-AUTO-PDF-01.pdf') == 1 and "Generated from Tally data" in auto_page
 admin.post("/?p=companies&company=" + company, "business_tally_revoke", company_id=company)
 assert post_tally(company, 401)["error"]
 print("Passed: one-time Tally key, company-specific sync and key revocation.")

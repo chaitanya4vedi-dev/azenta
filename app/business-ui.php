@@ -469,12 +469,19 @@ function businessDetail(array $u,int $id,string $kind): void {
     echo '</section></div>';
     if ($bill) {
         echo '<section class="panel invoice-documents" id="invoice-documents"><h2>Invoice documents</h2>';
-        $files=rows('SELECT f.id,f.filename,f.created,f.author,f.generated_snapshot,s.token_hash,s.expires FROM invoice_files f
-            LEFT JOIN invoice_file_shares s ON s.file=f.id WHERE f.job=? ORDER BY f.id DESC',[$id]);
+        $files=rows('SELECT f.id,f.filename,f.created,f.author,f.generated_snapshot,f.tally_original,s.token_hash,s.expires FROM invoice_files f
+            LEFT JOIN invoice_file_shares s ON s.file=f.id WHERE f.job=?
+            ORDER BY CASE WHEN f.generated_snapshot IS NOT NULL THEN 2 WHEN f.author IS NULL OR f.tally_original=1 THEN 0 ELSE 1 END,f.id DESC',[$id]);
+        if ($job['source']==='tally') echo '<p class="command-muted">Use the original Tally PDF when available. An Azenta copy uses the synced voucher details.</p>';
         foreach ($files as $file) {
             $fileId=(int)$file['id'];
             echo '<div class="invoice-document" id="invoice-document-'.$fileId.'">';
-            $documentSource=$file['generated_snapshot']!==null?'Generated from Tally data':($file['author']===null?'Original Tally export':'Attached PDF');
+            $documentSource=match(true) {
+                $file['generated_snapshot']!==null=>'Generated from Tally data',
+                $file['author']===null=>'Original Tally export',
+                (bool)$file['tally_original']=>'Original Tally export · Uploaded',
+                default=>'Attached PDF',
+            };
             echo '<a class="goalrow" href="/?p=invoice_file&amp;id='.$fileId.'&amp;name='.rawurlencode($file['filename']).'"><strong>'.h($file['filename']).'</strong><small>'.h($documentSource.' · '.indiaTime($file['created']).' IST').'</small></a>';
             if (!$canContact) { echo '</div>'; continue; }
             $active=$file['expires'] && $file['expires']>gmdate('Y-m-d H:i:s');
@@ -510,12 +517,13 @@ function businessDetail(array $u,int $id,string $kind): void {
             form('business_invoice_generate',['job'=>$id]);
             endform('Generate PDF from Tally data');
         } elseif (!$files && $job['source']==='tally') {
-            echo '<p class="command-muted">Once the full voucher syncs, you can generate a copy here.</p>';
+            echo '<p class="command-muted">Azenta prepares a PDF after it receives the full Tally voucher.</p>';
         }
         if (businessWritable($u) && businessLead($u)) {
             if ($files) echo '<details class="drawer invoice-upload"><summary>Attach another invoice PDF</summary>';
             form('business_invoice_file',['job'=>$id],true);
             echo '<label>Invoice PDF<input type="file" required name="invoice_file" accept="application/pdf,.pdf"></label>';
+            if ($job['source']==='tally') echo '<label class="check"><input type="checkbox" name="tally_original" value="1">This PDF was exported from Tally</label>';
             endform('Attach invoice PDF');
             if ($files) echo '</details>';
         }
@@ -1022,6 +1030,12 @@ function businessImportsPage(array $u): void {
     businessRefreshMarker('imports',0,businessWorkspaceRevision((int)$u['org']));
     $profile=businessCompany((int)$u['org'],$company);
     accountingCompanySummary((int)$u['org'],$company);
+    $pdfCoverage=one("SELECT COUNT(*) AS total,COALESCE(SUM(EXISTS(SELECT 1 FROM invoice_files f WHERE f.job=j.id)),0) AS with_pdf
+        FROM business_jobs j WHERE j.org=? AND j.company=? AND j.kind='bill' AND j.source='tally'",[$u['org'],$company]);
+    if ((int)$pdfCoverage['total']>0) {
+        echo '<section class="panel"><h2>Tally invoice PDFs</h2><p>'.number_format((int)$pdfCoverage['with_pdf']).' of '
+            .number_format((int)$pdfCoverage['total']).' invoice records have a PDF.</p><p>Azenta prepares copies from complete vouchers and keeps original Tally exports when they arrive.</p></section>';
+    }
     echo '<div class="accounting-paths"><section class="panel"><h2>Upload an export</h2>';
     echo '<p>Import Excel (.xlsx), CSV, or Tally XML. Azenta previews the file before saving it to '.h($profile['name']).'.</p><a href="#accounting-upload">Choose an export file</a></section>';
     echo '<section class="panel"><h2>Connect TallyPrime</h2><p>Set up the connector on the computer where Tally runs to transfer catalogs and bills over HTTPS.</p>';
