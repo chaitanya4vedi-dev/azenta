@@ -53,6 +53,11 @@ try {
     }
     if (!$records) throw new RuntimeException('No supported records found. Check the company and Tally reports.');
     $body=json_encode($records,JSON_THROW_ON_ERROR);
+    if (strlen($body)>TALLY_PAYLOAD_LIMIT && isset($records[0]['logo_base64'])) {
+        unset($records[0]['logo_base64']);
+        $body=json_encode($records,JSON_THROW_ON_ERROR);
+        fwrite(STDERR,"Skipped the company logo to fit the Tally record batch within the upload limit.\n");
+    }
     if (strlen($body)>TALLY_PAYLOAD_LIMIT) {
         throw new RuntimeException('The Tally batch exceeds the upload size limit.');
     }

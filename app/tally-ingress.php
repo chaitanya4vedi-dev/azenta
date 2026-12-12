@@ -79,6 +79,12 @@ function tallyIngress(): never {
         fail('The accounting payload is not valid JSON.');
     }
     if (!is_array($records) || !array_is_list($records)) fail('Invalid accounting records.');
+    if ($managedKey==='') {
+        foreach ($records as &$record) {
+            if (is_array($record)) unset($record['logo_base64']);
+        }
+        unset($record);
+    }
     $workspace=one('SELECT expires FROM organizations WHERE id=?',[$org]);
     if (!$workspace || $workspace['expires']<indiaToday()) fail('The workspace is read-only.');
     $count=importBusinessRows($org,null,'tally',$records,true,$signature,$company);

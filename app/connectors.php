@@ -211,6 +211,19 @@ function tallyBusinessRows(array $config): Generator {
     $currency=businessCurrency($config['currency']??'INR');
     $variables='<STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>'.$company.'</SVCURRENTCOMPANY></STATICVARIABLES>';
     if (!$historyOnly) {
+        if (isset($config['company_logo_file'])) {
+            $path=$config['company_logo_file'];
+            $logo=null;
+            if (!empty($config['connector_key']) && is_string($path) && is_file($path) && is_readable($path)) {
+                $logo=@file_get_contents($path,false,null,0,1024*1024+1);
+            }
+            if (is_string($logo) && tallyCompanyLogo($logo)) {
+                $profile??=['kind'=>'company','external_id'=>hash('sha256',$config['company']),'name'=>trim($config['company'])];
+                $profile['logo_base64']=base64_encode($logo);
+            } else {
+                error_log('Skipped Tally company logo. Use a company-scoped key and a readable PNG or JPEG up to 1 MB and 2400 pixels on each side.');
+            }
+        }
         if ($profile!==null) yield $profile;
         $groups=tallyHierarchy(tallyCollection($config,'Groups','Group',['Name','Parent'],$variables),'GROUP');
         $ledgers=tallyEnrichedCollection($config,'Ledgers','Ledger',['Name','GUID','Parent','LedgerMobile','LedgerPhone','LedgerContact','Email','Address','PartyGSTIN',...array_values(TALLY_PARTY_DETAILS)],array_values(TALLY_PARTY_EXTRA),$variables,['IncomeTaxNumber','LedgerFax','LedgerDesignation']);

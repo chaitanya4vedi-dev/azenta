@@ -103,6 +103,28 @@ function businessWorkPage(array $u): void {
         FROM business_jobs j WHERE j.org=? AND j.company=? AND ((j.kind='bill' AND j.balance>0) OR (j.kind='quote' AND j.state='Open'))$scope GROUP BY j.kind",
         [$u['id'],$u['org'],$company,...$params]);
     $counts=array_column($counts,null,'kind');
+    $actions=[];
+    foreach (['bill'=>['bills','outstanding','outstanding bills'],'quote'=>['quotes','open','pricing requests']] as $kind=>[$page,$filter,$label]) {
+        $count=$counts[$kind]??['active'=>0,'assigned'=>0,'mine'=>0];
+        $unassigned=(int)$count['active']-(int)$count['assigned'];
+        $link=['p'=>$page,'company'=>$company,'filter'=>$filter];
+        if ($lead && $unassigned>0) $actions[]=[number_format($unassigned).' unassigned '.$label,$link+['assignment'=>'unassigned'],''];
+        if ((int)$count['mine']>0) $actions[]=[number_format((int)$count['mine']).' '.$label.' assigned to me',$link+['assignment'=>'mine'],''];
+    }
+    if ($u['role']==='Admin') {
+        $profile=businessCompany((int)$u['org'],$company);
+        if (!companyProfileReady($profile) || !$profile['logo_mime']) {
+            $actions[]=[companyProfileReady($profile)?'Add the company logo to quotations':'Complete the company quotation profile',
+                ['p'=>'companies','company'=>$company],'#company-profile'];
+        }
+    }
+    if ($actions) {
+        echo '<section class="panel business-work-tools"><h2>Suggested next actions</h2><div class="business-work-links">';
+        foreach ($actions as [$label,$link,$anchor]) {
+            echo '<a href="/?'.h(http_build_query($link).$anchor).'">'.h($label).'</a>';
+        }
+        echo '</div></section>';
+    }
     businessCommandFinance($u,$company,$scope,$params);
     echo '<div class="business-work-grid">';
     foreach (['bill'=>['bills','Collections','Outstanding bills assigned to you','outstanding'],'quote'=>['quotes','Pricing & quotations','Open pricing requests assigned to you','open']] as $kind=>[$page,$label,$mine,$filter]) {
@@ -1016,6 +1038,7 @@ function companySettingsPage(array $u): void {
         form('business_tally_key',['company_id'=>$company]); endform('Create workstation key');
     }
     echo '<p><a href="/?p=tally_workstation">Download the Windows workstation connector</a></p>';
+    echo '<p>If your Tally invoice uses a logo file, set <code>company_logo_file</code> in this company’s private connector configuration to its PNG or JPEG path. Azenta uses it if the quotation profile has no saved logo.</p>';
     echo '<ol><li>Extract the package on the computer that runs Tally. From the extracted folder, run <code>.\bin\Test-AzentaTally.ps1</code> in PowerShell to check port 9000.</li>';
     echo '<li>With PHP 8.2+ and SimpleXML, DOM and OpenSSL available, run <code>.\bin\Sync-AzentaTally.ps1 -ConfigPath "C:\path\private-tally-config.php"</code> to preview local record counts.</li>';
     echo '<li>When the company and counts are correct, add <code>-Upload</code> to send the records. Then run <code>.\\bin\\Install-AzentaTallyTask.ps1 -ConfigPath "C:\\path\\private-tally-config.php"</code> to schedule syncing while Tally is open.</li></ol>';
@@ -1057,7 +1080,7 @@ function businessImportsPage(array $u): void {
     echo '<details class="accounting-export-guide"><summary>Export from Odoo or Zoho Books</summary><p>Export contacts and products from their respective lists. Export customer invoices and vendor bills with the record ID, party, currency, invoice total, outstanding balance, and due date.</p></details>';
     if (businessWritable($u)) {
         form('business_import',['company_id'=>$company],true);
-        echo '<label class="accounting-file">Accounting export <small>Excel, CSV, TSV, or Tally XML · Up to 8 MB</small><input type="file" name="import" required accept=".csv,.tsv,.xlsx,.xml,text/plain,text/csv,text/tab-separated-values,text/xml,application/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>';
+        echo '<label class="accounting-file">Accounting export <small>Excel, CSV, TSV, or Tally XML · Up to 8 MB</small><input type="file" name="import" required></label>';
         selectBox('Source system','source',BUSINESS_SOURCES);
         selectBox('Report in this file','kind',['auto'=>'Detect from the file','combined'=>'Combined export (kind column)']+CATALOG_TYPES+['bill'=>'Invoices and outstanding bills']);
         selectBox('Bill direction','bill_direction',['auto'=>'Auto or use mapped party type','customer'=>'Receivables from customers','vendor'=>'Payables to vendors']);
